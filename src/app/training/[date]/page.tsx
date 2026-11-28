@@ -193,10 +193,13 @@ function hyroxDayToView(row: HyroxDayRow, isPast: boolean): DatedSessionView {
     cta: finished
       ? { label: "查看活動回顧", href: `/hyrox/${row.id}` }
       : {
-          // 本頁不讀 cookie，不知道是否已登入 → 一律先導去登入，
-          // 登入頁會把人送回 /hyrox/register?event=…（既有行為）
-          label: "登入後報名",
-          href: `/login?next=${encodeURIComponent(registerHref)}`,
+          // 本頁不讀 cookie，所以不在這裡判斷登入狀態：直接把人送到
+          // `/hyrox/register?event=…`，登入守衛由該頁自己處理（未登入會
+          // 先導去登入，登入後回到同一個報名頁）。刻意不再預先繞去
+          // `/login?next=…`——那會讓已登入的會員多繞一層，也會讓 CTA
+          // 的文案假設訪客一定沒登入，對已登入的人是錯的。
+          label: "立即報名",
+          href: registerHref,
         },
     paid: true,
     feeCents: row.fee_cents,

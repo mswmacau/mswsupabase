@@ -76,13 +76,39 @@ const IMAGE_CLASS: Record<SlideFit, string> = {
   plain: "object-cover",
 };
 
+/**
+ * 有手機版圖（`path_mobile_path`）時，同一個 `<img>` 會依斷點顯示兩張不同的圖：
+ *   <768px  → 手機版 4:3（管理員裁好的正片）
+ *   ≥768px  → 桌面版 16:9（由瀏覽器回退到 img 的 src）
+ *
+ * 所以不能直接沿用 IMAGE_CLASS：
+ *   · `photo` 的 `max-md:scale(1.96)` 是為了把**桌面圖**上下燒進去的模糊帶推出畫面；
+ *     手機版已經是正片，再放大 1.96 倍只會把畫面裁到剩中間約 1/3（人臉常被切掉）。
+ *   · `card` 的 `max-md:object-contain` 是為了不切掉設計稿的文字，這條要保留。
+ * ≥768 一律 object-cover，與改動前的桌面行為逐字相同。
+ */
+const IMAGE_CLASS_WITH_MOBILE: Record<SlideFit, string> = {
+  photo: "object-cover",
+  card: "object-contain md:object-cover",
+  plain: "object-cover",
+};
+
 export function SlideCarousel({ slides }: { slides: HomeSlide[] }) {
   // 先把「組不出公開網址」的列濾掉（例如 env 未設定），避免渲染空圖
   const items = useMemo(
     () =>
       slides
-        .map((slide) => ({ slide, url: publicAssetUrl(slide.path) }))
-        .filter((x): x is { slide: HomeSlide; url: string } => Boolean(x.url)),
+        .map((slide) => ({
+          slide,
+          url: publicAssetUrl(slide.path),
+          // 需求 2：手機版（4:3）。欄位不存在或該張沒填 → null，
+          // 下面的 <picture> 就不渲染 <source>，完全回到桌面版這張圖。
+          mobileUrl: publicAssetUrl(slide.path_mobile_path),
+        }))
+        .filter(
+          (x): x is { slide: HomeSlide; url: string; mobileUrl: string | null } =>
+            Boolean(x.url)
+        ),
     [slides]
   );
 
@@ -183,10 +209,31 @@ export function SlideCarousel({ slides }: { slides: HomeSlide[] }) {
             aria-live="polite"
             aria-atomic="true"
           >
-            {items.map(({ slide, url }, i) => {
+            {items.map(({ slide, url, mobileUrl }, i) => {
               const isActive = i === current;
               const fit = slideFit(slide.path);
-              const image = (
+              /**
+               * 有手機版就走 <picture>：`<source media>` 由瀏覽器自己挑，
+               * 手機只會下載 4:3 那張，不會白下載桌面版（CSS 隱藏做不到這件事）。
+               * 沒有手機版（欄位不存在／該張沒填）→ 維持原本的 next/image，
+               * 連載入策略與 sizes 都完全不變。
+               * 代價：手機版這條路不經 next/image 最佳化，用 eager/lazy 補回
+               * LCP 與頻寬行為（首張 eager、其餘 lazy）。
+               */
+              const image = mobileUrl ? (
+                <picture>
+                  <source media="(max-width: 767px)" srcSet={mobileUrl} />
+                  <img
+                    src={url}
+                    alt={slide.alt}
+                    loading={i === 0 ? "eager" : "lazy"}
+                    decoding="async"
+                    /* class 見 IMAGE_CLASS_WITH_MOBILE 的說明：手機版不再套 1.96 放大，
+                       卡片仍保留 object-contain 以免切掉文字。 */
+                    className={`absolute inset-0 h-full w-full ${IMAGE_CLASS_WITH_MOBILE[fit]}`}
+                  />
+                </picture>
+              ) : (
                 <Image
                   src={url}
                   alt={slide.alt}

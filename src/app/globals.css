@@ -11,6 +11,11 @@
   --color-cobalt-bright: #0057ff;    /* 亮鈷藍 — hover / 漸層 */
   --color-vital: #e3001b;            /* 活力紅 — 按鈕 / 重要提示 */
   --color-vital-bright: #ff2d2d;     /* 亮紅 — hover */
+  /* 獎牌色：只給完賽榜頒獎台（第 1／2／3 名）用，不要在 JSX 散落 hex。
+     gold 對近黑 ≈ 8.6:1、silver ≈ 9.4:1、bronze ≈ 5.1:1，小字也過 AA。 */
+  --color-gold: #d4af37;             /* 金 — 第 1 名 */
+  --color-silver: #c0c0c0;           /* 銀 — 第 2 名 */
+  --color-bronze: #cd7f32;           /* 銅 — 第 3 名 */
   --color-white: #ffffff;
 
   --font-sans: "Inter", "PingFang TC", "PingFang SC", "Microsoft JhengHei",
@@ -957,5 +962,68 @@ body:has(> main > [data-msw-verify]) > [data-setup-banner] {
   }
   @page {
     margin: 12mm;
+  }
+}
+
+/* =====================================================================
+ * 完賽榜進場動效（hyrox/results）
+ * -------------------------------------------------------------
+ * 硬規則與上面的 msw-reveal 系列一致：keyframes 內 opacity 恆為 1，
+ * 進場只做 transform 位移。任何「opacity 0 → 1」在截圖、列印、
+ * 未捲入視野或未支援動畫的環境都會讓元素永久透明，因此不採用。
+ * 啟用條件一律包在 prefers-reduced-motion: no-preference 內：
+ * 減少動態偏好（與不支援 media query 的環境）拿到的是完整靜態版式。
+ * ===================================================================== */
+@keyframes msw-board-in {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 第 1 名的金色呼吸光：只動 box-shadow（不動 transform），
+   因此不會與 hover 的 scale 打架。 */
+@keyframes msw-podium-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-gold) 0%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 26px -8px color-mix(in srgb, var(--color-gold) 55%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* backwards：延遲期間停在起點位移（元素仍然可見），動畫結束後交還
+     原始樣式，hover 的 scale 才接得上。 */
+  .board-in,
+  .podium-in {
+    animation: msw-board-in 0.5s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  }
+
+  /* 第 1 名同時要「進場位移」與「呼吸光」兩組動畫。
+     animation 簡寫會互相覆蓋，這裡改用長寫把兩組並列宣告
+     （aria/樣式均不受影響）。 */
+  .podium-glow.podium-in {
+    animation-name: msw-board-in, msw-podium-glow;
+    animation-duration: 0.5s, 2.4s;
+    animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1), ease-in-out;
+    animation-iteration-count: 1, infinite;
+    animation-fill-mode: backwards, none;
+  }
+}
+
+/* 減少動態偏好：位移與循環光全部關閉，只留顏色差異 */
+@media (prefers-reduced-motion: reduce) {
+  .board-in,
+  .podium-in,
+  .podium-glow.podium-in {
+    animation: none !important;
+    transform: none !important;
+    box-shadow: none !important;
   }
 }

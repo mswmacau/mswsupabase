@@ -1,0 +1,149 @@
+/**
+ * src/lib/schema-probe.ts — 探測某張表是否存在某個欄位
+ *
+ * Owner：白客（backend-engineer）。需求 2（2026-11-28）新增。
+ *
+ * 【為什麼需要這一支】
+ * 本專案沒有 service_role，DDL 只能請站主自己在 Dashboard 貼
+ * （見 supabase/migration-20261128-mobile-variants.sql）。
+ * 也就是說「程式已經支援手機版欄位」與「DB 已經有那一欄」是**兩個獨立的時間點**。
+ * PostgREST 的行為是：select／insert／update 只要碰到不存在的欄位，
+ * **整個請求**就回 400（code 42703），不是只忽略那一欄。
+ * 實測（anon key，唯讀）：
+ *   GET /rest/v1/home_slides?select=path&limit=0             → 200 []
+ *   GET /rest/v1/home_slides?select=path_mobile_path&limit=0 → 400 {"code":"42703", …}
+ * 所以寫入路由必須「先問再寫」：欄位不存在時把該 key 從 payload 剝掉，
+ * 否則管理員只是換張圖，整個儲存就會 400。
+ *
+ * 【設計取捨】
+ *   · 結果用 module 級 Map 快取（每個 server instance 只探一次）。
+ *   · **只快取「確定」的答案**：成功＝true；42703／PGRST204＝false。
+ *     網路異常／逾時**不寫入快取**——否則一次抖動就會讓該 instance 永久
+ *     失去手機版功能，而且站主貼完 migration 也不會自己好。
+ *     但回傳值一律是 false（寧可保守：當成沒有這一欄，回退桌面版）。
+ *   · 逾時上限 PROBE_TIMEOUT_MS：探測只是為了決定「要不要多寫一欄」，
+ *     不能反過來把管理員的儲存卡住。
+ *   · 用 anon client（src/lib/supabase/anon.ts）：只讀、不帶 cookie，
+ *     不會讓呼叫它的 Route 被迫變成動態渲染，也沒有寫入權限。
+ *     欄位存在性在 PostgREST 解析階段就檢查，早於 RLS 過濾，
+ *     所以「RLS 讓 anon 看不到任何列」不影響判斷（limit(0) 本來就不取列）。
+ */
+
+import { anonClient } from "./supabase/anon";
+
+/** 單次探測的等待上限（毫秒） */
+const PROBE_TIMEOUT_MS = 3000;
+
+/**
+ * 「沒有這一欄」的答案可以快取多久（毫秒）。
+ * 為什麼不永久快取：站主貼完 migration 後，PostgREST 會立刻認得新欄位，
+ * 但已經回過 false 的 server instance 若永久記著 false，就得等重新部署
+ * 才會恢復——那會變成「站主說他貼了、網站卻還是不存手機版」的鬼故事。
+ */
+const NEGATIVE_TTL_MS = 60_000;
+
+/** `table.column` → 已確定的探測結果（快取 in-flight 的 Promise，避免併發重複探測）
+ *  expiresAt：正面答案為 Infinity（永久），否定答案見 NEGATIVE_TTL_MS。 */
+const cache = new Map<string, { promise: Promise<boolean>; expiresAt: number }>();
+
+/** 識別字白名單：表名／欄位名只可能是這些字元，避免被拼接進 select 字串 */
+const IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** 「欄位不存在」的錯誤碼：PostgREST 轉發 Postgres 的 42703，或自己的 PGRST204 */
+function isMissingColumnError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const code = "code" in error ? String((error as { code?: unknown }).code ?? "") : "";
+  return code === "42703" || code === "PGRST204";
+}
+
+/** 探測結果：known=false 表示「這次沒問出結果」（網路／逾時），不可快取 */
+type ProbeResult = { known: boolean; exists: boolean };
+
+/** 真正的探測；任何例外都收斂成 known=false，絕不 throw 給呼叫端 */
+async function probe(table: string, column: string): Promise<ProbeResult> {
+  const supabase = anonClient();
+  if (!supabase) return { known: false, exists: false };
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const query = supabase.from(table).select(column).limit(0);
+
+    // 逾時就當「這次沒問出來」，不寫入快取（下次再試）
+    const timeout = new Promise<{ timedOut: true }>((resolve) => {
+      timer = setTimeout(() => resolve({ timedOut: true }), PROBE_TIMEOUT_MS);
+    });
+
+    const raced = await Promise.race([
+      query.then((r: unknown) => ({ timedOut: false as const, r })),
+      timeout,
+    ]);
+
+    if (raced.timedOut) {
+      console.warn(`[schema-probe] ${table}.${column} 探測逾時，暫且當作沒有這一欄`);
+      return { known: false, exists: false };
+    }
+
+    const { error } = raced.r as { error: unknown };
+    if (!error) return { known: true, exists: true };
+    if (isMissingColumnError(error)) return { known: true, exists: false };
+
+    // 其他錯誤（權限、表不存在、網路…）也回 false，但不快取
+    console.warn(
+      `[schema-probe] ${table}.${column} 探測失敗（當作沒有這一欄）：`,
+      (error as { message?: unknown }).message
+    );
+    return { known: false, exists: false };
+  } catch (err) {
+    console.warn(`[schema-probe] ${table}.${column} 探測例外（當作沒有這一欄）：`, err);
+    return { known: false, exists: false };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * 探測某表是否存在某欄位（PostgREST 欄位不存在會回 400/42703）。
+ * 結果以 module 級 Map 快取（每個 server instance 只探一次），失敗一律當「不存在」。
+ *
+ * 注意：回傳 false 代表「現在不要碰這一欄」，**不代表**資料表壞了；
+ *       呼叫端應該安靜地回退舊行為（例如只寫桌面版），不要因此回 500。
+ */
+export async function hasColumn(table: string, column: string): Promise<boolean> {
+  if (!IDENT_RE.test(table) || !IDENT_RE.test(column)) return false;
+
+  // 未設定 Supabase env：直接回 false，不快取（避免把「還沒設定」當成永久結論）
+  if (!anonClient()) return false;
+
+  const key = `${table}.${column}`;
+  const hit = cache.get(key);
+  if (hit) {
+    // 否定答案有 TTL：站主貼了 migration 之後，同一個 server instance
+    // 不必等重新部署就會開始回 true（不然要等到下一次 cold start）。
+    if (hit.expiresAt > Date.now()) return hit.promise;
+    cache.delete(key);
+  }
+
+  const pending = probe(table, column).then((result) => {
+    if (!result.known) {
+      // 網路／逾時等不確定結果：立刻過期，下次重新探測
+      cache.set(key, { promise: pending, expiresAt: 0 });
+    } else if (!result.exists) {
+      // 確定「沒有這一欄」：快取 NEGATIVE_TTL_MS，之後再問一次
+      cache.set(key, { promise: pending, expiresAt: Date.now() + NEGATIVE_TTL_MS });
+    }
+    return result.exists;
+  });
+
+  // 先佔位（正面答案永久有效），resolve 後再依結果調整 expiresAt
+  cache.set(key, { promise: pending, expiresAt: Number.POSITIVE_INFINITY });
+  return pending;
+}
+
+/**
+ * 清空探測快取。**只給測試用**（例如測試要在同一個 process 內
+ * 模擬「migration 前 / migration 後」兩種狀態）。
+ * 正式流程不需要呼叫。
+ */
+export function resetSchemaProbeCache(): void {
+  cache.clear();
+}

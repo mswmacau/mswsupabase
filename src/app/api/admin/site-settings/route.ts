@@ -130,6 +130,26 @@ export async function POST(request: Request) {
     const oldTheme = normalizeTheme(prev?.value ?? {}, DEFAULT_THEME);
     const old: SiteTheme = oldTheme.ok ? oldTheme.theme : DEFAULT_THEME;
 
+    // 【需求 2】手機版圖片路徑（選配 JSON key：logo_mobile_path / hero_bg_mobile_path）
+    //   契約：body 有帶 → 驗證後寫入（帶 null 或空字串＝清成 null）；
+    //        body 沒帶 → **保留舊值**，不覆蓋既有 key。
+    //   為什麼不能「缺 key 就寫 null」：這兩個 key 是後加的，舊前端／舊快取的 JS
+    //   不會送，若一律寫 null，管理員只要存一次配色就會把已上傳的手機版圖洗掉。
+    //   注意：這兩個 key 刻意不在 DEFAULT_THEME 裡，所以上面 P1-1 的
+    //   「必填鍵齊備檢查」不受影響（舊前端的請求照樣過）。
+    const mobileMissing: Record<string, string> = {};
+    for (const key of ["logo_mobile_path", "hero_bg_mobile_path"] as const) {
+      if (!(key in bodyRecord)) {
+        next[key] = old[key] ?? null;
+        continue;
+      }
+      const p = next[key];
+      if (p && !(await imageExists(supabase, p))) {
+        mobileMissing[key] = "圖片不存在，請重新上傳。";
+      }
+    }
+    if (Object.keys(mobileMissing).length > 0) return jsonValidation(mobileMissing);
+
     // 4) UPSERT
     const { error } = await supabase.from("app_settings").upsert(
       {

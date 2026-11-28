@@ -75,6 +75,19 @@ const nextConfig: NextConfig = {
         destination: "/coaches#about",
         permanent: true, // 308
       },
+      /**
+       * 收費與會籍下架（2026-11-28 站主決定）
+       *
+       * `/pricing` 不再提供，一律 308 回首頁。與 `/about` 同理：寫在路由層
+       * 才會回真正的 3xx（頁面層的 permanentRedirect 在有 `loading.tsx`
+       * 的串流外殼下會變客戶端跳轉、回 200）。`src/app/pricing/page.tsx`
+       * 保留為第二層保險。
+       */
+      {
+        source: "/pricing",
+        destination: "/",
+        permanent: true, // 308
+      },
     ];
   },
 

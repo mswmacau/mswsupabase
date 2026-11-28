@@ -3,10 +3,20 @@
  *
  * 契約（回傳外殼一律是 src/lib/api.ts 的 { ok:true, ... } / { ok:false, error, code, fields? }）：
  *   GET  → 200 { ok:true, slides:[HomeSlide] }            （含停用，sort_order 升冪）
- *   POST { action:'create', path, alt, link_url?, sort_order? }
- *        → 201 { ok:true, slide, message }
- *   POST { action:'update', id, alt?, link_url?, sort_order?, is_active?, starts_at?, ends_at? }
- *        → 200 { ok:true, slide, message }                 （只寫 body 有提供的欄位）
+ *   POST { action:'create', path, alt, link_url?, sort_order?, path_mobile_path? }
+ *        → 201 { ok:true, slide, mobile_saved, message }
+ *   POST { action:'update', id, alt?, link_url?, sort_order?, is_active?, starts_at?, ends_at?, path_mobile_path? }
+ *        → 200 { ok:true, slide, mobile_saved, message }     （只寫 body 有提供的欄位）
+ *
+ * 【path_mobile_path（需求 2，2026-11-28）】
+ *   手機版圖（4:3）的路徑，選配，格式口徑與 path 相同。
+ *   · DB 還沒有這一欄（站主未貼 supabase/migration-20261128-mobile-variants.sql）時：
+ *     不 select、不 insert／update，該 key 直接剝掉，請求照常成功（絕不因此 400）。
+ *   · 回傳的 mobile_saved 是機器可讀欄位：true = 本次帶的 path_mobile_path 已寫進 DB
+ *     （含明確清成 null）；false = 沒帶，或 DB 還沒有這一欄。
+ *     update 若「只帶 path_mobile_path 而 DB 沒有這一欄」，回 200 + mobile_saved:false
+ *     （那是站方狀態，不是使用者輸入錯誤，故不回 400；此路徑沒有 message）。
+ *   · 既有欄位、驗證、audit log 行為完全不變。
  *   POST { action:'remove', id }
  *        → 200 { ok:true, removed:<id>, storage_deleted:boolean, message }
  *   POST { action:'reorder', ids:[uuid] }
@@ -39,6 +49,7 @@
 import { revalidatePath, revalidateTag } from "next/cache"; import type { SupabaseClient } from "@supabase/supabase-js"; import { authorizeModule } from "@/lib/admin-guard";
 import { writeAuditLog } from "@/lib/audit";
 import { HOME_SLIDES_MAX, HOME_SLIDES_TAG, type HomeSlide } from "@/lib/home-slides";
+import { hasColumn } from "@/lib/schema-probe";
 import {
   isUuid,
   jsonBadJson,
@@ -55,6 +66,22 @@ import {
 
 const SITE_ASSETS = "site-assets";
 const SLIDE_COLUMNS = "id,path,alt,link_url,sort_order,is_active,starts_at,ends_at";
+
+/**
+ * 手機版欄位（需求 2，見 supabase/migration-20261128-mobile-variants.sql）。
+ *
+ * 【為什麼要動態組欄位清單】
+ * PostgREST 只要 select／insert／update 碰到不存在的欄位，整個請求就回 400（42703）。
+ * 站主還沒貼 migration 時，若這裡照樣寫 path_mobile_path，管理員連「只改替代文字」都會失敗。
+ * 因此一律先用 hasColumn() 問一次（結果由 src/lib/schema-probe.ts 快取），
+ * 沒有這一欄就不選、不寫，回退到既有行為。
+ */
+const MOBILE_COLUMN = "path_mobile_path";
+
+/** 依「DB 有沒有 path_mobile_path」決定要 select 哪些欄位（新增欄位時形狀仍然穩定：一律回 path_mobile_path:null） */
+function slideColumns(withMobile: boolean): string {
+  return withMobile ? `${SLIDE_COLUMNS},${MOBILE_COLUMN}` : SLIDE_COLUMNS;
+}
 
 /**
  * 圖片路徑：必須是 site-assets 的 home/ 前綴圖片。
@@ -87,6 +114,9 @@ function toSlide(row: Record<string, unknown>): HomeSlide {
     is_active: row.is_active !== false,
     starts_at: typeof row.starts_at === "string" ? row.starts_at : null,
     ends_at: typeof row.ends_at === "string" ? row.ends_at : null,
+    // 沒有手機版欄位（migration 未執行）或該列沒填 → 一律 null，形狀不變
+    path_mobile_path:
+      typeof row.path_mobile_path === "string" && row.path_mobile_path ? row.path_mobile_path : null,
   };
 }
 
@@ -218,6 +248,30 @@ function parseLinkUrl(
   return { provided: true, value: trimmed };
 }
 
+/**
+ * path_mobile_path 解析（選填，需求 2）：
+ *   · 沒提供 → provided=false（create/update 都不寫這一欄）
+ *   · null／空白 → 清成 null（＝不用手機版，前台回退桌面版）
+ *   · 其餘與 path 完全同一套口徑（home/ 前綴、jpg/png/webp、≤300、不含 .. 與反斜線）
+ */
+function parseMobilePath(
+  body: Record<string, unknown>,
+  fields: Record<string, string>
+): { provided: boolean; value: string | null } {
+  if (!Object.prototype.hasOwnProperty.call(body, "path_mobile_path")) {
+    return { provided: false, value: null };
+  }
+  const raw = body.path_mobile_path;
+  if (raw === null || raw === undefined) return { provided: true, value: null };
+  if (typeof raw !== "string" || raw.trim() === "") return { provided: true, value: null };
+  const err = pathError(raw);
+  if (err) {
+    fields.path_mobile_path = err;
+    return { provided: true, value: null };
+  }
+  return { provided: true, value: raw.trim() };
+}
+
 /** sort_order 解析（選填，整數 -9999–9999） */
 function parseSortOrder(
   body: Record<string, unknown>,
@@ -328,16 +382,20 @@ export async function GET() {
     if (!auth.ok) return auth.res;
     const { supabase } = auth;
 
+    // 有沒有手機版欄位（migration 未執行時不選它，否則整個 GET 會 400、後台變 0 筆）
+    const withMobile = await hasColumn("home_slides", MOBILE_COLUMN);
+
     const { data, error } = await supabase
       .from("home_slides")
-      .select(SLIDE_COLUMNS)
+      .select(slideColumns(withMobile))
       .order("sort_order", { ascending: true })
       .order("created_at", { ascending: true })
       .limit(HOME_SLIDES_MAX);
 
     if (error) return dbFail("GET /api/admin/slides", error);
 
-    const slides = ((data as Record<string, unknown>[]) ?? []).map(toSlide);
+    // slideColumns() 回的是動態字串，supabase-js 無法推斷列型別 → 走 unknown 轉一次
+    const slides = ((data as unknown as Record<string, unknown>[]) ?? []).map(toSlide);
     return jsonOk({ slides });
   } catch (err) {
     return jsonDbError("GET /api/admin/slides", err);
@@ -380,6 +438,7 @@ export async function POST(request: Request) {
       const alt = parseAltStrict(body, fields);
       const linkUrl = parseLinkUrl(body, fields);
       const sortOrder = parseSortOrder(body, fields);
+      const mobile = parseMobilePath(body, fields);
 
       if (Object.keys(fields).length > 0) return jsonValidation(fields);
 
@@ -411,6 +470,10 @@ export async function POST(request: Request) {
         nextSort = Math.min(currentMax + SORT_STEP, SORT_MAX);
       }
 
+      const withMobile = await hasColumn("home_slides", MOBILE_COLUMN);
+      // 欄位不存在就剝掉 path_mobile_path：寧可只存桌面版，也不能讓整個 insert 400
+      const mobileSaved = withMobile && mobile.provided;
+
       const { data: inserted, error: insErr } = await supabase
         .from("home_slides")
         .insert({
@@ -418,8 +481,9 @@ export async function POST(request: Request) {
           alt: alt ?? "",
           link_url: linkUrl.provided ? linkUrl.value : null,
           sort_order: nextSort,
+          ...(mobileSaved ? { path_mobile_path: mobile.value } : {}),
         })
-        .select(SLIDE_COLUMNS)
+        .select(slideColumns(withMobile))
         .single();
 
       if (insErr) return dbFail("POST /api/admin/slides insert", insErr);
@@ -436,6 +500,9 @@ export async function POST(request: Request) {
       return jsonOk(
         {
           slide: toSlide(inserted as unknown as Record<string, unknown>),
+          // 機器可讀：這次請求帶的手機版路徑有沒有真的寫進 DB
+          // （false 可能是「沒帶」或「DB 還沒有 path_mobile_path 這一欄」）
+          mobile_saved: mobileSaved,
           message: "已新增輪播圖。",
         },
         201
@@ -508,17 +575,21 @@ export async function POST(request: Request) {
         return jsonValidation({ id: "輪播圖編號格式錯誤。" }, "請檢查輪播圖編號。");
       }
 
-      // 先取回 path（刪了就查不到）
+      // 先取回 path（刪了就查不到）。有手機版欄位時一併取，
+      // 否則每刪一張就有一個手機版檔留在 bucket 變孤兒（QA 20261128 P2）。
+      const withMobile = await hasColumn("home_slides", MOBILE_COLUMN);
       const { data: row, error: readErr } = await supabase
         .from("home_slides")
-        .select("id,path")
+        .select(withMobile ? `id,path,${MOBILE_COLUMN}` : "id,path")
         .eq("id", id)
         .maybeSingle();
 
       if (readErr) return dbFail("POST /api/admin/slides remove read", readErr);
       if (!row) return jsonNotFound(SLIDE_NOT_FOUND_MSG);
 
-      const targetPath = String((row as { path: string }).path ?? "");
+      const rowRec = row as unknown as Record<string, unknown>;
+      const targetPath = String(rowRec.path ?? "");
+      const mobilePath = withMobile ? String(rowRec[MOBILE_COLUMN] ?? "") : "";
 
       const { data: deleted, error: delErr } = await supabase
         .from("home_slides")
@@ -533,12 +604,14 @@ export async function POST(request: Request) {
 
       // Storage 物件：best-effort，失敗只記 log、不擋主流程
       // （DB 列已刪，留孤兒物件比讓管理員刪不掉好處理；storage 政策見 schema-r6.sql:151）
+      // 桌面版與手機版一次 remove：兩個路徑都是 {uid}/… 形狀，同一個 bucket、同一套政策。
+      const storagePaths = [targetPath, mobilePath].filter((p) => p !== "");
       let storageDeleted = false;
-      if (targetPath) {
+      if (storagePaths.length > 0) {
         try {
           const { error: storageErr } = await supabase.storage
             .from(SITE_ASSETS)
-            .remove([targetPath]);
+            .remove(storagePaths);
           if (storageErr) {
             console.warn(
               "[admin/slides] Storage 刪除失敗（不擋主流程）：",
@@ -558,7 +631,7 @@ export async function POST(request: Request) {
         actorId,
         "home",
         "slides-remove",
-        `刪除首頁輪播圖（${targetPath}${storageDeleted ? "" : "，Storage 物件待清理"}）`
+        `刪除首頁輪播圖（${storagePaths.join("、") || "無檔案"}${storageDeleted ? "" : "，Storage 物件待清理"}）`
       );
 
       return jsonOk({
@@ -605,8 +678,34 @@ export async function POST(request: Request) {
     const endsAt = parseTimestamp(body, "ends_at", fields);
     if (endsAt.provided) patch.ends_at = endsAt.value;
 
+    const mobile = parseMobilePath(body, fields);
+
     if (Object.keys(fields).length > 0) return jsonValidation(fields);
+
+    // 手機版欄位：先問 DB 有沒有這一欄（hasColumn 有快取，成本≈一次）
+    const withMobile = await hasColumn("home_slides", MOBILE_COLUMN);
+    // mobile_saved：這次請求帶的 path_mobile_path 有沒有真的寫進 DB
+    //（含明確清空成 null＝true；沒帶＝false；DB 還沒這一欄＝false）
+    const mobileSaved = withMobile && mobile.provided;
+    if (withMobile && mobile.provided) patch.path_mobile_path = mobile.value;
+
     if (Object.keys(patch).length === 0) {
+      // 只帶了 path_mobile_path、而 DB 還沒有這一欄：這不是使用者輸入錯誤，
+      // 是站方還沒跑 migration → 回 200 + mobile_saved:false 讓前端提示，
+      // 不回 400（否則裁剪功能在尚未 migration 的站台會變成一片紅字）。
+      if (mobile.provided && !withMobile) {
+        const { data: current, error: readErr } = await supabase
+          .from("home_slides")
+          .select(slideColumns(false))
+          .eq("id", id)
+          .maybeSingle();
+        if (readErr) return dbFail("POST /api/admin/slides update read", readErr);
+        if (!current) return jsonNotFound(SLIDE_NOT_FOUND_MSG);
+        return jsonOk({
+          slide: toSlide(current as unknown as Record<string, unknown>),
+          mobile_saved: false,
+        });
+      }
       return jsonValidation({}, "沒有需要更新的欄位。");
     }
 
@@ -646,7 +745,7 @@ export async function POST(request: Request) {
       .from("home_slides")
       .update(patch)
       .eq("id", id)
-      .select(SLIDE_COLUMNS)
+      .select(slideColumns(withMobile))
       .single();
 
     if (updErr) {
@@ -668,6 +767,7 @@ export async function POST(request: Request) {
 
     return jsonOk({
       slide: toSlide(updated as unknown as Record<string, unknown>),
+      mobile_saved: mobileSaved,
       message: "已更新輪播圖。",
     });
   } catch (err) {

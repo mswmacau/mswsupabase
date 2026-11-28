@@ -194,44 +194,68 @@ export default async function HyroxResultsPage({
             </div>
           ) : (
             <>
-              {/* 前 3 名大卡（#1 高亮） */}
+              {/* 前 3 名頒獎台（金／銀／銅；桌面第 1 名居中，台階底端對齊） */}
               {podium.length > 0 && (
-                <ul className="mt-6 grid gap-3 sm:grid-cols-3">
-                  {podium.map((row) => (
-                    <li
-                      key={row.id}
-                      className={`card-dark relative overflow-hidden p-5 ${
-                        row.id === podium[0].id ? "border-vital/60" : ""
-                      }`}
-                    >
-                      {row.id === podium[0].id && (
-                        <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-vital/70 via-white/20 to-transparent" />
-                      )}
-                      <p className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.18em] text-white/45">
-                        {row.id === podium[0].id ? (
-                          <Trophy size={12} className="text-vital-bright" />
-                        ) : (
-                          <Medal size={12} />
+                <ul className="mt-6 grid grid-cols-3 items-end gap-2 sm:gap-3">
+                  {podium.map((row, i) => {
+                    const s = PODIUM_STYLES[i];
+                    const isFirst = i === 0;
+                    return (
+                      <li
+                        key={row.id}
+                        style={{ animationDelay: `${i * 60}ms` }}
+                        className={`card-dark podium-in relative flex min-w-0 flex-col overflow-hidden p-2.5 sm:p-3.5 md:p-4 ${s.border} ${s.order} ${
+                          isFirst
+                            ? "podium-glow transition-transform duration-300 hover:scale-[1.02]"
+                            : ""
+                        }`}
+                      >
+                        {isFirst && (
+                          <div
+                            className={`pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r ${s.hairline}`}
+                          />
                         )}
-                        第 {podium.indexOf(row) + 1} 名
-                      </p>
-                      <BoardName row={row} big />
-                      <p className="stat-figure tnum mt-3 break-words text-2xl font-black text-white md:text-3xl">
-                        {formatFinish(row.finish_seconds)}
-                      </p>
-                      <RaceShort row={row} />
-                    </li>
-                  ))}
+                        <p className="flex min-w-0 items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.18em] text-white/45">
+                          {isFirst ? (
+                            <Trophy size={12} className="text-gold" />
+                          ) : (
+                            <Medal size={12} />
+                          )}
+                          第 {i + 1} 名
+                        </p>
+                        <BoardName row={row} big />
+                        {/* 時間字級在手機縮小：375 時三欄每格內容寬僅 ≈86px，
+                            text-2xl 的 HH:MM:SS 會超出而被 overflow-hidden 裁掉 */}
+                        <p className="stat-figure tnum mt-2 break-words text-base font-black text-white sm:text-xl md:text-2xl">
+                          {formatFinish(row.finish_seconds)}
+                        </p>
+                        <RaceShort row={row} />
+                        {/* 頒獎台階：下段色塊。高度固定，內容區高度由內容決定，
+                            不會被台階擠掉；數字僅裝飾（名次已在上方文字） */}
+                        <div
+                          className={`mt-3 flex items-center justify-center ${s.stageHeight} ${s.stage}`}
+                        >
+                          <span
+                            aria-hidden
+                            className={`stat-figure tnum leading-none ${s.number}`}
+                          >
+                            {i + 1}
+                          </span>
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
 
-              {/* 第 4 名起：清單行（行高 ≥44px） */}
+              {/* 第 4 名起：清單行（行高 ≥44px）；進場延遲每列 +30ms，上限 12 列 */}
               {rest.length > 0 && (
                 <ol className="mt-4 divide-y divide-[var(--line-fine)] border-t border-[var(--line-fine)]">
-                  {rest.map((row) => (
+                  {rest.map((row, i) => (
                     <li
                       key={row.id}
-                      className="flex min-h-11 flex-wrap items-center gap-x-4 gap-y-1 py-3"
+                      style={{ animationDelay: `${Math.min(i, 12) * 30}ms` }}
+                      className="board-in flex min-h-11 flex-wrap items-center gap-x-4 gap-y-1 py-3"
                     >
                       <span className="rank-figure tnum w-8 flex-none text-right text-sm font-bold text-white/35">
                         {board.indexOf(row) + 1}
@@ -251,18 +275,18 @@ export default async function HyroxResultsPage({
           )}
         </section>
 
-        {/* ===== 右 1/3：粘性卡（我的提交＋提交 CTA）；390 時順序堆疊 ===== */}
+        {/* ===== 右 1/3：粘性卡（我的提交＋提交 CTA）；390 時順序堆疊 =====
+            已登入時這裡**不再重複列出提交清單**——清單已經在下方表單旁的粘性欄
+            （見 #submit 區的 lg:col-span-4）。同一頁出現兩份完全相同的清單是雜訊，
+            也讓「我的完賽提交」這個標題在同一頁出現兩次。這裡只留跳轉 CTA。 */}
         <aside className="min-w-0 lg:sticky lg:top-24 lg:col-span-1 lg:self-start">
           {profile ? (
             <div className="card-dark p-6">
-              {/* §5-7 凍結文案 */}
-              <h2 className="text-lg font-black tracking-tight">我的完賽提交</h2>
-              <div className="mt-4">
-                <MyHyroxResults rows={mine} />
-              </div>
+              {/* §5-7 凍結文案（兩條皆為既有字串） */}
+              <h2 className="text-lg font-black tracking-tight">提交完賽成績</h2>
               <a
                 href="#submit"
-                className="btn-base btn-vital btn-slab mt-6 min-h-11 w-full"
+                className="btn-base btn-vital btn-slab mt-5 min-h-11 w-full"
               >
                 <Clock3 size={16} /> 提交我的完賽成績 <ArrowRight size={15} />
               </a>
@@ -295,14 +319,62 @@ export default async function HyroxResultsPage({
               上傳完賽證明截圖，經後台核對後上榜
             </p>
           </div>
-          <div className="mt-6 max-w-2xl">
-            <ResultSubmitForm divisions={divisions} />
+          {/* 桌面 8／4：左表單、右「我的完賽提交」摘要（粘性）。
+              上方三欄 grid 維持 §1.6 決策不動；頁首那張 aside 已不列清單，
+              因此全頁只有這裡一份「我的完賽提交」——沒有重複內容，也沒有
+              重複的 DOM id（MyHyroxResults 本身不輸出任何 id）。 */}
+          <div className="mt-6 lg:grid lg:grid-cols-12 lg:gap-8">
+            <div className="min-w-0 lg:col-span-8">
+              <ResultSubmitForm divisions={divisions} />
+            </div>
+            <div className="mt-8 min-w-0 lg:col-span-4 lg:mt-0 lg:sticky lg:top-24 lg:self-start">
+              <div className="card-dark p-6">
+                {/* §5-7 凍結文案 */}
+                <h2 className="text-lg font-black tracking-tight">我的完賽提交</h2>
+                <div className="mt-4">
+                  <MyHyroxResults rows={mine} />
+                </div>
+              </div>
+            </div>
           </div>
         </section>
       )}
     </div>
   );
 }
+
+/**
+ * 頒獎台三階色票（索引＝名次 1／2／3）。
+ * 顏色一律走 globals.css @theme 的 --color-gold / --color-silver /
+ * --color-bronze，JSX 不寫 hex；`order` 讓桌面版第 1 名居中（視覺 2／1／3），
+ * 手機維持 1／2／3 的閱讀順序。台階高度：手機 86／68／58、桌面 96／76／64。
+ */
+const PODIUM_STYLES = [
+  {
+    border: "border-gold/60",
+    hairline: "from-gold/70 via-gold/25 to-transparent",
+    stage: "bg-gradient-to-b from-gold/35 via-gold/15 to-gold/5",
+    stageHeight: "h-[86px] md:h-[96px]",
+    number: "text-[3.5rem] text-gold",
+    order: "md:order-2",
+  },
+  {
+    border: "border-silver/50",
+    hairline: "from-silver/70 via-silver/25 to-transparent",
+    stage: "bg-gradient-to-b from-silver/30 via-silver/12 to-silver/5",
+    stageHeight: "h-[68px] md:h-[76px]",
+    number: "text-[2.75rem] text-silver",
+    order: "md:order-1",
+  },
+  {
+    border: "border-bronze/50",
+    hairline: "from-bronze/70 via-bronze/25 to-transparent",
+    stage: "bg-gradient-to-b from-bronze/30 via-bronze/12 to-bronze/5",
+    stageHeight: "h-[58px] md:h-[64px]",
+    number: "text-[2.5rem] text-bronze",
+    order: "md:order-3",
+  },
+] as const;
 
 /** 榜一列的「姓名／隊伍」顯示（Q-2 拍板：隊名主文字、隊友名第二行小字） */
 function BoardName({
@@ -347,7 +419,7 @@ function RaceShort({ row }: { row: { race_name: string; race_date: string } }) {
   const md = row.race_date.slice(5).replace("-", "/");
   return (
     <span
-      className="min-w-0 max-w-[11rem] flex-none truncate text-xs text-white/45"
+      className="block min-w-0 max-w-[11rem] flex-none truncate text-xs text-white/45"
       title={`${row.race_name} · ${row.race_date}`}
     >
       {row.race_name} · {md}

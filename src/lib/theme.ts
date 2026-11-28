@@ -33,6 +33,16 @@ export interface SiteTheme {
   tagline_en: string | null; // ≤160，null = 空
   logo_path: string | null; // ^logo/…(jpg|jpeg|png|webp)$，null = 用文字 LOGO
   hero_bg_path: string | null; // ^hero/…(jpg|jpeg|png|webp)$，null = 用漸層預設背景
+  /**
+   * 手機版 Logo（1:1）。**選配**：null／缺省 = 前台回退 logo_path。
+   * 存在 app_settings.site_theme 這個 JSON 內的 key，不是獨立資料表欄位
+   * （見 supabase/migration-20261128-mobile-variants.sql 檔頭說明）。
+   * 刻意寫成 optional：DEFAULT_THEME 不含這兩欄，
+   * 才不會讓 api/admin/site-settings 的「必填鍵齊備檢查」把舊前端擋成 400。
+   */
+  logo_mobile_path?: string | null;
+  /** 手機版 Hero 背景（4:3）。**選配**：null／缺省 = 前台回退 hero_bg_path。 */
+  hero_bg_mobile_path?: string | null;
   color_ink: string; // #RRGGBB
   color_ink_soft: string;
   color_ink_line: string;
@@ -330,6 +340,42 @@ function normalizeInternal(
       fields.hero_bg_path = "Hero 背景圖片格式錯誤，請重新上傳。";
   }
 
+  /* --- 手機版圖片路徑（選配；缺 key 沿用 base，DEFAULT_THEME 為 undefined → null） --- */
+  // 口徑與 logo_path／hero_bg_path 完全相同：同一個前綴、同樣的副檔名白名單。
+  // 缺 key（舊前端／舊資料）→ 沿用 base，不會把已存的手機版路徑默默洗掉；
+  // 明確給 null 或空字串 → 清成 null（前台回退桌面版）。
+  const logoMobilePath = imagePath(
+    src,
+    "logo_mobile_path",
+    "logo",
+    base.logo_mobile_path ?? null
+  );
+  if (
+    has(src, "logo_mobile_path") &&
+    src.logo_mobile_path !== null &&
+    typeof src.logo_mobile_path === "string"
+  ) {
+    // 訊息刻意沿用「桌面版同欄位」的既有字串（本輪文案凍結：除工單白名單外
+    // 不得新增任何文字）。錯誤會顯示在對應的上傳欄位下方，位置本身已能區分
+    // 是 Logo 還是 Hero，不需要再為手機版多造一句文案。
+    if (logoMobilePath !== src.logo_mobile_path.trim())
+      fields.logo_mobile_path = "Logo 圖片格式錯誤，請重新上傳。";
+  }
+  const heroBgMobilePath = imagePath(
+    src,
+    "hero_bg_mobile_path",
+    "hero",
+    base.hero_bg_mobile_path ?? null
+  );
+  if (
+    has(src, "hero_bg_mobile_path") &&
+    src.hero_bg_mobile_path !== null &&
+    typeof src.hero_bg_mobile_path === "string"
+  ) {
+    if (heroBgMobilePath !== src.hero_bg_mobile_path.trim())
+      fields.hero_bg_mobile_path = "Hero 背景圖片格式錯誤，請重新上傳。";
+  }
+
   /* --- 9 個顏色 --- */
   const colors = {} as Pick<SiteTheme, ThemeColorField>;
   for (const key of COLOR_FIELDS) {
@@ -415,6 +461,8 @@ function normalizeInternal(
       tagline_en: taglineEn,
       logo_path: logoPath,
       hero_bg_path: heroBgPath,
+      logo_mobile_path: logoMobilePath,
+      hero_bg_mobile_path: heroBgMobilePath,
       ...colors,
       font_preset: fontPreset,
       font_stack_custom: fontStackCustom,

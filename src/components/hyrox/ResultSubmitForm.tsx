@@ -81,6 +81,28 @@ const pad2 = (n: number) => String(n).padStart(2, "0");
 const MIN_SECONDS = 60;
 const MAX_SECONDS = 86399;
 
+/** 區塊豎線：3px cobalt 靠左（本元件五個區塊共用） */
+const BLOCK_CLASS = "border-l-[3px] border-cobalt pl-3 md:pl-4";
+
+/**
+ * 欄位標籤樣式：只在「本元件」的 label 上套用，
+ * 刻意不改 globals.css 的 .label 全域樣式（避免波及其他表單）。
+ */
+const LABEL_CLASS =
+  "label flex items-center gap-2 text-xs uppercase tracking-[0.2em] text-white/50";
+
+/** 步驟編號方塊（01–05）：純裝飾，序號不重複進讀屏輸出 */
+function StepNo({ n }: { n: string }) {
+  return (
+    <span
+      aria-hidden
+      className="inline-flex h-6 w-6 flex-none items-center justify-center rounded-[4px] bg-cobalt text-[11px] font-black tracking-normal text-white"
+    >
+      {n}
+    </span>
+  );
+}
+
 export function ResultSubmitForm({
   divisions,
 }: {
@@ -298,13 +320,17 @@ export function ResultSubmitForm({
   }
 
   return (
-    <form onSubmit={onSubmit} className="space-y-6" noValidate>
+    <form
+      onSubmit={onSubmit}
+      className="slab space-y-6 border border-[var(--line-fine)] bg-black/20 p-5 md:p-7"
+      noValidate
+    >
       {/* 頂部錯誤（欄位級以外的：409／401／400 尚未開放…） */}
       {error && (
         <div
           role="alert"
           aria-live="polite"
-          className="slab border border-red-500/40 bg-red-500/10 px-4 py-3"
+          className="slab border border-vital/50 bg-vital/10 px-4 py-3"
         >
           <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.18em] text-red-300">
             <AlertCircle size={14} /> 提交失敗
@@ -362,10 +388,11 @@ export function ResultSubmitForm({
         </div>
       )}
 
-      {/* ===== 1. 比賽類別：選擇卡 2 欄（§1.6；單人／隊伍分組） ===== */}
-      <div id={anchorId("division_code")}>
-        <p className="label" id="division-group-label">
-          比賽類別
+      {/* ===== 01 項目：比賽類別（選擇卡 2 欄；單人／隊伍分組） ===== */}
+      <div id={anchorId("division_code")} className={BLOCK_CLASS}>
+        <p className={LABEL_CLASS} id="division-group-label">
+          <StepNo n="01" />
+          <span className="min-w-0 break-words">比賽類別</span>
         </p>
         <div
           role="group"
@@ -412,15 +439,20 @@ export function ResultSubmitForm({
         <FieldError message={fieldErrors.division_code} id="err-division_code" />
       </div>
 
-      {/* ===== 2. 完賽時間：HH：MM：SS 三個獨立數字欄（各自 stepper＋鍵盤） ===== */}
-      <div id={anchorId("finish_time")}>
-        <p className="label" id="finish-label">
-          完賽時間
+      {/* ===== 02 完賽時間：HH：MM：SS 三個獨立數字欄（各自 stepper＋鍵盤） =====
+          手機（<640）把三欄改為縱向堆疊：375／390 時表單卡內寬僅 ≈295px，
+          3×（44＋數字欄＋44）＋分隔符必定橫向溢出，因此單欄縱排；
+          sm 起回到一列橫排。分隔用的「：」是純裝飾（aria-hidden），
+          縱排時隱藏，每個數字欄都有自己的「時／分／秒」單位標示。 */}
+      <div id={anchorId("finish_time")} className={BLOCK_CLASS}>
+        <p className={LABEL_CLASS} id="finish-label">
+          <StepNo n="02" />
+          <span className="min-w-0 break-words">完賽時間</span>
         </p>
         <div
           role="group"
           aria-labelledby="finish-label"
-          className={`mt-2 flex items-stretch gap-2 ${fieldErrors.finish_time ? "rounded-sm ring-1 ring-red-500/40 ring-offset-2 ring-offset-transparent" : ""}`}
+          className={`mt-2 flex flex-col gap-2 sm:flex-row sm:items-stretch ${fieldErrors.finish_time ? "rounded-sm ring-1 ring-vital/40 ring-offset-2 ring-offset-transparent" : ""}`}
         >
           <TimeStepper
             id="finish-hh"
@@ -430,7 +462,10 @@ export function ResultSubmitForm({
             max={23}
             onChange={setHh}
           />
-          <span aria-hidden className="self-center text-lg font-bold text-white/40">
+          <span
+            aria-hidden
+            className="hidden self-center text-lg font-bold text-white/40 sm:inline"
+          >
             ：
           </span>
           <TimeStepper
@@ -441,7 +476,10 @@ export function ResultSubmitForm({
             max={59}
             onChange={setMm}
           />
-          <span aria-hidden className="self-center text-lg font-bold text-white/40">
+          <span
+            aria-hidden
+            className="hidden self-center text-lg font-bold text-white/40 sm:inline"
+          >
             ：
           </span>
           <TimeStepper
@@ -454,59 +492,63 @@ export function ResultSubmitForm({
           />
         </div>
         <FieldError message={fieldErrors.finish_time} id="err-finish_time" />
-        <p className="mt-1.5 text-xs text-white/45">
+        <p className="mt-1.5 text-xs text-white/60">
           以 24 小時制填寫，例：1 小時 23 分 45 秒 → 01：23：45。
         </p>
       </div>
 
-      {/* ===== 3. 賽事名稱／比賽日期 ===== */}
-      <div className="grid gap-5 sm:grid-cols-2">
-        <div id={anchorId("race_name")}>
-          <label className="label" htmlFor="race_name">
-            賽事名稱
-          </label>
-          <input
-            id="race_name"
-            name="race_name"
-            type="text"
-            value={raceName}
-            onChange={(e) => setRaceName(e.target.value)}
-            maxLength={80}
-            required
-            placeholder="例：2026 HYROX 廣州站"
-            aria-invalid={!!fieldErrors.race_name}
-            aria-describedby={fieldErrors.race_name ? "err-race_name" : undefined}
-            className={`field ${fieldErrors.race_name ? "border-red-500/70" : ""}`}
-          />
-          <FieldError message={fieldErrors.race_name} id="err-race_name" />
-        </div>
+      {/* ===== 03 賽事＋日期 ===== */}
+      <div className={BLOCK_CLASS}>
+        <div className="grid gap-5 sm:grid-cols-2">
+          <div id={anchorId("race_name")}>
+            <label className={LABEL_CLASS} htmlFor="race_name">
+              <StepNo n="03" />
+              <span className="min-w-0 break-words">賽事名稱</span>
+            </label>
+            <input
+              id="race_name"
+              name="race_name"
+              type="text"
+              value={raceName}
+              onChange={(e) => setRaceName(e.target.value)}
+              maxLength={80}
+              required
+              placeholder="例：2026 HYROX 廣州站"
+              aria-invalid={!!fieldErrors.race_name}
+              aria-describedby={fieldErrors.race_name ? "err-race_name" : undefined}
+              className={`field min-h-11 ${fieldErrors.race_name ? "border-vital" : ""}`}
+            />
+            <FieldError message={fieldErrors.race_name} id="err-race_name" />
+          </div>
 
-        <div id={anchorId("race_date")}>
-          <label className="label" htmlFor="race_date">
-            比賽日期
-          </label>
-          <input
-            id="race_date"
-            name="race_date"
-            type="date"
-            value={raceDate}
-            ref={dateInputRef}
-            onChange={(e) => setRaceDate(e.target.value)}
-            required
-            aria-invalid={!!fieldErrors.race_date}
-            aria-describedby={fieldErrors.race_date ? "err-race_date" : undefined}
-            className={`field ${fieldErrors.race_date ? "border-red-500/70" : ""}`}
-          />
-          <FieldError message={fieldErrors.race_date} id="err-race_date" />
+          <div id={anchorId("race_date")}>
+            <label className={LABEL_CLASS} htmlFor="race_date">
+              <span className="min-w-0 break-words">比賽日期</span>
+            </label>
+            <input
+              id="race_date"
+              name="race_date"
+              type="date"
+              value={raceDate}
+              ref={dateInputRef}
+              onChange={(e) => setRaceDate(e.target.value)}
+              required
+              aria-invalid={!!fieldErrors.race_date}
+              aria-describedby={fieldErrors.race_date ? "err-race_date" : undefined}
+              className={`field min-h-11 ${fieldErrors.race_date ? "border-vital" : ""}`}
+            />
+            <FieldError message={fieldErrors.race_date} id="err-race_date" />
+          </div>
         </div>
       </div>
 
-      {/* ===== 4. 隊伍欄位：team_size>1 才渲染（§1.6 動態） ===== */}
+      {/* ===== 04 隊伍＋隊友：team_size>1 才渲染（§1.6 動態，條件不動） ===== */}
       {isTeam && (
-        <>
+        <div className={`${BLOCK_CLASS} space-y-5`}>
           <div id={anchorId("team_name")}>
-            <label className="label" htmlFor="team_name">
-              隊伍名稱
+            <label className={LABEL_CLASS} htmlFor="team_name">
+              <StepNo n="04" />
+              <span className="min-w-0 break-words">隊伍名稱</span>
             </label>
             <input
               id="team_name"
@@ -519,14 +561,14 @@ export function ResultSubmitForm({
               placeholder="例：MSW A 隊"
               aria-invalid={!!fieldErrors.team_name}
               aria-describedby={fieldErrors.team_name ? "err-team_name" : undefined}
-              className={`field ${fieldErrors.team_name ? "border-red-500/70" : ""}`}
+              className={`field min-h-11 ${fieldErrors.team_name ? "border-vital" : ""}`}
             />
             <FieldError message={fieldErrors.team_name} id="err-team_name" />
           </div>
 
           <div id={anchorId("teammates")}>
-            <p className="label" id="teammates-label">
-              隊友姓名
+            <p className={LABEL_CLASS} id="teammates-label">
+              <span className="min-w-0 break-words">隊友姓名</span>
             </p>
             <div role="group" aria-labelledby="teammates-label" className="mt-2 space-y-3">
               {teammates.map((name, i) => (
@@ -547,111 +589,118 @@ export function ResultSubmitForm({
                     maxLength={40}
                     placeholder={`隊友 ${i + 1} 姓名`}
                     aria-invalid={!!fieldErrors.teammates}
-                    className={`field ${fieldErrors.teammates ? "border-red-500/70" : ""}`}
+                    className={`field min-h-11 ${fieldErrors.teammates ? "border-vital" : ""}`}
                   />
                 </div>
               ))}
             </div>
             <FieldError message={fieldErrors.teammates} id="err-teammates" />
-            <p className="mt-1.5 text-xs text-white/45">
+            <p className="mt-1.5 text-xs text-white/60">
               {division?.label}為 {teamSize} 人組別，請填 {teamSize - 1} 位隊友姓名。
             </p>
           </div>
-        </>
+        </div>
       )}
 
-      {/* ===== 5. 完賽證明截圖（同 /run 的選圖 → 預覽 → 壓縮上傳） ===== */}
-      <div id={anchorId("image_path")}>
-        <label className="label" htmlFor="result-screenshot">
-          完賽證明截圖
-        </label>
+      {/* ===== 05 截圖＋備註（同 /run 的選圖 → 預覽 → 壓縮上傳） =====
+          編號跟著「實際渲染的區塊」走：單人組沒有 04 隊伍，截圖就是 04，
+          否則畫面會出現 01／02／03／05 跳號，看起來像漏了一個必填區塊。 */}
+      <div className={`${BLOCK_CLASS} space-y-5`}>
+        <div id={anchorId("image_path")}>
+          <label className={LABEL_CLASS} htmlFor="result-screenshot">
+            <StepNo n={isTeam ? "05" : "04"} />
+            <span className="min-w-0 break-words">完賽證明截圖</span>
+          </label>
 
-        <input
-          ref={fileRef}
-          id="result-screenshot"
-          name="result-screenshot"
-          type="file"
-          accept={RULES.ALLOWED_IMAGE_TYPES.filter((t) => t !== "image/heic").join(",")}
-          required
-          className="hidden"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (!f) {
-              setSelectedFile(null);
-              setPreview(null);
-              setFileName("");
-              return;
-            }
-            setSelectedFile(f);
-            setFileName(f.name);
-            setPreview(URL.createObjectURL(f));
-            setFieldErrors((prev) => ({ ...prev, image_path: undefined }));
-          }}
-        />
+          <input
+            ref={fileRef}
+            id="result-screenshot"
+            name="result-screenshot"
+            type="file"
+            accept={RULES.ALLOWED_IMAGE_TYPES.filter((t) => t !== "image/heic").join(",")}
+            required
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (!f) {
+                setSelectedFile(null);
+                setPreview(null);
+                setFileName("");
+                return;
+              }
+              setSelectedFile(f);
+              setFileName(f.name);
+              setPreview(URL.createObjectURL(f));
+              setFieldErrors((prev) => ({ ...prev, image_path: undefined }));
+            }}
+          />
 
-        {preview ? (
-          <div className="slab overflow-hidden border border-[var(--line-fine)] bg-black/30">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={preview}
-              alt="截圖預覽"
-              className="max-h-64 w-full object-contain"
-            />
-            <div className="flex items-center justify-between gap-3 border-t border-[var(--line-fine)] px-3 py-2">
-              <span className="min-w-0 truncate text-xs text-white/70">{fileName}</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setPreview(null);
-                  setSelectedFile(null);
-                  setFileName("");
-                  if (fileRef.current) fileRef.current.value = "";
-                }}
-                className="clip-slab inline-flex min-h-11 flex-none items-center gap-1 bg-white/5 px-3 text-xs text-white/80 transition hover:bg-white/10"
-                aria-label="移除圖片"
-              >
-                <X size={14} /> 移除
-              </button>
+          {preview ? (
+            <div className="slab overflow-hidden border border-[var(--line-fine)] bg-black/30">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={preview}
+                alt="截圖預覽"
+                className="max-h-64 w-full object-contain"
+              />
+              <div className="flex items-center justify-between gap-3 border-t border-[var(--line-fine)] px-3 py-2">
+                <span className="min-w-0 truncate text-xs text-white/70">
+                  {fileName}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreview(null);
+                    setSelectedFile(null);
+                    setFileName("");
+                    if (fileRef.current) fileRef.current.value = "";
+                  }}
+                  className="clip-slab inline-flex min-h-11 flex-none items-center gap-1 border border-cobalt/40 bg-white/5 px-3 text-xs text-white/80 transition hover:border-cobalt hover:bg-white/10"
+                  aria-label="移除圖片"
+                >
+                  <X size={14} /> 移除
+                </button>
+              </div>
             </div>
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={() => fileRef.current?.click()}
-            aria-describedby={fieldErrors.image_path ? "err-image_path" : undefined}
-            className={`slab flex w-full flex-col items-center gap-2 border border-dashed px-4 py-9 text-center transition hover:border-cobalt-bright hover:bg-black/40 ${
-              fieldErrors.image_path
-                ? "border-red-500/60 bg-red-500/[0.04]"
-                : "border-white/25 bg-black/20"
-            }`}
-          >
-            <ImagePlus size={28} className="text-white/70" />
-            <span className="text-sm font-semibold text-white/75">
-              點擊上傳完賽證明截圖
-            </span>
-            <span className="text-xs text-white/60">
-              支援 JPG / PNG / WEBP，長邊超過 1600px 會自動壓縮；不支援 iPhone HEIC
-            </span>
-          </button>
-        )}
-        <FieldError message={fieldErrors.image_path} id="err-image_path" />
-      </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => fileRef.current?.click()}
+              aria-describedby={fieldErrors.image_path ? "err-image_path" : undefined}
+              className={`slab flex w-full flex-col items-center gap-2 border border-dashed px-4 py-9 text-center transition hover:border-cobalt-bright hover:bg-black/40 ${
+                fieldErrors.image_path
+                  ? "border-vital bg-vital/[0.04]"
+                  : "border-white/25 bg-black/20"
+              }`}
+            >
+              <ImagePlus size={28} className="text-white/70" />
+              <span className="text-sm font-semibold text-white/75">
+                點擊上傳完賽證明截圖
+              </span>
+              <span className="text-xs text-white/60">
+                支援 JPG / PNG / WEBP，長邊超過 1600px 會自動壓縮；不支援 iPhone HEIC
+              </span>
+            </button>
+          )}
+          <FieldError message={fieldErrors.image_path} id="err-image_path" />
+        </div>
 
-      {/* ===== 6. 備註（選填） ===== */}
-      <div>
-        <label className="label" htmlFor="result-note">
-          備註（選填）
-        </label>
-        <input
-          id="result-note"
-          name="result-note"
-          type="text"
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          maxLength={200}
-          placeholder="例：組別、風速等想補充的資料"
-          className="field"
-        />
+        {/* 備註（選填） */}
+        <div>
+          <label className={LABEL_CLASS} htmlFor="result-note">
+            <span className="min-w-0 break-words">備註（選填）</span>
+          </label>
+          <input
+            id="result-note"
+            name="result-note"
+            type="text"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            maxLength={200}
+            placeholder="例：組別、風速等想補充的資料"
+            className="field min-h-11"
+          />
+        </div>
       </div>
 
       {/* 送出（凍結文案 §5-5：提交按鈕） */}
@@ -697,9 +746,9 @@ function DivisionCard({
       aria-pressed={active}
       className={`slab min-h-11 w-full border px-3 py-2.5 text-left text-sm transition ${
         active
-          ? "border-vital bg-vital/15 font-bold text-white"
+          ? "border-cobalt bg-cobalt/15 font-bold text-white"
           : invalid
-            ? "border-red-500/50 bg-white/[0.03] text-white/75 hover:border-white/30"
+            ? "border-vital/70 bg-white/[0.03] text-white/75 hover:border-white/30"
             : "border-white/15 bg-white/[0.03] text-white/75 hover:border-white/30"
       }`}
     >
@@ -707,7 +756,7 @@ function DivisionCard({
       <span
         aria-hidden
         className={`mt-1 block text-[10px] font-semibold uppercase tracking-[0.14em] ${
-          active ? "text-vital-bright" : "text-white/40"
+          active ? "text-accent-blue" : "text-white/40"
         }`}
       >
         {division.team_size === 1 ? "單人" : `${division.team_size} 人組`}
@@ -743,7 +792,7 @@ function TimeStepper({
         type="button"
         onClick={() => onChange(clamp(value - 1))}
         aria-label={`${unitLabel}減 1`}
-        className="clip-slab inline-flex min-h-11 min-w-11 flex-none items-center justify-center bg-white/5 text-lg font-bold text-white/80 transition hover:bg-white/10"
+        className="clip-slab inline-flex min-h-11 min-w-11 flex-none items-center justify-center border border-cobalt/40 bg-white/5 text-lg font-bold text-white/80 transition hover:border-cobalt hover:bg-cobalt/15"
       >
         −
       </button>
@@ -759,7 +808,7 @@ function TimeStepper({
           min={min}
           max={max}
           onChange={(e) => onChange(clamp(parseInt(e.target.value, 10)))}
-          className="field h-11 pr-7 text-center tabular-nums"
+          className="field tnum h-12 pr-7 text-center text-[22px] md:text-2xl"
         />
         <span
           aria-hidden
@@ -772,7 +821,7 @@ function TimeStepper({
         type="button"
         onClick={() => onChange(clamp(value + 1))}
         aria-label={`${unitLabel}加 1`}
-        className="clip-slab inline-flex min-h-11 min-w-11 flex-none items-center justify-center bg-white/5 text-lg font-bold text-white/80 transition hover:bg-white/10"
+        className="clip-slab inline-flex min-h-11 min-w-11 flex-none items-center justify-center border border-cobalt/40 bg-white/5 text-lg font-bold text-white/80 transition hover:border-cobalt hover:bg-cobalt/15"
       >
         ＋
       </button>

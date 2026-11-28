@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import { Fragment } from "react";
 import Link from "next/link";
-import { ArrowRight, Trophy } from "lucide-react";
+import { ArrowRight, ChevronLeft, ChevronRight, Trophy } from "lucide-react";
 import { BrandIntro } from "@/components/BrandIntro";
 /* 首頁圖片輪播：資料由後台 /admin/slides 維護（表 public.home_slides） */
 import { SlideCarousel } from "@/components/home/SlideCarousel";
@@ -34,7 +34,7 @@ import {
 import type { HyroxEvent } from "@/lib/types";
 import { RULES } from "@/lib/config";
 import type { BlockId, SiteBlock } from "@/lib/content";
-import { publicAssetUrl } from "@/lib/assets";
+import { pickImagePair, publicAssetUrl } from "@/lib/assets";
 import {
   currentMonth,
   formatKm,
@@ -103,6 +103,58 @@ const isHomeBlockId = (id: BlockId): id is HomeBlockId =>
  */
 function fxDelay(seconds: number): CSSProperties {
   return { "--fx-d": `${seconds}s` } as CSSProperties;
+}
+
+/* =====================================================================
+ * 首頁月曆的「月份切換」（2026-11-28）
+ *
+ * 站主：「首頁日曆看不到 12 月的 HYROX」——12 月沒有已發布班表時，
+ * 可選月份原本只來自 training_months，於是整塊月曆退回降級卡。
+ * 現在的可達月份 = 班表月份 ∪ HYROX 月份，並可用 `?y=&m=` 指定，
+ * 標題右側給兩顆純圖示的上一月／下一月。
+ * ===================================================================== */
+
+type YearMonth = { year: number; month: number };
+
+/** 月份查詢參數：`?y=2026&m=12`（或等價的 `?month=2026-12`） */
+type MonthParams = {
+  y?: string | string[];
+  m?: string | string[];
+  month?: string | string[];
+};
+
+/**
+ * `?y=2026&m=12` 或 `?month=2026-12` → { year, month }；
+ * 非法或超出範圍回 null（不 throw）。
+ *
+ * ⚠️ 這是 `src/app/events/page.tsx` 同名函式的**複製**，刻意不抽成共用模組：
+ * 本輪禁區是「不改 /events」，抽檔就必須動它的 import 與呼叫點。
+ * 兩邊的解析口徑（含 `?month=` 別名、2024–2100 範圍）必須一致，
+ * 日後改一邊請同步改另一邊，否則同一組網址在兩頁行為不同。
+ */
+function parseYearMonth(params: MonthParams): YearMonth | null {
+  const pick = (v: string | string[] | undefined) =>
+    Array.isArray(v) ? v[0] : v;
+
+  const rawMonth = pick(params.month);
+  const alias =
+    rawMonth && /^\d{4}-\d{1,2}$/.test(rawMonth) ? rawMonth : null;
+
+  const rawY = alias ? alias.slice(0, 4) : pick(params.y);
+  const rawM = alias ? alias.slice(5) : pick(params.m);
+  if (!rawY || !rawM) return null;
+
+  const year = Number(rawY);
+  const month = Number(rawM);
+  if (!Number.isInteger(year) || !Number.isInteger(month)) return null;
+  if (year < 2024 || year > 2100 || month < 1 || month > 12) return null;
+
+  return { year, month };
+}
+
+/** 首頁月份切換的網址（首頁沒有其他 query 參數要保留） */
+function homeMonthHref(ym: YearMonth): string {
+  return `/?y=${ym.year}&m=${ym.month}`;
 }
 
 /* =====================================================================
@@ -248,7 +300,15 @@ function renderHeroDesc(desc: string) {
   );
 }
 
-export default async function HomePage() {
+export default async function HomePage({
+  searchParams,
+}: {
+  /**
+   * ⚠️ **必須 optional**：`src/app/preview/page.tsx` 直接 `<HomePage />`
+   * 呼叫（無 props）。改成必填會讓 /preview 的 TS 檢查失敗。
+   */
+  searchParams?: Promise<{ y?: string; m?: string }>;
+}) {
   const month = currentMonth();
   // T-5 / T-20：首頁文案與區塊設定改讀 DB（site_content / site_blocks），
   // DB 無值時回落 DEFAULT_*（逐字等於原有硬編碼，沙箱渲染與基線一致）。
@@ -290,42 +350,88 @@ export default async function HomePage() {
     getHyroxEvents({ includeArchived: true }),
   ]);
 
-  /** 優先顯示「含今天」的已發布月份，沒有就退回最新已發布月份 */
-  const todayYearMonth = {
+  /** 優先顯示「含今天」的可達月份，沒有就退回最新可達月份 */
+  const todayYearMonth: YearMonth = {
     year: Number(todayISO.slice(0, 4)),
     month: Number(todayISO.slice(5, 7)),
   };
-  const thisMonthPublished = availableMonths.find(
-    (m) => m.year === todayYearMonth.year && m.month === todayYearMonth.month
-  );
-  const latestPublished =
-    availableMonths.length > 0 ? availableMonths[availableMonths.length - 1] : null;
-  const scheduleMonth = thisMonthPublished ?? latestPublished;
 
-  // 班表與賽事都要「顯示月份」才查得到，所以兩支並行、放喺 months 之後
-  const monthQueries = scheduleMonth
+  /**
+   * 可達月份 = 班表月份 ∪ HYROX 月份（本輪**不含**賽事月份，賽事仍照舊只鋪
+   * 在「顯示月份」那一格，不影響可切範圍）。
+   *
+   * 為什麼要併 HYROX：2026-12 只有 HYROX 場次、班表還沒發布，
+   * `getAvailableMonths()` 不會回 12 月 → 使用者永遠切不到、也看不到 12/16 那場。
+   * 這裡只加「非 draft 且已有 event_date」的場次（日期待定的場次貢獻不了月份）。
+   */
+  const reachable: YearMonth[] = [
+    ...availableMonths.map((m) => ({ year: m.year, month: m.month })),
+    ...hyroxAll
+      .filter((e) => e.status !== "draft" && e.event_date)
+      .map((e) => ({
+        year: Number(e.event_date!.slice(0, 4)),
+        month: Number(e.event_date!.slice(5, 7)),
+      })),
+  ]
+    .filter(
+      (m, i, arr) =>
+        arr.findIndex((x) => x.year === m.year && x.month === m.month) === i
+    )
+    .sort((a, b) => a.year - b.year || a.month - b.month);
+
+  /**
+   * `?? {}` 是必要的：`/preview` 直接 `<HomePage />` 呼叫，這裡收到的是
+   * `undefined`（不是空物件）。**不要**寫成 `const { y, m } = await searchParams`
+   * ——解構 undefined 會 TypeError，只有管理員預覽頁會 500。
+   * `parseYearMonth({})` 走 `pick()` 的空值保護回 null，安全。
+   */
+  const params: MonthParams = (await searchParams) ?? {};
+  const requested = parseYearMonth(params);
+  const isReachable = (ym: YearMonth) =>
+    reachable.some((m) => m.year === ym.year && m.month === ym.month);
+
+  /**
+   * 顯示月份：?y/?m（必須在可達月份內）→ 含今天的月份（若可達）
+   * → 可達月份的最後一個 → 都沒有則 null（走原本的降級卡）。
+   *
+   * 刻意不用 `Array.prototype.at()`：tsconfig 的 lib 含 esnext，tsc 不會報錯，
+   * 但舊版微信內建瀏覽器（X5）沒有這個方法，而這段是在 server component 跑
+   * → 會直接讓首頁 500。用索引取最後一個，並先判長度（空陣列保護）。
+   */
+  const display: YearMonth | null =
+    (requested && isReachable(requested) ? requested : null) ??
+    (isReachable(todayYearMonth) ? todayYearMonth : null) ??
+    (reachable.length > 0 ? reachable[reachable.length - 1] : null);
+
+  // 班表與賽事都要「顯示月份」才查得到，所以兩支並行、放喺月份決定之後
+  const monthQueries = display
     ? await Promise.all([
-        getScheduleMonth(scheduleMonth.year, scheduleMonth.month),
-        getRaceEventsForMonth(scheduleMonth.year, scheduleMonth.month),
+        getScheduleMonth(display.year, display.month),
+        getRaceEventsForMonth(display.year, display.month),
       ])
     : null;
+  /**
+   * HYROX-only 月份（例如 2026-12）這裡必然是 null —— 沒有已發布班表。
+   * **這不是「不要渲染月曆」的理由**：下面的渲染條件看的是 homeDays，
+   * 不是 homeSchedule，否則就看不到該月的 HYROX 場次。
+   */
   const homeSchedule = monthQueries ? monthQueries[0] : null;
   const monthRaces: CalendarRaceRow[] = monthQueries ? monthQueries[1] : [];
 
-  const scheduleMonthKey = scheduleMonth
-    ? `${scheduleMonth.year}-${String(scheduleMonth.month).padStart(2, "0")}`
+  const displayKey = display
+    ? `${display.year}-${String(display.month).padStart(2, "0")}`
     : null;
 
   /**
    * 當月要畫上日曆的 HYROX 場次。過濾口徑與 /events 的 hyroxInMonth 完全一致：
    * 排除 draft、必須有 event_date、且屬於顯示月份（含 archived）。
    */
-  const hyroxInMonth = scheduleMonthKey
+  const hyroxInMonth = displayKey
     ? hyroxAll.filter(
         (e) =>
           e.status !== "draft" &&
           e.event_date !== null &&
-          e.event_date.slice(0, 7) === scheduleMonthKey
+          e.event_date.slice(0, 7) === displayKey
       )
     : [];
 
@@ -342,14 +448,26 @@ export default async function HomePage() {
     raceHomeToViews(e, todayISO)
   );
 
-  const homeDays = scheduleMonth
+  const homeDays = display
     ? buildMonthDays({
-        year: scheduleMonth.year,
-        month: scheduleMonth.month,
+        year: display.year,
+        month: display.month,
+        // homeSchedule 為 null 時 classViews 是空陣列，月曆只剩 HYROX／賽事
         sessions: sortSessionViews([...classViews, ...hyroxViews, ...raceViews]),
         todayISO,
       })
     : [];
+
+  /* 月份切換：在可達月份之間走；不可切時渲染 disabled 的 <button>。 */
+  const displayIndex = display
+    ? reachable.findIndex((m) => m.year === display.year && m.month === display.month)
+    : -1;
+  const prevMonth: YearMonth | null =
+    displayIndex > 0 ? reachable[displayIndex - 1] : null;
+  const nextMonth: YearMonth | null =
+    displayIndex >= 0 && displayIndex < reachable.length - 1
+      ? reachable[displayIndex + 1]
+      : null;
 
   /* 2026-11：hero 右欄（含「下一場定期訓練」卡與倒數）已下架——場次資訊在
      下方「本月場次」日曆與 /training 已有，屬重複。倒數目標時刻
@@ -357,7 +475,12 @@ export default async function HomePage() {
   const isLoggedIn = Boolean(profile);
 
   // Hero 背景圖（後台設定）：有則顯示並覆上黑色遮罩，無則維持預設漸層 + 網格
-  const heroBgUrl = publicAssetUrl(theme.hero_bg_path);
+  // 需求 2：手機版（4:3）與桌面版（16:9）是兩張圖。用「兩層 div + CSS 斷點」
+  // 切換而不是 JS：無 JS、無 hydration 也正確，且只有對應寬度那一層會下載。
+  // 手機版路徑不存在（migration 未跑／管理員只傳了桌面版）→ 完全退回單層舊行為。
+  const heroBgPair = pickImagePair(theme.hero_bg_path, theme.hero_bg_mobile_path);
+  const heroBgUrl = publicAssetUrl(heroBgPair.src);
+  const heroBgMobileUrl = publicAssetUrl(heroBgPair.mobileSrc);
   const heroOverlayOpacity = theme.hero_overlay_opacity;
 
   /**
@@ -434,10 +557,23 @@ export default async function HomePage() {
         <>
           {/* E05：背景圖單層視差。JS 冇跑就係原本位置（無 transform）、100% 可見 */}
           <HeroParallax>
-            <div
-              className="absolute inset-0 bg-center bg-cover"
-              style={{ backgroundImage: `url("${heroBgUrl}")` }}
-            />
+            {heroBgMobileUrl ? (
+              <>
+                <div
+                  className="absolute inset-0 hidden bg-center bg-cover md:block"
+                  style={{ backgroundImage: `url("${heroBgUrl}")` }}
+                />
+                <div
+                  className="absolute inset-0 bg-center bg-cover md:hidden"
+                  style={{ backgroundImage: `url("${heroBgMobileUrl}")` }}
+                />
+              </>
+            ) : (
+              <div
+                className="absolute inset-0 bg-center bg-cover"
+                style={{ backgroundImage: `url("${heroBgUrl}")` }}
+              />
+            )}
           </HeroParallax>
           <div
             className="absolute inset-0 bg-ink"
@@ -796,12 +932,75 @@ export default async function HomePage() {
   );
 
   /**
+   * 月份切換（純圖示，貼在月曆標題右側）。
+   *
+   * 不寫可見文字「上一月／下一月」：首頁的月曆標題已經很擠，且 390 寬會把
+   * 標題與按鈕擠成兩行。可讀名稱由 aria-label 提供，圖示本身 aria-hidden。
+   * 不可切時渲染 disabled 的 `<button>`（不是 `<span>`）：span 不在 Tab 順序、
+   * 看起來像按鈕卻點不動，會被正確地判定成壞掉的控制項。
+   * 點擊範圍 min-h-11 min-w-11 = 44×44（WCAG 2.5.5）。
+   */
+  const monthNavButtonClass =
+    "inline-flex min-h-11 min-w-11 flex-none cursor-pointer items-center justify-center border border-white/15 text-white/75 transition hover:border-white/40 hover:bg-white/[0.06] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vital-bright";
+  const monthNavButtonDisabledClass =
+    "inline-flex min-h-11 min-w-11 flex-none cursor-not-allowed items-center justify-center border border-white/10 text-white/25";
+
+  const monthNav = (
+    <div className="flex flex-none items-center gap-1">
+      {prevMonth ? (
+        <Link
+          href={homeMonthHref(prevMonth)}
+          scroll={false}
+          aria-label="上一月"
+          className={monthNavButtonClass}
+        >
+          <ChevronLeft size={16} aria-hidden />
+        </Link>
+      ) : (
+        <button
+          type="button"
+          disabled
+          aria-disabled="true"
+          aria-label="上一月"
+          className={monthNavButtonDisabledClass}
+        >
+          <ChevronLeft size={16} aria-hidden />
+        </button>
+      )}
+      {nextMonth ? (
+        <Link
+          href={homeMonthHref(nextMonth)}
+          scroll={false}
+          aria-label="下一月"
+          className={monthNavButtonClass}
+        >
+          <ChevronRight size={16} aria-hidden />
+        </Link>
+      ) : (
+        <button
+          type="button"
+          disabled
+          aria-disabled="true"
+          aria-label="下一月"
+          className={monthNavButtonDisabledClass}
+        >
+          <ChevronRight size={16} aria-hidden />
+        </button>
+      )}
+    </div>
+  );
+
+  /**
    * 「本月場次」——首頁版日曆。
    *
    * 站主原話：「主頁同活動頁面都可以放，請你兩個版本都做俾我睇」。
    * 2026-11 站主再指示：「主頁的也要是**完整版**，而且日曆中我看不到
    * hyrox 比賽的顯示」→ 已移除 compact，並併入 HYROX 付費場與賽事
    * （資料組裝見上方 hyroxHomeToView / raceHomeToViews）。
+   *
+   * 2026-11-28：可達月份併入 HYROX 月份並加上月份切換（見上方 reachable /
+   * display）。渲染條件因此改看 `homeDays`，**不再要求 homeSchedule 存在**——
+   * 12 月這種「只有 HYROX、班表未發布」的月份也必須畫出月曆。
    *
    * 位置（站主 2026-02 指定）：緊接在統計帶之後、排行榜之前，
    * 由 render 端的 scheduleAfterId 插入。色帶用 band-0：前一塊統計帶是
@@ -818,17 +1017,21 @@ export default async function HomePage() {
           點日期看當日的時間、教練、場地與名額，直接報名。
         </p>
 
-        {scheduleMonth && homeSchedule ? (
+        {display && homeDays.length > 0 ? (
           <div className="mt-6">
             <ScheduleCalendar
               // 換月時重掛載：選中的場次不該跨月沿用
-              key={`${scheduleMonth.year}-${scheduleMonth.month}`}
-              year={scheduleMonth.year}
-              month={scheduleMonth.month}
+              key={`${display.year}-${display.month}`}
+              year={display.year}
+              month={display.month}
               days={homeDays}
               legend={legend}
               classesByColor={classesByColor}
               todayISO={todayISO}
+              /* 該月完全沒有已發布班表（例如只有 HYROX 場次）時不帶後綴，
+                 避免出現「2026 年 12 月班表」這種語意不實的標題。 */
+              headingSuffix={homeSchedule ? undefined : ""}
+              monthNav={monthNav}
               /* 2026-11-23 站主：手機沿用桌面的整月日曆（不再用逐日議程清單），
                  所以首頁與 /events 現在都是整月，沒有「只列今天之後」的分支。 */
             />

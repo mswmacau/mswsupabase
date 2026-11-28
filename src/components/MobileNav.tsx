@@ -302,18 +302,11 @@ export function MobileNav({
                   <LogoutButton className="btn-base btn-ghost btn-slab min-h-11 justify-center !text-red-300" />
                 </>
               ) : (
-                <>
-                  <Link href="/login" className="btn-base btn-ghost btn-slab min-h-11">
-                    會員登入
-                  </Link>
-                  {/* E08 按下回饋：只喺未帶 data-fx-magnet / data-fx-tilt 嘅元素上加（紅線 8） */}
-                  <Link
-                    href="/signup"
-                    className="btn-base btn-vital btn-slab min-h-11 active:scale-[0.97] active:duration-100"
-                  >
-                    立即加入
-                  </Link>
-                </>
+                /* 未登入：只有「會員登入」。原註冊 CTA（/signup）已於
+                   2026-11-28 由站主決定從導覽下架，不在這裡重複出現。 */
+                <Link href="/login" className="btn-base btn-ghost btn-slab min-h-11">
+                  會員登入
+                </Link>
               )}
 
               <div

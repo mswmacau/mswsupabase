@@ -341,8 +341,18 @@ export function SettingsForm({ initialTheme }: { initialTheme: SiteTheme }) {
             <AssetUploader
               kind="logo"
               value={form.logo_path}
-              onChange={(p) => setField("logo_path", p)}
+              /**
+               * 需求 2：Logo 一律裁成 1:1，**不產生**手機版。
+               * 這裡順手把 logo_mobile_path 清成 null：換了新 Logo 卻留著舊的手機版，
+               * 前台在 <768px 會繼續顯示上一代的圖（pickImage 手機優先）。清掉之後
+               * 前台自然回退到 logo_path，也就是剛裁好的這一張。
+               */
+              onChange={(p) => {
+                setField("logo_path", p);
+                setField("logo_mobile_path", null);
+              }}
               aspect="1/1"
+              cropMode="square"
               hint="建議 512×512 正方形 PNG，透明背景最佳。"
             />
             <FieldHint>影響：頂部選單左上角的網站 Logo。</FieldHint>
@@ -355,8 +365,18 @@ export function SettingsForm({ initialTheme }: { initialTheme: SiteTheme }) {
             <AssetUploader
               kind="hero"
               value={form.hero_bg_path}
-              onChange={(p) => setField("hero_bg_path", p)}
+              /**
+               * 需求 2：Hero 一次裁出兩個尺寸——16:9 給桌機、4:3 給手機。
+               * 手機版路徑寫進 theme 的 hero_bg_mobile_path（後端已接受的 JSON key）。
+               * 移除（path=null）時 mobilePath 是 undefined，一併清成 null，
+               * 否則前台會留著一張已經刪掉的手機版路徑。
+               */
+              onChange={(p, mobilePath) => {
+                setField("hero_bg_path", p);
+                setField("hero_bg_mobile_path", mobilePath ?? null);
+              }}
               aspect="16/9"
+              cropMode="dual"
               hint="首頁大圖背景；建議 1600×900 以上，留空則使用預設漸層背景。"
             />
             <FieldHint>影響：首頁最上方大圖區的背景照片。</FieldHint>

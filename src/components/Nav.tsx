@@ -216,19 +216,9 @@ export function Nav({
   const pathname = usePathname();
   const menuOpen = menuOpenPath !== null && menuOpenPath === pathname;
 
-  /**
-   * 首頁的 Nav CTA 降級為外框樣式。
-   *
-   * 理由（站主鐵律「首屏只能有一個實心主色按鈕」）：
-   * 首頁首屏本來有兩顆一模一樣的活力紅實心按鈕（Nav 的「立即加入」與 hero 的
-   * 「立即加入會員」），而且兩者指向同一個 /signup —— 等於同一個動作用同樣的
-   * 音量喊兩次，反而沒有人是主角。因此首頁保留 hero 那顆為唯一實心主色，
-   * Nav 這顆降級為外框（仍是可點、仍 ≥44px、文案不變）。
-   *
-   * ⚠️ 刻意只在 pathname === "/" 生效：/training、/events、/leaderboard
-   * 三頁已各自優化過且不在本次範圍，它們的 Nav 外觀完全不受影響。
-   */
-  const dimNavCta = pathname === "/";
+  // 2026-11-28 站主決定：導覽列不再放註冊 CTA（/signup）——
+  // 註冊入口留在 hero 與 /login 頁的「立即註冊」，導覽列右側只留「會員登入」。
+  // 原本只為那顆按鈕存在的 dimNavCta 已一併移除。
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 24);
@@ -375,30 +365,21 @@ export function Nav({
               )}
             </div>
           ) : (
-            <>
-              <Link
-                href="/login"
-                className="group relative isolate hidden min-h-11 items-center px-4 text-sm font-semibold text-white/80 transition-colors hover:text-white md:inline-flex"
-              >
-                <span
-                  aria-hidden
-                  className="clip-slab absolute inset-0 -z-10 bg-white/[0.06] opacity-0 transition-opacity duration-300 group-hover:opacity-100"
-                />
-                會員登入
-              </Link>
-              <Link
-                href="/signup"
-                // E08 按下回饋：只喺未帶 data-fx-magnet / data-fx-tilt 嘅元素上加（紅線 8）
-                // 用 Tailwind v4 嘅 `scale` 獨立合成屬性，唔會同 hover 嘅 transform 打架
-                // 首頁：降級為外框（.pub-btn-outline 由 public-ui.css 提供），
-                // 令 hero 的實心主色 CTA 成為首屏唯一主角。
-                className={`btn-base btn-slab min-h-11 min-w-11 !px-5 !py-2 text-sm active:scale-[0.97] active:duration-100 ${
-                  dimNavCta ? "pub-btn-outline" : "btn-vital"
-                }`}
-              >
-                立即加入
-              </Link>
-            </>
+            /* 未登入：只有「會員登入」。原註冊 CTA（/signup）已於
+               2026-11-28 由站主決定下架，這裡不留空洞、不留多餘間距
+               （父容器 gap 只作用在實際存在的子項之間）。
+               `hidden md:inline-flex` 保留原樣：手機（<768）本來就由
+               MobileNav 的選單承接登入入口，不在 header 擠第二顆。 */
+            <Link
+              href="/login"
+              className="group relative isolate hidden min-h-11 items-center px-4 text-sm font-semibold text-white/80 transition-colors hover:text-white md:inline-flex"
+            >
+              <span
+                aria-hidden
+                className="clip-slab absolute inset-0 -z-10 bg-white/[0.06] opacity-0 transition-opacity duration-300 group-hover:opacity-100"
+              />
+              會員登入
+            </Link>
           )}
 
           <MobileNav

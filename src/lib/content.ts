@@ -370,12 +370,14 @@ export const DEFAULT_CONTENT: SiteContent = {
  *
  * 2026-11 「關於我們整併」：`/about` 項已移除（該路由改成永久轉址到
  * `/coaches#about`，內容就在教練團隊頁底部，不必再佔一個選單位）。
- * 移除後剛好等於 `NAV_MIN = 4`，仍在合法範圍內。
  *
- * 2026-11 「收費與會籍」：新增 `/pricing`，**放頂層第 5 項**而不是收進某個群組，
- * 原因是本檔把「可以有子選單」寫死成 `NAV_PARENT_WITH_CHILDREN = "/events"`
- * （見 normalizeNavLink），其他項目帶 children 會被判結構錯誤。5 項仍在
- * `NAV_MIN = 4`～`NAV_MAX = 6` 範圍內。
+ * 2026-11-28 「收費與會籍下架」：站主決定 `/pricing` 下架，本項同時從選單移除，
+ * 路由改為 308 永久轉址回 `/`（`next.config.ts` 的 redirects + 該頁自身的
+ * `permanentRedirect`）。移除後為 5 項，仍在 `NAV_MIN = 4`～`NAV_MAX = 6` 範圍內。
+ *
+ * ⚠️ 本檔把「可以有子選單」寫死成 `NAV_PARENT_WITH_CHILDREN = "/events"`
+ * （見 normalizeNavLink），其他項目帶 children 會被判結構錯誤；
+ * 因此新增頂層項目時不要再順手加 children。
  */
 export const DEFAULT_NAV: SiteNav = {
   links: [
@@ -395,7 +397,6 @@ export const DEFAULT_NAV: SiteNav = {
     // 但語意不同（里程 vs 完賽時間），所以是獨立一項而不是排行榜的子項。
     { href: "/hyrox/results", label: "完賽榜", visible: true },
     { href: "/coaches", label: "教練團隊", visible: true },
-    { href: "/pricing", label: "收費與會籍", visible: true },
   ],
 };
 
@@ -530,17 +531,17 @@ export const DEFAULT_BLOCKS: SiteBlocks = {
  * ============================================================= */
 
 /**
- * 導覽選單允許的連結（= 現行 8 個路由，含 /hyrox 子項；要加新頁面屬技術工作）。
+ * 導覽選單允許的連結（= 現行路由，含 /hyrox 子項；要加新頁面屬技術工作）。
  *
- * `/pricing`（收費與會籍）2026-11 新增：**只加路徑，不會自動出現在線上選單**。
- * 前台導覽優先讀 DB `app_settings.site_nav`，若該筆已存 4 項舊結構，
- * `coerceNav` 會照 DB 回傳（白名單只管「准不准」，不管「有沒有」）——
- * 所以上線後要在後台「導覽」把「收費與會籍」加進去，選單才會出現。
+ * `/pricing`（收費與會籍）已於 2026-11-28 由站主決定下架：路由改為 308 永久
+ * 轉址回 `/`，因此從白名單移除。⚠️ 若 DB `app_settings.site_nav` 仍存有
+ * `/pricing`，`normalizeNavLink` 會判「此連結不在允許的清單」，屬結構性錯誤，
+ * `coerceNav` 會**整套回落預設**（線上選單變成本檔的預設 5 項，後台自訂的
+ * 順序／名稱暫時失效）。動線與 `/about` 相同：先在後台「導覽」刪掉該筆並儲存，
+ * 自訂選單才會恢復。
  *
  * `/about` 已於「關於我們整併」移除：該路由只剩永久轉址到 `/coaches#about`，
- * 內容掛在教練團隊頁底部，不該再被選為選單目標。移除後若 DB 仍有 `/about`
- * 項目，`normalizeNavLink` 會判「此連結不在允許的清單」，所以動線是
- * 「先清 DB 的 site_nav，再上這版程式」。
+ * 內容掛在教練團隊頁底部，不該再被選為選單目標。
  */
 export const NAV_HREFS: readonly string[] = [
   "/",
@@ -552,7 +553,6 @@ export const NAV_HREFS: readonly string[] = [
   // 完賽榜（站主要求放主選單；HYROX 家族，榜身仍是 /hyrox/results 單頁）
   "/hyrox/results",
   "/coaches",
-  "/pricing",
 ];
 
 /** site_pages 的 9 個頁面鍵 */

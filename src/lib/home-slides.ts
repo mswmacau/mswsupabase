@@ -28,6 +28,7 @@ import { cache } from "react";
 import { unstable_cache } from "next/cache";
 import { anonClient } from "./supabase/anon";
 import { createClient } from "./supabase/server";
+import { hasColumn } from "./schema-probe";
 
 /** 一筆首頁輪播圖。欄位與 public.home_slides 一一對應。 */
 export interface HomeSlide {
@@ -36,6 +37,14 @@ export interface HomeSlide {
   path: string;
   /** 替代文字（無障礙必填，1–120 字） */
   alt: string;
+  /**
+   * 手機版圖（4:3）的路徑；**選配**。資料表尚未執行
+   * supabase/migration-20261128-mobile-variants.sql 時一律是 null，
+   * 前台請用 pickImage()（src/lib/assets.ts）自動回退到 path。
+   * getActiveSlides() 會先用 hasColumn() 探測再決定要不要選這一欄
+   * （欄位不存在時 select 會整個 400，後台清單會變成 0 筆）。
+   */
+  path_mobile_path?: string | null;
   /** 點整張圖要去的站內路徑（只會是單一 / 開頭），可為 null */
   link_url: string | null;
   sort_order: number;
@@ -54,6 +63,14 @@ export const HOME_SLIDES_MAX = 30;
 const SLIDE_COLUMNS =
   "id,path,alt,link_url,sort_order,is_active,starts_at,ends_at";
 
+/**
+ * 手機版圖欄位（需求 2）。站主還沒貼
+ * supabase/migration-20261128-mobile-variants.sql 時這一欄不存在，
+ * 硬選會讓整個查詢回 400（42703）→ 首頁輪播變成 0 張。
+ * 因此先用 hasColumn() 探測，不存在就維持原本的欄位清單。
+ */
+const MOBILE_COLUMN = "path_mobile_path";
+
 /** DB 列 → HomeSlide（補上型別與 null 正規化；結構穩定，缺欄位也不會炸） */
 function toSlide(row: Record<string, unknown>): HomeSlide {
   return {
@@ -65,6 +82,11 @@ function toSlide(row: Record<string, unknown>): HomeSlide {
     is_active: row.is_active !== false,
     starts_at: typeof row.starts_at === "string" ? row.starts_at : null,
     ends_at: typeof row.ends_at === "string" ? row.ends_at : null,
+    // 欄位不存在／該列沒填 → null（前台回退桌面版）
+    path_mobile_path:
+      typeof row.path_mobile_path === "string" && row.path_mobile_path
+        ? row.path_mobile_path
+        : null,
   };
 }
 
@@ -74,9 +96,11 @@ export const getActiveSlides = unstable_cache(
     const supabase = anonClient();
     if (!supabase) return [];
 
+    const withMobile = await hasColumn("home_slides", MOBILE_COLUMN);
+
     const { data, error } = await supabase
       .from("home_slides")
-      .select(SLIDE_COLUMNS)
+      .select(withMobile ? `${SLIDE_COLUMNS},${MOBILE_COLUMN}` : SLIDE_COLUMNS)
       .order("sort_order", { ascending: true })
       .order("created_at", { ascending: true })
       .limit(HOME_SLIDES_MAX);
@@ -84,7 +108,9 @@ export const getActiveSlides = unstable_cache(
     // 表還沒建（42P01 / PGRST205）或任何讀取錯誤 → 回空陣列，首頁照常渲染
     if (error || !data) return [];
 
-    return (data as Record<string, unknown>[]).map(toSlide);
+    // 欄位清單是執行期組出來的，supabase-js 的 select 泛型會推成 ParserError；
+    // 這裡的形狀由 toSlide() 逐欄正規化，所以用 unknown 過一層是安全的。
+    return (data as unknown as Record<string, unknown>[]).map(toSlide);
   }),
   ["home-slides"],
   { tags: [HOME_SLIDES_TAG], revalidate: 60 }

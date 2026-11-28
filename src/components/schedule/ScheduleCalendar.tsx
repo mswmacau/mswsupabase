@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { SessionDetailPanel } from "./SessionDetailPanel";
 import { ScheduleLegend } from "./ScheduleLegend";
@@ -59,6 +59,7 @@ export function ScheduleCalendar({
   todayISO,
   compact = false,
   headingSuffix = "班表",
+  monthNav,
 }: {
   year: number;
   month: number;
@@ -78,8 +79,19 @@ export function ScheduleCalendar({
    * 標題尾字，預設「班表」。
    * `/events` 在「該月只有賽事、班表還沒發布」時傳「賽事」，
    * 因為那時的月曆上真的一堂課都沒有，寫「班表」是錯的。
+   * 首頁在「該月完全沒有已發布班表」（例如只有 HYROX 場次的月份）時傳空字串，
+   * 避免出現「2026 年 12 月班表」這種語意不實的標題。
    */
   headingSuffix?: string;
+  /**
+   * 標題右側的月份切換（上一月／下一月）。
+   *
+   * 由呼叫端（Server Component）組好 `<Link>`／`disabled <button>` 再傳進來，
+   * 本元件只負責排版——它是 "use client"，不該知道路由長什麼樣。
+   * **optional**：`/events` 不傳，行為與改動前完全一致（它自己的切換器在
+   * 月曆上方，不需要第二份）。
+   */
+  monthNav?: ReactNode;
 }) {
   /** 第二層：哪一場被打開（有值時開單場詳情面板） */
   const [selected, setSelected] = useState<ScheduleSessionView | null>(null);
@@ -114,10 +126,15 @@ export function ScheduleCalendar({
   return (
     <div className="min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="text-lg font-black tracking-tight text-white md:text-xl">
-          {formatMonthTitle(year, month)}
-          {headingSuffix}
-        </h3>
+        {/* 標題 + 月份切換（首頁才有 monthNav）：切換鈕貼在標題右側，
+            不佔用右邊那組說明文字的空間。 */}
+        <div className="flex min-w-0 items-center gap-2">
+          <h3 className="text-lg font-black tracking-tight text-white md:text-xl">
+            {formatMonthTitle(year, month)}
+            {headingSuffix}
+          </h3>
+          {monthNav}
+        </div>
 
         {/* 舊的兩項說明：手機隱藏，把空間讓給上方顏色圖例 */}
         <div className="hidden items-center gap-4 text-[11px] text-white/50 md:flex">
@@ -175,7 +192,9 @@ export function ScheduleCalendar({
         <div
           className="grid min-w-0 grid-cols-7 border-l border-t border-white/10"
           role="group"
-          aria-label={`${formatMonthTitle(year, month)}班表`}
+          /* 與 h3 用同一個後綴，避免「標題寫 2026 年 12 月、報讀器卻念 12 月班表」。
+             headingSuffix 為空字串（首頁的無班表月份）時改用「場次」這種中性的說法。 */
+          aria-label={`${formatMonthTitle(year, month)}${headingSuffix || "場次"}`}
         >
           {WEEKDAY_LABELS.map((label) => (
             <div

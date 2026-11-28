@@ -13,20 +13,42 @@
  *
  * T-11（V1 O2–O4）：尺寸／比例提示改為常駐顯示——未上傳與已上傳狀態都看得到；
  *       各 kind 有建議像素（父層傳入的 hint 可覆寫）；iPhone HEIC 處理提示統一在此。
+ *
+ * 需求 2（20261128）：新增 cropMode。預設 "none" ＝ 行為與改動前**完全一樣**
+ *       （6 個既有呼叫端不傳這個 prop，一條程式都不會走到新分支）。
+ *       "dual"／"square" 時選檔後先開 ImageCropDialog，確認後才把裁好的
+ *       File（桌面上＋手機版）交給既有的 uploadImageFile() 壓縮上傳——
+ *       壓縮規則（長邊 1600、≤1.2MB）沒有第二套。
+ *       onChange 的第二個參數是 optional：舊呼叫端的 `(p) => …` 不受影響。
  */
 
 import { useRef, useState } from "react";
 import { ImagePlus, Loader2, RefreshCw, Trash2 } from "lucide-react";
 import { uploadImageFile } from "@/lib/upload";
 import { publicAssetUrl } from "@/lib/assets";
+import {
+  ImageCropDialog,
+  type CropOutput,
+  type ImageCropMode,
+} from "@/components/admin/ImageCropDialog";
 
 export interface AssetUploaderProps {
   kind: "event" | "logo" | "hero" | "coach" | "reward";
   value: string | null;
-  onChange: (path: string | null) => void;
+  /**
+   * 第一個參數是桌面版路徑；第二個參數只有 cropMode 不是 "none" 時才可能出現
+   * （"square" 一律是 null／undefined）。既有呼叫端可以只寫 `(p) => …`。
+   */
+  onChange: (path: string | null, mobilePath?: string | null) => void;
   disabled?: boolean;
   aspect?: "16/9" | "2/1" | "1/1" | "auto";
   hint?: string;
+  /**
+   * "none"（預設）＝維持現況，選檔即上傳；
+   * "dual"＝先裁剪，一次輸出 16:9（桌面）＋4:3（手機）；
+   * "square"＝先裁剪，只輸出 1:1 一張。
+   */
+  cropMode?: ImageCropMode | "none";
 }
 
 /** T-11：各 kind 的建議像素與比例（父層可用 hint 覆寫） */
@@ -48,10 +70,13 @@ export function AssetUploader({
   disabled = false,
   aspect = "auto",
   hint,
+  cropMode = "none",
 }: AssetUploaderProps) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  /** 待裁剪的原始檔；非 null 時裁剪彈窗開著 */
+  const [cropFile, setCropFile] = useState<File | null>(null);
 
   const preview = value ? publicAssetUrl(value) : null;
   const aspectClass =
@@ -64,11 +89,42 @@ export function AssetUploader({
           : "";
 
   async function handleFile(f: File) {
+    // cropMode !== "none"：先裁剪，不上傳（確認後才走 uploadCropped）
+    if (cropMode !== "none") {
+      setError(null);
+      setCropFile(f);
+      // 重設 input 值，才選得回同一個檔案
+      if (fileRef.current) fileRef.current.value = "";
+      return;
+    }
+
     setError(null);
     setPending(true);
     try {
       const path = await uploadImageFile(f, kind);
       onChange(path);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "上傳失敗，請稍後再試。");
+    } finally {
+      setPending(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  }
+
+  /**
+   * 裁剪確認後：桌面版先上傳、再上傳手機版，**兩張都成功才呼叫一次 onChange**
+   * （避免出現「桌面版換了、手機版還是舊的」這種半套狀態）。
+   */
+  async function uploadCropped(result: CropOutput) {
+    setCropFile(null);
+    setError(null);
+    setPending(true);
+    try {
+      const desktopPath = await uploadImageFile(result.desktop, kind);
+      const mobilePath = result.mobile
+        ? await uploadImageFile(result.mobile, kind)
+        : null;
+      onChange(desktopPath, mobilePath);
     } catch (e) {
       setError(e instanceof Error ? e.message : "上傳失敗，請稍後再試。");
     } finally {
@@ -155,6 +211,17 @@ export function AssetUploader({
         <p role="alert" aria-live="polite" className="text-xs text-red-300">
           {error}
         </p>
+      )}
+
+      {cropFile && cropMode !== "none" && (
+        <ImageCropDialog
+          // key：換一張原始檔就換一個實例，objectURL／縮放／中心點全部重來
+          key={`${cropFile.name}-${cropFile.size}-${cropFile.lastModified}`}
+          file={cropFile}
+          mode={cropMode}
+          onCancel={() => setCropFile(null)}
+          onConfirm={(result) => void uploadCropped(result)}
+        />
       )}
     </div>
   );

@@ -8,7 +8,9 @@
  *   POST { action:'create', path, alt } | { action:'update', id, alt?, link_url?, is_active? }
  *        | { action:'remove', id } | { action:'reorder', ids }
  *
- * 上傳流程（多張）：逐張 uploadSlideImage(file) → POST create。
+ * 上傳流程（多張）：逐張「裁剪（ImageCropDialog）→ uploadSlideImage ×2 → POST create」。
+ *   需求 2 起，每張圖先裁成 16:9（桌面）＋4:3（手機）兩個尺寸，
+ *   手機版路徑以 path_mobile_path 一併送出；按「取消」＝放棄這批剩下的圖。
  *   一張失敗不影響其他張，最後統一回報「成功 N 張、失敗 M 張」，不會把失敗當成成功。
  *
  * 【為什麼不用 @/lib/upload 的 uploadImageFile】
@@ -39,11 +41,15 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { publicAssetUrl } from "@/lib/assets";
+import { pickImagePair, publicAssetUrl } from "@/lib/assets";
 import { createClient } from "@/lib/supabase/client";
 import { compressImage, extFromMime, ImgError } from "@/lib/image-compress";
 import { FetchError, requestJson } from "@/lib/fetch-json";
 import type { HomeSlide } from "@/lib/home-slides";
+import {
+  ImageCropDialog,
+  type CropOutput,
+} from "@/components/admin/ImageCropDialog";
 import {
   ArrowDown,
   ArrowUp,
@@ -109,6 +115,27 @@ function errorMessage(err: unknown): string {
   return "操作失敗，請稍後再試。";
 }
 
+/**
+ * 手機版圖片路徑。
+ *
+ * 後端（src/app/api/admin/slides/route.ts）已於 2026-11-28 改名為
+ * `path_mobile_path`（對齊「<同欄位>_mobile_path」規則，圖片欄位是 `path`）。
+ * 舊的過渡寫法 `?? withNew.mobile_path` 已移除：HomeSlide 不再有那個欄位。
+ */
+function slideMobilePath(slide: HomeSlide): string | null {
+  const value = slide.path_mobile_path ?? null;
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+}
+
+/**
+ * 後台 create 帶的手機版欄位名。與後端契約一致（白客 2026-11-28 確認）：
+ * 字串＝設定、null／空字串＝清空、不帶＝不動這一欄。
+ * 注意：後端回應的 `mobile_saved:false` 代表「沒帶」或「DB 還沒有這一欄」，
+ * **不是失敗**——DB 欄位要站主手貼 migration 才會存在，所以這裡不把它當錯誤處理
+ * （本輪文案凍結，也不能新增「手機版尚未啟用」之類的提示）。
+ */
+const MOBILE_PATH_KEY = "path_mobile_path" as const;
+
 /* =============================================================
  * 元件
  * ============================================================= */
@@ -144,10 +171,38 @@ export function SlidesManager({ initialSlides }: { initialSlides: HomeSlide[] })
   const fileRef = useRef<HTMLInputElement>(null);
   const aliveRef = useRef(true);
 
+  /* ---------------- 需求 2：逐張裁剪（共用中心＋縮放，一次輸出兩尺寸） ----------------
+   * 這一頁本來就是「多選一次上傳」，所以裁剪做成**逐張排隊**：
+   *   選 5 張 → 第 1 張跳出裁剪彈窗 → 完成裁剪 → 上傳這兩張 → 第 2 張…
+   * 用 Promise 把彈窗的確認／取消接回 for-await 迴圈，避免另寫一套狀態機。
+   * 按「取消」＝放棄這批剩下的圖（已完成的照樣計入成功數）。
+   */
+  const [cropFile, setCropFile] = useState<{ id: number; file: File } | null>(null);
+  const cropIdRef = useRef(0);
+  const cropResolveRef = useRef<((result: CropOutput | null) => void) | null>(null);
+
+  const cropOne = useCallback((file: File) => {
+    return new Promise<CropOutput | null>((resolve) => {
+      cropResolveRef.current = resolve;
+      cropIdRef.current += 1;
+      setCropFile({ id: cropIdRef.current, file });
+    });
+  }, []);
+
+  const finishCrop = useCallback((result: CropOutput | null) => {
+    const resolve = cropResolveRef.current;
+    cropResolveRef.current = null;
+    setCropFile(null);
+    resolve?.(result);
+  }, []);
+
   useEffect(() => {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
+      // 卸載時把還掛著的等待結束掉，否則 for-await 會永遠停在這裡
+      cropResolveRef.current?.(null);
+      cropResolveRef.current = null;
     };
   }, []);
 
@@ -234,11 +289,23 @@ export function SlidesManager({ initialSlides }: { initialSlides: HomeSlide[] })
     let added = 0;
 
     for (const [i, file] of files.entries()) {
+      // 先裁剪（16:9 桌面 ＋ 4:3 手機）；按取消＝放棄這批剩下的圖
+      const cropped = await cropOne(file);
+      if (!cropped) break;
+
       try {
-        const path = await uploadSlideImage(file);
+        const path = await uploadSlideImage(cropped.desktop);
+        const mobilePath = cropped.mobile
+          ? await uploadSlideImage(cropped.mobile)
+          : null;
         await requestJson<{ slide?: HomeSlide }>("/api/admin/slides", {
           method: "POST",
-          body: { action: "create", path, alt: altFromFile(file) },
+          body: {
+            action: "create",
+            path,
+            [MOBILE_PATH_KEY]: mobilePath,
+            alt: altFromFile(file),
+          },
         });
         added += 1;
       } catch (err) {
@@ -360,7 +427,7 @@ export function SlidesManager({ initialSlides }: { initialSlides: HomeSlide[] })
   }
 
   const full = slides.length >= MAX_SLIDES;
-  const busy = uploading !== null || reordering;
+  const busy = uploading !== null || reordering || cropFile !== null;
 
   return (
     <div className="min-w-0 space-y-5">
@@ -481,7 +548,9 @@ export function SlidesManager({ initialSlides }: { initialSlides: HomeSlide[] })
       {slides.length > 0 && (
         <ul className="min-w-0 space-y-1 md:hidden">
           {slides.map((slide, index) => {
-            const url = publicAssetUrl(slide.path);
+            // 手機列（<768px）＝手機版優先；沒有手機版就回退桌面版，不會破圖
+            const pair = pickImagePair(slide.path, slideMobilePath(slide));
+            const url = publicAssetUrl(pair.mobileSrc ?? pair.src);
             const draft = drafts[slide.id] ?? {
               alt: slide.alt,
               link_url: slide.link_url ?? "",
@@ -685,7 +754,10 @@ export function SlidesManager({ initialSlides }: { initialSlides: HomeSlide[] })
       {slides.length > 0 && (
         <ul className="hidden min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 md:grid xl:grid-cols-3">
           {slides.map((slide, index) => {
-            const url = publicAssetUrl(slide.path);
+            // 桌面卡片（≥768px）固定 16:9 框，用桌面版最準；
+            // 手機版路徑不假設存在（pickImagePair 會把空白正規化成 null）
+            const pair = pickImagePair(slide.path, slideMobilePath(slide));
+            const url = publicAssetUrl(pair.src);
             const draft = drafts[slide.id] ?? {
               alt: slide.alt,
               link_url: slide.link_url ?? "",
@@ -833,6 +905,17 @@ export function SlidesManager({ initialSlides }: { initialSlides: HomeSlide[] })
         </ul>
       )}
 
+      {/* ===== 裁剪彈窗（逐張；一次裁出 16:9 桌面 ＋ 4:3 手機） ===== */}
+      {cropFile && (
+        <ImageCropDialog
+          // id 每張圖都不同：換圖就換實例，objectURL／縮放／中心點全部重來
+          key={cropFile.id}
+          file={cropFile.file}
+          mode="dual"
+          onCancel={() => finishCrop(null)}
+          onConfirm={(result) => finishCrop(result)}
+        />
+      )}
     </div>
   );
 }
