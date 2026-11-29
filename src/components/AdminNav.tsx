@@ -51,8 +51,9 @@ import { useOverlay } from "@/app/admin/members/useOverlay";
  * ── 為什麼桌面前一版會「看不到最後一項」──────────────────────────────
  * 舊版桌面把分組攤平成 FLAT_LINKS，分組標題只存在於手機抽屜，於是 1440×900
  * 看到的是一條 20 項長清單。第一階段已改為桌面也渲染 GROUPS（34px 列高）。
- * 現在 14 項：14×34 + 6×~19 + padding ≈ 606px，容器可用高度 820px，
- * **不需要內部滾動**（驗算見下方常數註解）。
+ * 現在 15 項（2026-11-29 加「賽事名單」）：15×34 + 6×~19 + padding ≈ 640px，
+ * 容器可用高度 820px，**不需要內部滾動**（驗算見下方常數註解）。
+ * 舊版 14 項時為 606px；加一項只多 34px，仍在預算內。
  *
  * ── 待辦數字（第二階段 C）──────────────────────────────────────────
  * `pendingTotal` 由 `src/app/admin/layout.tsx`（Server）用 `getAdminTodoCounts()`
@@ -94,7 +95,7 @@ interface NavGroup {
 }
 
 /**
- * 14 項 / 6 組。圖示 14 個互不重複（S3-1：先前 ClipboardCheck 同時用在
+ * 15 項 / 6 組。圖示 15 個互不重複（S3-1：先前 ClipboardCheck 同時用在
  * 簽到與跑步、Gift 同時用在發券與禮品、TicketCheck 同時用在兌換與優惠券）。
  */
 const GROUPS: NavGroup[] = [
