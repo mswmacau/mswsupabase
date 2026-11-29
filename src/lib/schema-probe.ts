@@ -185,6 +185,22 @@ export async function hasRelation(relation: string): Promise<boolean> {
  * 會員照樣能提交（只是不帶項目時間），榜單照樣不 500。
  */
 export async function hasHyroxStationSplits(): Promise<boolean> {
+  /*
+   * 【2026-11-29 修正】不能直接對 hyrox_results 做 hasColumn。
+   *
+   * 實測（anon key）：
+   *   GET /rest/v1/hyrox_results?select=station_splits&limit=0
+   *   → 401 {"code":"42501","message":"permission denied for table hyrox_results"}
+   *
+   * anon 對這張表沒有 SELECT 授權（會員是經由 hyrox_results_public 檢視讀取的），
+   * 所以 hasColumn 永遠拿不到「42703 欄位不存在」這個答案，只會得到 false →
+   * 會員填了 8 站分段也會被靜默剝掉（收得進、存不了）。
+   *
+   * 改用站榜檢視當代理：檢視定義本身就 select 了 station_splits，
+   * 檢視存在 ⇔ 欄位存在（而且 anon 對檢視有讀取權，能真的問出結果）。
+   * 檢視不在時再退回 hasColumn，讓「只有欄位、沒有檢視」的過渡狀態仍可寫入。
+   */
+  if (await hasRelation("hyrox_station_leaderboard")) return true;
   return hasColumn("hyrox_results", "station_splits");
 }
 
