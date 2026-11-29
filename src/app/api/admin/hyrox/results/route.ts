@@ -26,7 +26,7 @@ import { revalidatePath, revalidateTag } from "next/cache";
 import { authorizeModule } from "@/lib/admin-guard";
 import { writeAuditLog } from "@/lib/audit";
 import { HYROX_RESULTS_TAG } from "@/lib/queries";
-import { hasHyroxStationSplits } from "@/lib/schema-probe";
+import { hasHyroxRaces, hasHyroxStationSplits } from "@/lib/schema-probe";
 import {
   countFilledStations,
   normalizeStationSplits,
@@ -81,6 +81,8 @@ type RawRow = {
   admin_note: string | null;
   created_at: string;
   station_splits?: unknown;
+  /** 賽事主檔參照（migration-20261129-races.sql 未貼時不存在 → undefined） */
+  race_id?: string | null;
   profile: { display_name: string | null } | null;
   division: { label: string } | null;
 };
@@ -138,6 +140,8 @@ export async function GET(request: Request) {
      * PostgREST 碰到不存在的欄位是整個請求 400/42703，不是忽略那一欄。
      */
     const supportsSplits = await hasHyroxStationSplits();
+    // 賽事參照：races 表不存在時不要選 race_id（PostgREST 會整支 42703）
+    const supportsRace = await hasHyroxRaces();
 
     let columns =
       "id,division_code,race_name,race_date,finish_seconds,team_name," +
@@ -145,6 +149,7 @@ export async function GET(request: Request) {
       "profile:profiles!hyrox_results_user_id_fkey(display_name)," +
       "division:hyrox_divisions(label)";
     if (supportsSplits) columns += ",station_splits";
+    if (supportsRace) columns += ",race_id";
 
     let query = supabase
       .from("hyrox_results")
@@ -208,6 +213,8 @@ export async function GET(request: Request) {
       status: r.status,
       admin_note: r.admin_note ?? null,
       created_at: r.created_at,
+      // 未貼 migration 時恆為 null（前台一律顯示「未關聯」，不會出現 undefined）
+      race_id: r.race_id ?? null,
       // 未貼 migration 時恆為 null（前台一律顯示「未填」，不會出現 undefined）
       station_splits: readSplits(r.station_splits),
       proof_url: r.image_path ? (urlMap.get(r.image_path) ?? null) : null,

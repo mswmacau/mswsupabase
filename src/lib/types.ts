@@ -661,6 +661,27 @@ export interface HyroxDivision {
 }
 
 /**
+ * 賽事主檔（hyrox_races 一列；migration-20261129-races.sql）。
+ *
+ * 與 events 無關：這是「HYROX 官方在各地辦的比賽」，只作完賽表單的賽事下拉來源，
+ * 沒有報名／付款／名額。舊資料或匯入資料對不上時，成績的 race_id 可以是 null，
+ * 顯示一律以 hyrox_results.race_name（快照）為準。
+ */
+export interface HyroxRace {
+  id: string;
+  /** 賽事名稱（1–80 字），與 held_on 組成唯一鍵 */
+  name: string;
+  /** 城市（選填） */
+  city: string | null;
+  /** 賽事首日（下拉的預設日期；實際比賽日以成績的 race_date 為準） */
+  held_on: string;
+  /** 多日賽末日（選填；單日賽為 null） */
+  held_until: string | null;
+  /** 賽季標籤（選填） */
+  season: string | null;
+}
+
+/**
  * 公開榜一列（hyrox_results_public 檢視）。
  * 這是匿名訪客看得到的全部欄位——沒有 user_id／電話／email／截圖路徑
  * （migration §3 的欄位白名單，程式端不可再撈底表補欄位）。

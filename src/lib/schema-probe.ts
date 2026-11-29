@@ -210,6 +210,26 @@ export async function hasHyroxStationLeaderboard(): Promise<boolean> {
 }
 
 /**
+ * 賽事主檔表（migration-20261129-races.sql）。
+ *
+ * 用「關聯是否存在」探測，不用 hasColumn('hyrox_results','race_id')。
+ * 實測 anon key 的兩種結果都不會得到「存在」：
+ *   · 未貼 migration：GET /rest/v1/hyrox_results?select=race_id → 400 / 42703（欄位不存在）
+ *   · 已貼 migration：同一支請求 → 400 / 42501 permission denied（anon 對底表沒有 SELECT）
+ * 也就是說 hasColumn 永遠是 false，會員填了賽事也會被靜默剝掉。
+ * races 表與 race_id 由同一支 migration 建立，用「races 表在不在」當代理最可靠
+ * （與 hasHyroxStationSplits 用站榜檢視當代理同一個思路）。
+ */
+export async function hasHyroxRaces(): Promise<boolean> {
+  return hasRelation("hyrox_races");
+}
+
+/** 輪播位置欄（migration-20261129-slides-placement.sql）；不存在時一切當 'home' */
+export async function hasSlidesPlacement(): Promise<boolean> {
+  return hasColumn("home_slides", "placement");
+}
+
+/**
  * 清空探測快取。**只給測試用**（例如測試要在同一個 process 內
  * 模擬「migration 前 / migration 後」兩種狀態）。
  * 正式流程不需要呼叫。

@@ -48,8 +48,13 @@
 
 import { revalidatePath, revalidateTag } from "next/cache"; import type { SupabaseClient } from "@supabase/supabase-js"; import { authorizeModule } from "@/lib/admin-guard";
 import { writeAuditLog } from "@/lib/audit";
-import { HOME_SLIDES_MAX, HOME_SLIDES_TAG, type HomeSlide } from "@/lib/home-slides";
-import { hasColumn } from "@/lib/schema-probe";
+import {
+  HOME_SLIDES_MAX,
+  HOME_SLIDES_TAG,
+  type HomeSlide,
+  type SlidePlacement,
+} from "@/lib/home-slides";
+import { hasColumn, hasSlidesPlacement } from "@/lib/schema-probe";
 import {
   isUuid,
   jsonBadJson,
@@ -78,16 +83,42 @@ const SLIDE_COLUMNS = "id,path,alt,link_url,sort_order,is_active,starts_at,ends_
  */
 const MOBILE_COLUMN = "path_mobile_path";
 
-/** 依「DB 有沒有 path_mobile_path」決定要 select 哪些欄位（新增欄位時形狀仍然穩定：一律回 path_mobile_path:null） */
-function slideColumns(withMobile: boolean): string {
-  return withMobile ? `${SLIDE_COLUMNS},${MOBILE_COLUMN}` : SLIDE_COLUMNS;
+/** 輪播位置欄（migration-20261129-slides-placement.sql） */
+const PLACEMENT_COLUMN = "placement";
+const PLACEMENTS: readonly SlidePlacement[] = ["home", "hyrox"] as const;
+
+/** 依「DB 有沒有 path_mobile_path／placement」決定要 select 哪些欄位
+ *  （形狀仍然穩定：一律回 path_mobile_path:null、placement:"home"） */
+function slideColumns(withMobile: boolean, withPlacement: boolean): string {
+  return [
+    SLIDE_COLUMNS,
+    ...(withMobile ? [MOBILE_COLUMN] : []),
+    ...(withPlacement ? [PLACEMENT_COLUMN] : []),
+  ].join(",");
+}
+
+/** 位置的中文標籤（稽核摘要與錯誤訊息用） */
+function placementLabel(p: SlidePlacement): string {
+  return p === "hyrox" ? "HYROX 頁" : "首頁";
+}
+
+/** 位置參數解析：只接受 home／hyrox，缺省 home */
+function parsePlacement(
+  raw: unknown
+): { ok: true; value: SlidePlacement } | { ok: false } {
+  if (raw === undefined || raw === null || raw === "") return { ok: true, value: "home" };
+  if (typeof raw !== "string") return { ok: false };
+  const v = raw.trim();
+  if (!(PLACEMENTS as readonly string[]).includes(v)) return { ok: false };
+  return { ok: true, value: v as SlidePlacement };
 }
 
 /**
- * 圖片路徑：必須是 site-assets 的 home/ 前綴圖片。
- * 與 migration-home-slides.sql 的 home_slides_path_fmt 護欄同口徑。
+ * 圖片路徑：site-assets 的 home/ 或 hyrox/ 前綴圖片。
+ * 與 migration-20261129-slides-placement.sql 放寬後的 home_slides_path_fmt 同口徑。
+ * 刻意**不要求**前綴與 placement 一致：站主可能直接把首頁的圖重用，不必重傳。
  */
-const SLIDE_PATH_RE = /^home\/[A-Za-z0-9][A-Za-z0-9/_.-]*\.(jpg|jpeg|png|webp)$/i;
+const SLIDE_PATH_RE = /^(home|hyrox)\/[A-Za-z0-9][A-Za-z0-9/_.-]*\.(jpg|jpeg|png|webp)$/i;
 
 const PATH_MAX = 300;
 const ALT_MAX = 120;
@@ -117,6 +148,8 @@ function toSlide(row: Record<string, unknown>): HomeSlide {
     // 沒有手機版欄位（migration 未執行）或該列沒填 → 一律 null，形狀不變
     path_mobile_path:
       typeof row.path_mobile_path === "string" && row.path_mobile_path ? row.path_mobile_path : null,
+    // 沒有 placement 欄（migration 未執行）→ 一律視為首頁，與改動前一致
+    placement: row.placement === "hyrox" ? "hyrox" : "home",
   };
 }
 
@@ -160,8 +193,8 @@ function pathError(raw: unknown): string | null {
   if (path.includes("..") || path.includes("\\")) {
     return "圖片路徑格式錯誤，請重新上傳。";
   }
-  if (!path.startsWith("home/")) {
-    return "圖片路徑格式錯誤，必須是 home/ 底下的圖片。";
+  if (!path.startsWith("home/") && !path.startsWith("hyrox/")) {
+    return "圖片路徑格式錯誤，必須是 home/ 或 hyrox/ 底下的圖片。";
   }
   if (!SLIDE_PATH_RE.test(path)) {
     return "圖片路徑格式錯誤，只接受 jpg／png／webp 圖片。";
@@ -365,38 +398,68 @@ function revalidateSlides() {
  * 表還沒建時真正會擋下來的是隨後的 insert（見 create 分支）。
  */
 async function countSlides(
-  supabase: SupabaseClient
+  supabase: SupabaseClient,
+  opts: { placement: SlidePlacement; withPlacement: boolean }
 ): Promise<{ count: number; error: unknown }> {
-  const { count, error } = await supabase
+  let query = supabase
     .from("home_slides")
     .select("id", { count: "exact", head: true });
+
+  // 欄位不存在時不加條件（舊資料全部視為首頁），否則會整支 42703
+  if (opts.withPlacement) query = query.eq(PLACEMENT_COLUMN, opts.placement);
+
+  const { count, error } = await query;
   return { count: count ?? 0, error };
 }
 
 /* =============================================================
- * GET — 全部輪播圖（含停用）
+ * GET — 指定位置的輪播圖（含停用）
+ *   ?placement=home|hyrox（缺省 home）
+ *
+ * 【欄位不存在時的行為】一律當 home，不回 400：
+ *   要求 hyrox 時回空清單（不能把首頁的圖當成 HYROX 的圖）；
+ *   要求 home（或沒帶）時回全部列（與改動前完全一致）。
  * ============================================================= */
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const auth = await authorizeModule("slides", { write: false });
     if (!auth.ok) return auth.res;
     const { supabase } = auth;
 
-    // 有沒有手機版欄位（migration 未執行時不選它，否則整個 GET 會 400、後台變 0 筆）
-    const withMobile = await hasColumn("home_slides", MOBILE_COLUMN);
+    const params = new URL(request.url).searchParams;
+    const parsed = parsePlacement(params.get("placement"));
+    if (!parsed.ok) {
+      return jsonValidation({ placement: "位置只接受 home 或 hyrox。" });
+    }
+    const placement = parsed.value;
 
-    const { data, error } = await supabase
+    // 有沒有手機版／位置欄位（migration 未執行時不選它，否則整個 GET 會 400、後台變 0 筆）
+    const [withMobile, withPlacement] = await Promise.all([
+      hasColumn("home_slides", MOBILE_COLUMN),
+      hasSlidesPlacement(),
+    ]);
+
+    if (placement === "hyrox" && !withPlacement) {
+      // 欄位不存在 → 沒有任何一列屬於 HYROX 頁（fail closed，不借用首頁的圖）
+      return jsonOk({ slides: [], placement, placement_supported: false });
+    }
+
+    let query = supabase
       .from("home_slides")
-      .select(slideColumns(withMobile))
+      .select(slideColumns(withMobile, withPlacement))
       .order("sort_order", { ascending: true })
       .order("created_at", { ascending: true })
       .limit(HOME_SLIDES_MAX);
+
+    if (withPlacement) query = query.eq(PLACEMENT_COLUMN, placement);
+
+    const { data, error } = await query;
 
     if (error) return dbFail("GET /api/admin/slides", error);
 
     // slideColumns() 回的是動態字串，supabase-js 無法推斷列型別 → 走 unknown 轉一次
     const slides = ((data as unknown as Record<string, unknown>[]) ?? []).map(toSlide);
-    return jsonOk({ slides });
+    return jsonOk({ slides, placement, placement_supported: withPlacement });
   } catch (err) {
     return jsonDbError("GET /api/admin/slides", err);
   }
@@ -440,28 +503,49 @@ export async function POST(request: Request) {
       const sortOrder = parseSortOrder(body, fields);
       const mobile = parseMobilePath(body, fields);
 
+      const parsedPlacement = parsePlacement(body.placement);
+      if (!parsedPlacement.ok) {
+        fields.placement = "位置只接受 home 或 hyrox。";
+      }
+      const placement: SlidePlacement = parsedPlacement.ok ? parsedPlacement.value : "home";
+
       if (Object.keys(fields).length > 0) return jsonValidation(fields);
 
-      // 數量前置檢查：DB trigger 是最後防線，這裡給可讀的 409
-      const { count: current, error: countErr } = await countSlides(supabase);
-      if (countErr) return dbFail("POST /api/admin/slides count", countErr);
-      if (current >= HOME_SLIDES_MAX) {
-        return jsonConflict(
-          `首頁輪播最多 ${HOME_SLIDES_MAX} 張，請先刪除不需要的圖片。`
+      const withPlacement = await hasSlidesPlacement();
+      // 欄位還沒建卻要求 hyrox：硬寫會變成「首頁多一張」的靜默錯誤，寧可明確擋下
+      if (placement === "hyrox" && !withPlacement) {
+        return jsonErr(
+          "輪播位置欄位尚未建立，請先執行 supabase/migration-20261129-slides-placement.sql。",
+          "SCHEMA_OUTDATED",
+          400
         );
       }
 
-      // 沒指定排序就排到最後：取目前最大值 +10（沒有資料時從 10 開始）
+      // 數量前置檢查：同一位置 30 張（DB trigger 是最後防線，這裡給可讀的 409）
+      const { count: current, error: countErr } = await countSlides(supabase, {
+        placement,
+        withPlacement,
+      });
+      if (countErr) return dbFail("POST /api/admin/slides count", countErr);
+      if (current >= HOME_SLIDES_MAX) {
+        return jsonConflict(
+          `${placementLabel(placement)}輪播最多 ${HOME_SLIDES_MAX} 張，請先刪除不需要的圖片。`
+        );
+      }
+
+      // 沒指定排序就排到最後：取「同一位置」目前最大值 +10（沒有資料時從 10 開始）
       let nextSort: number;
       if (sortOrder.provided && sortOrder.value !== null) {
         nextSort = sortOrder.value;
       } else {
-        const { data: maxRow, error: maxErr } = await supabase
+        let maxQuery = supabase
           .from("home_slides")
           .select("sort_order")
           .order("sort_order", { ascending: false })
-          .limit(1)
-          .maybeSingle();
+          .limit(1);
+        if (withPlacement) maxQuery = maxQuery.eq(PLACEMENT_COLUMN, placement);
+
+        const { data: maxRow, error: maxErr } = await maxQuery.maybeSingle();
 
         if (maxErr) return dbFail("POST /api/admin/slides max(sort_order)", maxErr);
         const currentMax = Number(
@@ -482,8 +566,9 @@ export async function POST(request: Request) {
           link_url: linkUrl.provided ? linkUrl.value : null,
           sort_order: nextSort,
           ...(mobileSaved ? { path_mobile_path: mobile.value } : {}),
+          ...(withPlacement ? { placement } : {}),
         })
-        .select(slideColumns(withMobile))
+        .select(slideColumns(withMobile, withPlacement))
         .single();
 
       if (insErr) return dbFail("POST /api/admin/slides insert", insErr);
@@ -494,7 +579,7 @@ export async function POST(request: Request) {
         actorId,
         "home",
         "slides-create",
-        `新增首頁輪播圖（${path}）`
+        `新增${placementLabel(placement)}輪播圖（${path}）`
       );
 
       return jsonOk(
@@ -503,6 +588,7 @@ export async function POST(request: Request) {
           // 機器可讀：這次請求帶的手機版路徑有沒有真的寫進 DB
           // （false 可能是「沒帶」或「DB 還沒有 path_mobile_path 這一欄」）
           mobile_saved: mobileSaved,
+          placement,
           message: "已新增輪播圖。",
         },
         201
@@ -680,10 +766,28 @@ export async function POST(request: Request) {
 
     const mobile = parseMobilePath(body, fields);
 
+    const parsedPlacement = parsePlacement(body.placement);
+    if (!parsedPlacement.ok) {
+      fields.placement = "位置只接受 home 或 hyrox。";
+    }
+    const placement: SlidePlacement = parsedPlacement.ok ? parsedPlacement.value : "home";
+
     if (Object.keys(fields).length > 0) return jsonValidation(fields);
 
     // 手機版欄位：先問 DB 有沒有這一欄（hasColumn 有快取，成本≈一次）
     const withMobile = await hasColumn("home_slides", MOBILE_COLUMN);
+    const withPlacement = await hasSlidesPlacement();
+    // 明確指定位置、但 DB 還沒有這一欄：擋下（否則會以為移過去了、其實沒動）
+    if (Object.prototype.hasOwnProperty.call(body, "placement") && !withPlacement) {
+      return jsonErr(
+        "輪播位置欄位尚未建立，請先執行 supabase/migration-20261129-slides-placement.sql。",
+        "SCHEMA_OUTDATED",
+        400
+      );
+    }
+    if (withPlacement && Object.prototype.hasOwnProperty.call(body, "placement")) {
+      patch[PLACEMENT_COLUMN] = placement;
+    }
     // mobile_saved：這次請求帶的 path_mobile_path 有沒有真的寫進 DB
     //（含明確清空成 null＝true；沒帶＝false；DB 還沒這一欄＝false）
     const mobileSaved = withMobile && mobile.provided;
@@ -696,7 +800,7 @@ export async function POST(request: Request) {
       if (mobile.provided && !withMobile) {
         const { data: current, error: readErr } = await supabase
           .from("home_slides")
-          .select(slideColumns(false))
+          .select(slideColumns(false, withPlacement))
           .eq("id", id)
           .maybeSingle();
         if (readErr) return dbFail("POST /api/admin/slides update read", readErr);
@@ -745,7 +849,7 @@ export async function POST(request: Request) {
       .from("home_slides")
       .update(patch)
       .eq("id", id)
-      .select(slideColumns(withMobile))
+      .select(slideColumns(withMobile, withPlacement))
       .single();
 
     if (updErr) {
@@ -757,12 +861,15 @@ export async function POST(request: Request) {
     }
 
     revalidateSlides();
+    const moved = Object.prototype.hasOwnProperty.call(patch, PLACEMENT_COLUMN);
     await writeAuditLog(
       supabase,
       actorId,
       "home",
       "slides-update",
-      `更新首頁輪播圖「${((updated as { title?: string | null }).title ?? "").trim() || "未命名"}」`
+      moved
+        ? `把輪播圖移到${placementLabel(placement)}（${String((updated as { path?: string }).path ?? "")}）`
+        : `更新${placementLabel(toSlide(updated as unknown as Record<string, unknown>).placement ?? "home")}輪播圖（${String((updated as { path?: string }).path ?? "未命名")}）`
     );
 
     return jsonOk({

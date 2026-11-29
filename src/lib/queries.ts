@@ -41,6 +41,7 @@ import type {
   HyroxDivision,
   HyroxEvent,
   HyroxPastEvent,
+  HyroxRace,
   HyroxRegistration,
   HyroxResultBoardRow,
   HyroxStationLeaderboardRow,
@@ -2650,6 +2651,51 @@ export const getHyroxDivisions = unstable_cache(
   }),
   ["hyrox-divisions"],
   { tags: [HYROX_DIVISIONS_TAG], revalidate: 60 }
+);
+
+/* -------------------------------------------------------------
+ * 賽事主檔（migration-20261129-races.sql）
+ * ------------------------------------------------------------- */
+
+/** 賽事主檔的快取 tag（後台 CRUD 後由 /api/admin/hyrox/races 失效） */
+export const HYROX_RACES_TAG = "hyrox-races";
+
+/**
+ * 賽事下拉清單（只回 status='active'，依 held_on 新到舊）。
+ *
+ * 表還沒建（migration 未貼）時回 []：表單據此自動回退「自由文字賽事名」，
+ * 不會因為下拉資料拿不到就讓會員交不了成績（與 divisions 的降級紀律相同）。
+ *
+ * 排序：held_on 新到舊（站主填的多是最近的賽事）→ 同名時按 name。
+ * 上限 200：HYROX 一年十幾場，200 足夠好幾年；超過時下拉本來也不好用。
+ */
+export const getHyroxRaces = unstable_cache(
+  cache(async (): Promise<HyroxRace[]> => {
+    try {
+      const supabase = anonClient();
+      if (!supabase) return [];
+      const { data } = await supabase
+        .from("hyrox_races")
+        .select("id,name,city,held_on,held_until,season")
+        .eq("status", "active")
+        .order("held_on", { ascending: false })
+        .order("name", { ascending: true })
+        .limit(200);
+
+      return ((data as unknown as HyroxRace[]) ?? []).map((r) => ({
+        id: String(r.id ?? ""),
+        name: String(r.name ?? ""),
+        city: typeof r.city === "string" && r.city ? r.city : null,
+        held_on: String(r.held_on ?? ""),
+        held_until: typeof r.held_until === "string" ? r.held_until : null,
+        season: typeof r.season === "string" && r.season ? r.season : null,
+      }));
+    } catch {
+      return [];
+    }
+  }),
+  ["hyrox-races"],
+  { tags: [HYROX_RACES_TAG], revalidate: 60 }
 );
 
 /**

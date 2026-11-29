@@ -29,9 +29,10 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { todayISO } from "@/lib/utils";
-import { hasHyroxStationSplits } from "@/lib/schema-probe";
+import { hasHyroxRaces, hasHyroxStationSplits } from "@/lib/schema-probe";
 import { normalizeStationSplits } from "@/lib/hyrox-stations";
 import {
+  isUuid,
   jsonBadJson,
   jsonConflict,
   jsonErr,
@@ -164,9 +165,25 @@ export async function POST(request: Request) {
     }
 
     // race_name
-    const raceName = typeof body.race_name === "string" ? body.race_name.trim() : "";
-    if (raceName.length < 1 || raceName.length > 80) {
+    //   有 race_id 時不要求前端送名字：伺服器會用賽事主檔的名稱覆寫（不信前端字串）。
+    //   沒有 race_id 時維持原行為（自由文字必填 1–80）。
+    const raceIdRaw = typeof body.race_id === "string" ? body.race_id.trim() : "";
+    let raceId: string | null = null;
+    if (raceIdRaw !== "") {
+      if (!isUuid(raceIdRaw)) {
+        fields.race_id = "請重新選擇賽事。";
+      } else {
+        raceId = raceIdRaw;
+      }
+    }
+
+    let raceName = typeof body.race_name === "string" ? body.race_name.trim() : "";
+    if (!raceId && (raceName.length < 1 || raceName.length > 80)) {
       fields.race_name = "請填寫賽事名稱。";
+    }
+    if (raceId && raceName.length > 80) {
+      // 有 race_id 時名字會被覆寫，超長就當沒帶，不必擋
+      raceName = "";
     }
 
     // race_date：真實存在的日期，且不可晚於今天（澳門時區）
@@ -268,6 +285,41 @@ export async function POST(request: Request) {
       }
     }
 
+    /* --- 賽事主檔（migration-20261129-races.sql）---
+     * 有 race_id → 驗存在且 active，並用主檔名稱覆寫 race_name（不信前端字串）。
+     * 表不存在／查詢失敗 → 忽略 race_id，回退自由文字（舊版前端仍可提交，絕不 500）。
+     */
+    if (raceId) {
+      const racesReady = await hasHyroxRaces();
+      if (!racesReady) {
+        console.warn(
+          "[api/hyrox/results] hyrox_races 不存在（migration 未貼），本次以自由文字賽事名提交。"
+        );
+        raceId = null;
+        if (!raceName) return jsonValidation({ race_name: "請填寫賽事名稱。" });
+      } else {
+        const { data: race, error: raceErr } = await supabase
+          .from("hyrox_races")
+          .select("id,name,status")
+          .eq("id", raceId)
+          .maybeSingle();
+
+        if (raceErr) {
+          // 讀賽事失敗不該讓會員交不了成績：記 log、退回自由文字
+          console.warn(
+            "[api/hyrox/results] 讀取賽事主檔失敗（改以自由文字賽事名提交）：",
+            raceErr.message
+          );
+          raceId = null;
+          if (!raceName) return jsonValidation({ race_name: "請填寫賽事名稱。" });
+        } else if (!race || race.status !== "active") {
+          return jsonValidation({ race_id: "請重新選擇賽事。" });
+        } else {
+          raceName = String(race.name);
+        }
+      }
+    }
+
     /* --- 截圖存在性（Storage 查不到「確定不存在」才擋；查詢失敗放行）--- */
     const exists = await screenshotExists(supabase, imagePath);
     if (exists === false) {
@@ -318,14 +370,39 @@ export async function POST(request: Request) {
       }
     }
 
-    const { error: insertError } = await supabase.from("hyrox_results").insert(insertRow);
+    /*
+     * 賽事參照：race_id 欄位由 migration-20261129-races.sql 建立。
+     * 上面已用 hasHyroxRaces() 確認「表在」，正常情況下欄位一定也在；
+     * 但若 migration 中途失敗（表建了、欄位沒加），insert 會回 42703，
+     * 這時剝掉 race_id 重試一次——寧可少存關聯，也不能讓會員交不了成績。
+     */
+    if (raceId) insertRow.race_id = raceId;
+
+    let { error: insertError } = await supabase.from("hyrox_results").insert(insertRow);
+
+    if (
+      insertError &&
+      String((insertError as { code?: unknown }).code ?? "") === "42703" &&
+      "race_id" in insertRow
+    ) {
+      console.warn(
+        "[api/hyrox/results] hyrox_results.race_id 欄位不存在，去掉 race_id 重試（賽事名仍保留自由文字）。"
+      );
+      delete insertRow.race_id;
+      const retry = await supabase.from("hyrox_results").insert(insertRow);
+      insertError = retry.error;
+    }
 
     if (insertError) {
       if (insertError.code === "23505") {
         return jsonConflict("你已在這個類別提交過這一天的成績。");
       }
-      // 23503 = FK（division_code 不存在）：理論上前面已擋，這裡是第二道防線
+      // 23503 = FK：可能是 division_code（不存在），也可能是 race_id（賽事被同時封存／刪除）
       if (insertError.code === "23503") {
+        const detail = `${insertError.message ?? ""} ${insertError.details ?? ""}`;
+        if (/race_id/i.test(detail)) {
+          return jsonValidation({ race_id: "請重新選擇賽事。" });
+        }
         return jsonValidation({ division_code: "請選擇比賽類別。" });
       }
       return dbFail("POST /api/hyrox/results insert", insertError);
