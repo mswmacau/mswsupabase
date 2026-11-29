@@ -22,15 +22,24 @@ import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   Check,
+  ChevronDown,
   Download,
   ExternalLink,
   Loader2,
   RefreshCw,
+  Save,
   X,
 } from "lucide-react";
 import { AdminError, AdminModal, AdminNotice } from "@/components/admin/ui";
-import { postHyrox, type HyroxApiResult } from "@/components/hyrox/api";
+import { patchHyrox, postHyrox, type HyroxApiResult } from "@/components/hyrox/api";
 import { formatDate } from "@/lib/utils";
+import {
+  HYROX_STATIONS,
+  countFilledStations,
+  formatStationTime,
+  normalizeStationSplits,
+  parseStationTime,
+} from "@/lib/hyrox-stations";
 
 /** 管理端一列完賽提交（契約 §1.5-③；finish_label 已由 server 格式化） */
 export interface AdminResultRow {
@@ -49,6 +58,8 @@ export interface AdminResultRow {
   admin_note: string | null;
   created_at: string;
   proof_url: string;
+  /** 8 站分段（選填）：{ code: seconds }；未填或 migration 未貼時為 null */
+  station_splits?: Record<string, number> | null;
 }
 
 type StatusFilter = "pending" | "approved" | "rejected";
@@ -131,6 +142,67 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
   const [rejectNote, setRejectNote] = useState("");
   const [rejectError, setRejectError] = useState<string | null>(null);
   const [rejectPending, setRejectPending] = useState(false);
+
+  /* 8 站分段（2026-11-29）：一次只展開一列，草稿存「使用者打的字」 */
+  const [stationOpenId, setStationOpenId] = useState<string | null>(null);
+  const [stationDraft, setStationDraft] = useState<Record<string, string>>({});
+  const [stationSaving, setStationSaving] = useState(false);
+  const [stationError, setStationError] = useState<string | null>(null);
+
+  /** 展開某一列的分段輸入（把已存的秒數轉成 4:21 回填） */
+  function openStation(row: AdminResultRow) {
+    const draft: Record<string, string> = {};
+    for (const s of HYROX_STATIONS) {
+      const secs = row.station_splits?.[s.code];
+      draft[s.code] = typeof secs === "number" ? formatStationTime(secs) : "";
+    }
+    setStationDraft(draft);
+    setStationError(null);
+    setStationOpenId(row.id);
+  }
+
+  /** 存檔：PATCH /api/admin/hyrox/results（白名單只有 station_splits） */
+  async function saveStation(row: AdminResultRow) {
+    const secs: Record<string, number> = {};
+    let badFormat = false;
+    for (const s of HYROX_STATIONS) {
+      const parsed = parseStationTime(stationDraft[s.code] ?? "");
+      if (parsed.state === "ok") secs[s.code] = parsed.seconds;
+      else if (parsed.state === "invalid") badFormat = true;
+    }
+    if (badFormat) {
+      setStationError("站點時間必須是整數秒（例：4:21 或 261）。");
+      return;
+    }
+
+    // 與會員端提交同一個口徑（30–2400 秒、合計 < 該筆完賽時間、全空存 NULL）
+    const normalized = normalizeStationSplits(
+      Object.keys(secs).length > 0 ? secs : null,
+      row.finish_seconds
+    );
+    if (!normalized.ok) {
+      setStationError(normalized.error);
+      return;
+    }
+
+    setStationSaving(true);
+    setStationError(null);
+    const res = await patchHyrox<{ message?: string; station_splits?: Record<string, number> | null }>(
+      "/api/admin/hyrox/results",
+      { id: row.id, station_splits: normalized.value }
+    );
+    setStationSaving(false);
+    if (!res.ok) {
+      setStationError(res.error);
+      return;
+    }
+    // 就地更新該列（不重抓整份名單：其他列的截圖 signed URL 沒必要重簽）
+    setRows((prev) =>
+      prev.map((r) => (r.id === row.id ? { ...r, station_splits: res.station_splits ?? null } : r))
+    );
+    setStationOpenId(null);
+    setNotice(res.message ?? "已儲存。");
+  }
 
   /** seq 守衛：快速切狀態時，較慢回來的舊請求不會蓋掉新名單 */
   const seqRef = useRef(0);
@@ -319,6 +391,8 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
         <ul className="space-y-3">
           {rows.map((row, i) => {
             const near = i > 0 && isNear(rows[i - 1], row);
+            const stationCount = countFilledStations(row.station_splits);
+            const stationEditing = stationOpenId === row.id;
             return (
               <li key={row.id} className="card-dark p-4">
                 <div className="flex flex-col gap-4 md:flex-row">
@@ -376,6 +450,113 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
                         {row.race_name} · {formatDate(row.race_date)}
                       </span>
                     </dl>
+
+                    {/* 8 站分段（選填）：顯示「項目時間 N / 8」，點開可補填／修正。
+                        摺疊標籤本身就是工單 §五-8 的凍結字串，不另立按鈕文字。 */}
+                    <div className="mt-2 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          stationEditing ? setStationOpenId(null) : openStation(row)
+                        }
+                        aria-expanded={stationEditing}
+                        className="inline-flex min-h-11 items-center gap-1.5 text-xs font-semibold text-white/70 transition hover:text-white"
+                      >
+                        <ChevronDown
+                          size={14}
+                          aria-hidden
+                          className={`transition-transform ${stationEditing ? "rotate-180" : ""}`}
+                        />
+                        {stationCount > 0 ? `項目時間 ${stationCount} / 8` : "未填"}
+                      </button>
+
+                      {/* 收起時用一行小字把 8 站攤平（管理員判重用，不必展開） */}
+                      {!stationEditing && stationCount > 0 && (
+                        <ul className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] leading-relaxed text-white/55">
+                          {HYROX_STATIONS.filter((s) => row.station_splits?.[s.code]).map((s) => (
+                            <li key={s.code} className="min-w-0">
+                              <span className="text-white/40">{s.en}</span>{" "}
+                              <span className="tnum font-bold text-white/80">
+                                {formatStationTime(row.station_splits?.[s.code] ?? 0)}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+
+                      {stationEditing && (
+                        <div className="mt-2 space-y-2 border border-[var(--line-fine)] bg-black/20 p-2.5">
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            {HYROX_STATIONS.map((s) => (
+                              <div key={s.code} className="flex min-w-0 items-center gap-2">
+                                <span className="min-w-0 flex-1">
+                                  <span className="block break-words text-[12px] font-semibold leading-snug text-white/85">
+                                    {s.en}
+                                  </span>
+                                  <span className="block break-words text-[10px] leading-snug text-white/45">
+                                    {s.zh}
+                                  </span>
+                                </span>
+                                <label className="sr-only" htmlFor={`admin-station-${row.id}-${s.code}`}>
+                                  {s.en}（{s.zh}）時間
+                                </label>
+                                <input
+                                  id={`admin-station-${row.id}-${s.code}`}
+                                  type="text"
+                                  inputMode="numeric"
+                                  autoComplete="off"
+                                  value={stationDraft[s.code] ?? ""}
+                                  onChange={(e) =>
+                                    setStationDraft((prev) => ({
+                                      ...prev,
+                                      [s.code]: e.target.value,
+                                    }))
+                                  }
+                                  onBlur={() => {
+                                    // 失焦正規化：261 → 4:21
+                                    const parsed = parseStationTime(stationDraft[s.code] ?? "");
+                                    if (parsed.state === "ok") {
+                                      setStationDraft((prev) => ({
+                                        ...prev,
+                                        [s.code]: formatStationTime(parsed.seconds),
+                                      }));
+                                    }
+                                  }}
+                                  placeholder="4:21"
+                                  className="field tnum h-10 w-[78px] flex-none px-2 text-center text-sm"
+                                />
+                              </div>
+                            ))}
+                          </div>
+                          {stationError && (
+                            <p className="break-words text-xs text-red-300">{stationError}</p>
+                          )}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void saveStation(row)}
+                              disabled={stationSaving}
+                              className="btn-base btn-cobalt min-h-11 px-3 py-2 text-sm disabled:opacity-60"
+                            >
+                              {stationSaving ? (
+                                <Loader2 size={15} className="animate-spin" />
+                              ) : (
+                                <Save size={15} />
+                              )}
+                              儲存變更
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setStationOpenId(null)}
+                              disabled={stationSaving}
+                              className="btn-base btn-ghost min-h-11 px-3 py-2 text-sm disabled:opacity-60"
+                            >
+                              取消
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
 
                     {row.note && (
                       <p className="mt-1.5 min-w-0 break-words text-xs text-white/50">

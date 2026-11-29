@@ -17,6 +17,9 @@
  *   · 隊伍欄位與類別的一致性（單人不得填隊伍／隊伍類別必填）在 API 驗一次，
  *     DB 另有 hyrox_results_guard 觸發器當最後一道防線（繞過 API 直接打
  *     PostgREST 也擋得住）
+ *   · station_splits（8 站分段，選填）：白名單＋整數 30–2400 秒＋合計
+ *     < finish_seconds 在這裡驗一次，DB 的 hyrox_results_station_splits_guard
+ *     再驗一次；欄位還沒建（migration 未貼）時剝掉該 key，不讓提交 400。
  *
  * H6：全支包 try/catch，任何情況都回 JSON。
  * Owner：白客（backend-engineer）
@@ -26,6 +29,8 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { todayISO } from "@/lib/utils";
+import { hasHyroxStationSplits } from "@/lib/schema-probe";
+import { normalizeStationSplits } from "@/lib/hyrox-stations";
 import {
   jsonBadJson,
   jsonConflict,
@@ -189,6 +194,27 @@ export async function POST(request: Request) {
       note = body.note.trim().slice(0, 200);
     }
 
+    /*
+     * station_splits（8 站分段，選填；2026-11-29 工單 §三-1）
+     *   · 只收 8 個 key；未知 key 明確回 400 並指出是哪個 key（不靜默丟棄）
+     *   · 值必須是整數秒 30–2400（"4:21" 這種字串一律拒絕——解析是前端的責任）
+     *   · 8 站合計必須 < finish_seconds（完賽時間本身還沒填對時先不驗合計，
+     *     讓 finish_time 的錯誤說話，避免同一個問題報兩次）
+     *   · 全空 → null（DB 存 NULL，不存 {}）
+     */
+    let stationSplits: Record<string, number> | null = null;
+    if (body.station_splits !== undefined && body.station_splits !== null) {
+      const splits = normalizeStationSplits(
+        body.station_splits,
+        fields.finish_time ? null : finishSeconds
+      );
+      if (splits.ok) {
+        stationSplits = splits.value;
+      } else {
+        fields.station_splits = splits.error;
+      }
+    }
+
     // teammates：先驗形狀（陣列、每項都是 1–40 字的字串）；
     // 人數是否＝team_size−1 要等查到類別才能對
     let teammates: string[] = [];
@@ -261,7 +287,7 @@ export async function POST(request: Request) {
     if (existing) return jsonConflict("你已在這個類別提交過這一天的成績。");
 
     /* --- 寫入（status 明確送 'pending'，與 RLS with check 同值）--- */
-    const { error: insertError } = await supabase.from("hyrox_results").insert({
+    const insertRow: Record<string, unknown> = {
       user_id: user.id,
       division_code: divisionCode,
       race_name: raceName,
@@ -272,7 +298,27 @@ export async function POST(request: Request) {
       image_path: imagePath,
       note,
       status: "pending",
-    });
+    };
+
+    /*
+     * 8 站分段：**先問再寫**（同 src/lib/schema-probe.ts 的設計說明）。
+     * 站主還沒貼 migration-20261129-station-splits.sql 時，欄位不存在，
+     * 把 station_splits 放進 insert 會讓整個請求回 400/42703——那等於
+     * 「功能還沒上線」變成「會員不能提交」。所以欄位不存在時剝掉該 key，
+     * 照常入庫（不填不影響提交與完賽榜），並在 server log 留一行痕跡。
+     * DB 端另有 hyrox_results_station_splits_guard 觸發器當最後一道防線。
+     */
+    if (stationSplits) {
+      if (await hasHyroxStationSplits()) {
+        insertRow.station_splits = stationSplits;
+      } else {
+        console.warn(
+          "[api/hyrox/results] station_splits 欄位不存在（migration 未貼），本次提交不含項目時間。"
+        );
+      }
+    }
+
+    const { error: insertError } = await supabase.from("hyrox_results").insert(insertRow);
 
     if (insertError) {
       if (insertError.code === "23505") {

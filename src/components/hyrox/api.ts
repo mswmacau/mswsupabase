@@ -27,7 +27,7 @@ const NETWORK_ERROR = "網路中斷，請檢查連線後再試。";
 /** 送出請求；永遠 resolve（錯誤以 {ok:false} 回傳） */
 async function send<T extends object>(
   url: string,
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PATCH",
   body?: unknown
 ): Promise<HyroxApiResult<T>> {
   let res: Response;
@@ -91,6 +91,17 @@ export function postHyrox<T extends object>(
 /** 讀取 JSON（GET）；永遠 resolve */
 export function getHyrox<T extends object>(url: string): Promise<HyroxApiResult<T>> {
   return send<T>(url, "GET");
+}
+
+/**
+ * 局部更新（PATCH）；永遠 resolve。
+ * 2026-11-29 新增：管理端補填 8 站分段（PATCH /api/admin/hyrox/results）。
+ */
+export function patchHyrox<T extends object>(
+  url: string,
+  body: unknown
+): Promise<HyroxApiResult<T>> {
+  return send<T>(url, "PATCH", body);
 }
 
 /* =============================================================

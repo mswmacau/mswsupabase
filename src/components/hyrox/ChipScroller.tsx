@@ -18,7 +18,14 @@
 
 import { useEffect, useRef, type ReactNode } from "react";
 
-export function ChipScroller({ children }: { children: ReactNode }) {
+export function ChipScroller({
+  children,
+  label = "比賽類別",
+}: {
+  children: ReactNode;
+  /** 群組的無障礙名稱（類別 chips 與 8 站榜 chips 共用這支，名稱要分開） */
+  label?: string;
+}) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -39,7 +46,7 @@ export function ChipScroller({ children }: { children: ReactNode }) {
     <div
       ref={ref}
       role="group"
-      aria-label="比賽類別"
+      aria-label={label}
       className="flex gap-2 overflow-x-auto pb-1"
     >
       {children}

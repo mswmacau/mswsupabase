@@ -59,9 +59,12 @@ export function EventRegisterAction({
   }
 
   if (!isLoggedIn) {
+    // 2026-11-29 工單 §六-2：按鈕文字統一「立即報名」（不再是「登入後報名」）。
+    // 一般活動沒有獨立報名頁，站內報名就在本頁卡片上完成，所以 href 仍帶
+    // next=/events：登入完回到活動列表，會員按同一顆按鈕即可報名。
     return (
       <Link href="/login?next=/events" className="btn-base btn-cobalt w-full text-sm">
-        登入後報名
+        立即報名
       </Link>
     );
   }

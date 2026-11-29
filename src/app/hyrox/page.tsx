@@ -226,7 +226,7 @@ export default async function HyroxPage() {
               {!profile ? (
                 <>
                   <h3 className="mt-3 text-lg font-black leading-snug">
-                    登入後報名
+                    立即報名
                   </h3>
                   <p className="mt-2 text-sm leading-relaxed text-white/65">
                     報名要留姓名、電話同身份證後四位（作保險登記用）。登入一次，
@@ -267,10 +267,10 @@ export default async function HyroxPage() {
               {!profile ? (
                 <>
                   <Link
-                    href="/login?next=/hyrox/register"
+                    href="/hyrox/register"
                     className="btn-base btn-vital btn-slab min-h-11 w-full"
                   >
-                    登入後報名
+                    立即報名
                   </Link>
                   <Link
                     href="/signup"

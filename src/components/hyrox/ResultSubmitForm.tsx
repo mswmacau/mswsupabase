@@ -20,11 +20,12 @@
  * 首次 render 都不含 max，不會 mismatch）。
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronDown,
   ImagePlus,
   Loader2,
   UploadCloud,
@@ -34,6 +35,14 @@ import { RULES } from "@/lib/config";
 import { todayISO } from "@/lib/utils";
 import { uploadImageFile } from "@/lib/upload";
 import { FetchError, postJson } from "@/lib/fetch-json";
+import {
+  HYROX_STATIONS,
+  STATION_MAX_SECONDS,
+  STATION_MIN_SECONDS,
+  formatStationTime,
+  normalizeStationSplits,
+  parseStationTime,
+} from "@/lib/hyrox-stations";
 
 /**
  * 類別選項的最小形狀。本檔自帶（不 import @/lib/types）：
@@ -61,6 +70,7 @@ type FieldKey =
   | "finish_time"
   | "race_name"
   | "race_date"
+  | "station_splits"
   | "team_name"
   | "teammates"
   | "image_path";
@@ -70,6 +80,7 @@ const FIELD_ORDER: FieldKey[] = [
   "finish_time",
   "race_name",
   "race_date",
+  "station_splits",
   "team_name",
   "teammates",
   "image_path",
@@ -81,7 +92,7 @@ const pad2 = (n: number) => String(n).padStart(2, "0");
 const MIN_SECONDS = 60;
 const MAX_SECONDS = 86399;
 
-/** 區塊豎線：3px cobalt 靠左（本元件五個區塊共用） */
+/** 區塊豎線：3px cobalt 靠左（本元件六個區塊共用） */
 const BLOCK_CLASS = "border-l-[3px] border-cobalt pl-3 md:pl-4";
 
 /**
@@ -120,6 +131,11 @@ export function ResultSubmitForm({
   const [teammates, setTeammates] = useState<string[]>([]);
   const [note, setNote] = useState("");
 
+  /* 8 站分段（選填）：輸入框存「使用者打的字」（4:21 或 261），送出前才解析成秒數；
+     摺疊預設收起（工單 §四-1），不展開完全不影響提交 */
+  const [stationOpen, setStationOpen] = useState(false);
+  const [stationInput, setStationInput] = useState<Record<string, string>>({});
+
   const [pending, setPending] = useState(false);
   const [stage, setStage] = useState<Stage>("idle");
   const [slow, setSlow] = useState(false);
@@ -142,6 +158,43 @@ export function ResultSubmitForm({
 
   const teamSize = division?.team_size ?? 1;
   const isTeam = teamSize > 1;
+
+  /**
+   * 8 站輸入的即時解析（給摺疊列的「已填 N / 8」與送出用）。
+   * 只把「落在 30–2400 秒」的值算成已填——打了 4 位數字卻超界的，
+   * 不該在標題上假裝已填好。
+   */
+  const stationState = useMemo(() => {
+    const secs: Record<string, number> = {};
+    let invalid = false;
+    for (const s of HYROX_STATIONS) {
+      const parsed = parseStationTime(stationInput[s.code] ?? "");
+      if (parsed.state === "ok") {
+        if (parsed.seconds >= STATION_MIN_SECONDS && parsed.seconds <= STATION_MAX_SECONDS) {
+          secs[s.code] = parsed.seconds;
+        } else {
+          invalid = true;
+        }
+      } else if (parsed.state === "invalid") {
+        invalid = true;
+      }
+    }
+    return { secs, invalid, count: Object.keys(secs).length };
+  }, [stationInput]);
+
+  /** 送出用的 8 站物件：全空 → null（DB 存 NULL，不存 {}） */
+  function stationSplitsValue(): Record<string, number> | null {
+    const normalized = normalizeStationSplits(stationState.secs, hh * 3600 + mm * 60 + ss);
+    return normalized.ok ? normalized.value : null;
+  }
+
+  /** 失焦正規化：`261` → `4:21`（工單 §四-1）；不合法就原樣留著，提交時報錯 */
+  function normalizeStationField(code: string) {
+    const parsed = parseStationTime(stationInput[code] ?? "");
+    if (parsed.state !== "ok") return;
+    if (parsed.seconds < STATION_MIN_SECONDS || parsed.seconds > STATION_MAX_SECONDS) return;
+    setStationInput((prev) => ({ ...prev, [code]: formatStationTime(parsed.seconds) }));
+  }
 
   // 釋放 preview 的 object URL（記憶體）
   useEffect(() => {
@@ -176,6 +229,8 @@ export function ResultSubmitForm({
   /** 把錯誤顯示到對應欄位，並滾到第一個錯誤（§1.6：錯誤自動滾到第一個） */
   function showFieldErrors(next: Partial<Record<FieldKey, string>>) {
     setFieldErrors(next);
+    // 8 站分段預設收起：有錯就自動展開，否則錯誤訊息會被藏在摺疊區裡
+    if (next.station_splits) setStationOpen(true);
     const first = FIELD_ORDER.find((k) => typeof next[k] === "string");
     if (!first) return;
     const el = document.getElementById(anchorId(first));
@@ -209,6 +264,14 @@ export function ResultSubmitForm({
 
     if (!/^\d{4}-\d{2}-\d{2}$/.test(raceDate) || raceDate > todayISO()) {
       errs.race_date = "請填寫有效的比賽日期。";
+    }
+
+    // 8 站分段（選填）：沒填就不驗；有填就要合法，且合計 < 完賽時間
+    if (stationState.invalid) {
+      errs.station_splits = `站點時間必須是 ${STATION_MIN_SECONDS}–${STATION_MAX_SECONDS} 秒的整數（例：4:21 或 261）。`;
+    } else if (stationState.count > 0) {
+      const normalized = normalizeStationSplits(stationState.secs, timeOk ? seconds : null);
+      if (!normalized.ok) errs.station_splits = normalized.error;
     }
 
     if (division && division.team_size > 1) {
@@ -255,6 +318,8 @@ export function ResultSubmitForm({
         teammates: isTeam ? teammates.map((t) => t.trim()) : [],
         image_path: imagePath,
         note: note.trim() === "" ? null : note.trim(),
+        // 8 站分段（選填）：全空送 null，API 存 NULL；未貼 migration 時 API 會剝掉
+        station_splits: stationSplitsValue(),
       });
 
       // 凍結文案 §5-5：完成訊息
@@ -298,6 +363,8 @@ export function ResultSubmitForm({
     setTeamName("");
     setTeammates([]);
     setNote("");
+    setStationInput({});
+    setStationOpen(false);
     setPreview(null);
     setFileName("");
     setSelectedFile(null);
@@ -542,12 +609,95 @@ export function ResultSubmitForm({
         </div>
       </div>
 
-      {/* ===== 04 隊伍＋隊友：team_size>1 才渲染（§1.6 動態，條件不動） ===== */}
+      {/* ===== 04 8 站分段（選填）：摺疊預設收起 =====
+          工單 §四-1：位置固定在「03 賽事＋日期」之後、「截圖」之前；
+          不展開完全不影響提交（選填）。展開後桌面兩欄、手機單欄，
+          每列＝序號＋英文站名（主）＋中文小字＋固定寬度時間輸入框。 */}
+      <div id={anchorId("station_splits")} className={BLOCK_CLASS}>
+        <button
+          type="button"
+          onClick={() => setStationOpen((v) => !v)}
+          aria-expanded={stationOpen}
+          aria-controls="station-splits-panel"
+          className="flex w-full min-h-11 items-center justify-between gap-3 text-left transition hover:opacity-90"
+        >
+          <span className="flex min-w-0 items-start gap-2">
+            <StepNo n="04" />
+            <span className="min-w-0">
+              <span className="block break-words text-sm font-bold text-white/85">
+                {stationState.count > 0
+                  ? `8 站分段：已填 ${stationState.count} / 8`
+                  : "8 站分段（選填）"}
+              </span>
+              {stationState.count === 0 && (
+                <span className="mt-0.5 block break-words text-xs text-white/50">
+                  未填（可留空，管理員可補）
+                </span>
+              )}
+            </span>
+          </span>
+          <ChevronDown
+            size={18}
+            aria-hidden
+            className={`flex-none text-white/50 transition-transform ${stationOpen ? "rotate-180" : ""}`}
+          />
+        </button>
+
+        {stationOpen && (
+          <div
+            id="station-splits-panel"
+            className="mt-3 grid gap-2 sm:grid-cols-2"
+          >
+            {HYROX_STATIONS.map((s) => (
+              <div
+                key={s.code}
+                className="flex min-w-0 items-center gap-2 border border-[var(--line-fine)] bg-black/20 px-2 py-1.5"
+              >
+                <span
+                  aria-hidden
+                  className="tnum w-5 flex-none text-[11px] font-bold text-white/35"
+                >
+                  {String(s.order).padStart(2, "0")}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block break-words text-[13px] font-semibold leading-snug text-white/85">
+                    {s.en}
+                  </span>
+                  <span className="block break-words text-[11px] leading-snug text-white/45">
+                    {s.zh}
+                  </span>
+                </span>
+                <label className="sr-only" htmlFor={`station-${s.code}`}>
+                  {s.en}（{s.zh}）時間
+                </label>
+                <input
+                  id={`station-${s.code}`}
+                  name={`station-${s.code}`}
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  value={stationInput[s.code] ?? ""}
+                  onChange={(e) =>
+                    setStationInput((prev) => ({ ...prev, [s.code]: e.target.value }))
+                  }
+                  onBlur={() => normalizeStationField(s.code)}
+                  placeholder="4:21/261"
+                  className="field tnum h-11 w-[86px] flex-none px-2 text-center text-sm"
+                />
+              </div>
+            ))}
+          </div>
+        )}
+
+        <FieldError message={fieldErrors.station_splits} id="err-station_splits" />
+      </div>
+
+      {/* ===== 05 隊伍＋隊友：team_size>1 才渲染（§1.6 動態，條件不動） ===== */}
       {isTeam && (
         <div className={`${BLOCK_CLASS} space-y-5`}>
           <div id={anchorId("team_name")}>
             <label className={LABEL_CLASS} htmlFor="team_name">
-              <StepNo n="04" />
+              <StepNo n="05" />
               <span className="min-w-0 break-words">隊伍名稱</span>
             </label>
             <input
@@ -602,13 +752,13 @@ export function ResultSubmitForm({
         </div>
       )}
 
-      {/* ===== 05 截圖＋備註（同 /run 的選圖 → 預覽 → 壓縮上傳） =====
-          編號跟著「實際渲染的區塊」走：單人組沒有 04 隊伍，截圖就是 04，
-          否則畫面會出現 01／02／03／05 跳號，看起來像漏了一個必填區塊。 */}
+      {/* ===== 06 截圖＋備註（同 /run 的選圖 → 預覽 → 壓縮上傳） =====
+          編號跟著「實際渲染的區塊」走：單人組沒有隊伍區塊，截圖就是 05，
+          否則畫面會出現 01／02／03／04／06 跳號，看起來像漏了一個必填區塊。 */}
       <div className={`${BLOCK_CLASS} space-y-5`}>
         <div id={anchorId("image_path")}>
           <label className={LABEL_CLASS} htmlFor="result-screenshot">
-            <StepNo n={isTeam ? "05" : "04"} />
+            <StepNo n={isTeam ? "06" : "05"} />
             <span className="min-w-0 break-words">完賽證明截圖</span>
           </label>
 

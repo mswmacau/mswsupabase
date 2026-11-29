@@ -221,13 +221,14 @@ function hyroxToView(
   if (isPast) {
     // 已結束的付費場：不給報名 CTA，改成回顧頁（該頁自己會寫「已結束」）
     cta = { label: "查看活動回顧", href: `/hyrox/${event.id}` };
-  } else if (isLoggedIn) {
-    cta = { label: "立即報名", href: registerHref };
   } else {
-    cta = {
-      label: "登入後報名",
-      href: `/login?next=${encodeURIComponent(registerHref)}`,
-    };
+    /*
+     * 2026-11-29 工單 §六-2：不論登入與否都直通報名頁（「立即報名」）。
+     * /hyrox/register 自己在未登入時 redirect 去 /login?next=<同一場>，
+     * 登入完回到同一場報名頁——所以不必先在這裡卡一層「登入後報名」。
+     * isLoggedIn 只保留在簽名裡（呼叫端不動），不再影響 HYROX 場次的 CTA。
+     */
+    cta = { label: "立即報名", href: registerHref };
   }
 
   return {

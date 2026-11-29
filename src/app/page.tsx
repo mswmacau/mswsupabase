@@ -196,13 +196,10 @@ function hyroxHomeToView(
   if (isPast) {
     // 已結束的付費場：不給報名 CTA，改成回顧頁（該頁自己會寫「已結束」）
     cta = { label: "查看活動回顧", href: `/hyrox/${event.id}` };
-  } else if (isLoggedIn) {
-    cta = { label: "立即報名", href: registerHref };
   } else {
-    cta = {
-      label: "登入後報名",
-      href: `/login?next=${encodeURIComponent(registerHref)}`,
-    };
+    // 2026-11-29 工單 §六-2：未登入也直通報名頁（「立即報名」），
+    // 由 /hyrox/register 自己帶 ?next= 導去登入再回同一場。
+    cta = { label: "立即報名", href: registerHref };
   }
 
   return {

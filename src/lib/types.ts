@@ -682,6 +682,27 @@ export interface HyroxResultBoardRow {
   public_code: string;
 }
 
+/**
+ * 站榜一列（hyrox_station_leaderboard 檢視，2026-11-29）。
+ * 8 站分段攤平後，rank 是 dense_rank() 分區 (station_code, division_code)
+ * 的結果——同站同組別同秒並列同名次。
+ */
+export interface HyroxStationLeaderboardRow {
+  result_id: string;
+  station_code: string;
+  station_label: string;
+  station_order: number;
+  division_code: string;
+  division_label: string;
+  race_name: string;
+  race_date: string;
+  /** 該站秒數（顯示時格式化成 m:ss） */
+  seconds: number;
+  rank: number;
+  display_name: string | null;
+  public_code: string;
+}
+
 /** 會員自己的完賽提交一列（getMyHyroxResults；含審核備註，只回本人） */
 export interface MyHyroxResultRow {
   id: string;

@@ -56,17 +56,33 @@ function isMissingColumnError(error: unknown): boolean {
   return code === "42703" || code === "PGRST204";
 }
 
+/**
+ * 「這個表／檢視不存在」的錯誤碼：
+ *   42P01 = undefined_table（Postgres）
+ *   PGRST205 = PostgREST schema cache 找不到該關聯（含檢視）
+ *   PGRST202 = 找不到被呼叫的函式（本檔不會碰到，但同類情況一起認）
+ * 另外 PostgREST 對不存在的關聯有時只回 404 + message「Could not find the table…」。
+ */
+function isMissingRelationError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const code = "code" in error ? String((error as { code?: unknown }).code ?? "") : "";
+  if (code === "42P01" || code === "PGRST205" || code === "PGRST202") return true;
+  const message =
+    "message" in error ? String((error as { message?: unknown }).message ?? "") : "";
+  return /could not find the table|does not exist|schema cache/i.test(message);
+}
+
 /** 探測結果：known=false 表示「這次沒問出結果」（網路／逾時），不可快取 */
 type ProbeResult = { known: boolean; exists: boolean };
 
 /** 真正的探測；任何例外都收斂成 known=false，絕不 throw 給呼叫端 */
-async function probe(table: string, column: string): Promise<ProbeResult> {
+async function probe(relation: string, selector: string): Promise<ProbeResult> {
   const supabase = anonClient();
   if (!supabase) return { known: false, exists: false };
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const query = supabase.from(table).select(column).limit(0);
+    const query = supabase.from(relation).select(selector).limit(0);
 
     // 逾時就當「這次沒問出來」，不寫入快取（下次再試）
     const timeout = new Promise<{ timedOut: true }>((resolve) => {
@@ -79,26 +95,57 @@ async function probe(table: string, column: string): Promise<ProbeResult> {
     ]);
 
     if (raced.timedOut) {
-      console.warn(`[schema-probe] ${table}.${column} 探測逾時，暫且當作沒有這一欄`);
+      console.warn(`[schema-probe] ${relation}(${selector}) 探測逾時，暫且當作不存在`);
       return { known: false, exists: false };
     }
 
     const { error } = raced.r as { error: unknown };
     if (!error) return { known: true, exists: true };
-    if (isMissingColumnError(error)) return { known: true, exists: false };
+    if (isMissingColumnError(error) || isMissingRelationError(error)) {
+      return { known: true, exists: false };
+    }
 
-    // 其他錯誤（權限、表不存在、網路…）也回 false，但不快取
+    // 其他錯誤（權限、網路…）也回 false，但不快取
     console.warn(
-      `[schema-probe] ${table}.${column} 探測失敗（當作沒有這一欄）：`,
+      `[schema-probe] ${relation}(${selector}) 探測失敗（當作不存在）：`,
       (error as { message?: unknown }).message
     );
     return { known: false, exists: false };
   } catch (err) {
-    console.warn(`[schema-probe] ${table}.${column} 探測例外（當作沒有這一欄）：`, err);
+    console.warn(`[schema-probe] ${relation}(${selector}) 探測例外（當作不存在）：`, err);
     return { known: false, exists: false };
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+/**
+ * 帶快取的探測本體（欄位與關聯共用同一套快取與 TTL 規則）。
+ * key 只用來當 Map 的鍵：`table.column` 或 `view.*`。
+ */
+function probeCached(key: string, relation: string, selector: string): Promise<boolean> {
+  const hit = cache.get(key);
+  if (hit) {
+    // 否定答案有 TTL：站主貼了 migration 之後，同一個 server instance
+    // 不必等重新部署就會開始回 true（不然要等到下一次 cold start）。
+    if (hit.expiresAt > Date.now()) return hit.promise;
+    cache.delete(key);
+  }
+
+  const pending = probe(relation, selector).then((result) => {
+    if (!result.known) {
+      // 網路／逾時等不確定結果：立刻過期，下次重新探測
+      cache.set(key, { promise: pending, expiresAt: 0 });
+    } else if (!result.exists) {
+      // 確定「不存在」：快取 NEGATIVE_TTL_MS，之後再問一次
+      cache.set(key, { promise: pending, expiresAt: Date.now() + NEGATIVE_TTL_MS });
+    }
+    return result.exists;
+  });
+
+  // 先佔位（正面答案永久有效），resolve 後再依結果調整 expiresAt
+  cache.set(key, { promise: pending, expiresAt: Number.POSITIVE_INFINITY });
+  return pending;
 }
 
 /**
@@ -114,29 +161,36 @@ export async function hasColumn(table: string, column: string): Promise<boolean>
   // 未設定 Supabase env：直接回 false，不快取（避免把「還沒設定」當成永久結論）
   if (!anonClient()) return false;
 
-  const key = `${table}.${column}`;
-  const hit = cache.get(key);
-  if (hit) {
-    // 否定答案有 TTL：站主貼了 migration 之後，同一個 server instance
-    // 不必等重新部署就會開始回 true（不然要等到下一次 cold start）。
-    if (hit.expiresAt > Date.now()) return hit.promise;
-    cache.delete(key);
-  }
+  return probeCached(`${table}.${column}`, table, column);
+}
 
-  const pending = probe(table, column).then((result) => {
-    if (!result.known) {
-      // 網路／逾時等不確定結果：立刻過期，下次重新探測
-      cache.set(key, { promise: pending, expiresAt: 0 });
-    } else if (!result.exists) {
-      // 確定「沒有這一欄」：快取 NEGATIVE_TTL_MS，之後再問一次
-      cache.set(key, { promise: pending, expiresAt: Date.now() + NEGATIVE_TTL_MS });
-    }
-    return result.exists;
-  });
+/**
+ * 探測某個「關聯」是否存在——表或**檢視**都算（工單 §三-3 的站榜檢視探測）。
+ *
+ * 為什麼不能用 hasColumn 代替：檢視的欄位是自己定義的，用某個欄位名去探
+ * 「檢視在不在」會把「檢視在、但欄位名改了」誤判成「檢視不存在」。
+ * 用 `select *` + limit(0) 只驗關聯本身，欄位一律不參與判斷。
+ *
+ * 回傳 false 同樣代表「現在不要碰它」，呼叫端應回空陣列／空狀態，不要 500。
+ */
+export async function hasRelation(relation: string): Promise<boolean> {
+  if (!IDENT_RE.test(relation)) return false;
+  if (!anonClient()) return false;
+  return probeCached(`${relation}.*`, relation, "*");
+}
 
-  // 先佔位（正面答案永久有效），resolve 後再依結果調整 expiresAt
-  cache.set(key, { promise: pending, expiresAt: Number.POSITIVE_INFINITY });
-  return pending;
+/**
+ * 完賽成績的 8 站分段欄位（2026-11-29 工單）。
+ * 未貼 migration 時回 false → 呼叫端把該欄位從 select／insert 剝掉，
+ * 會員照樣能提交（只是不帶項目時間），榜單照樣不 500。
+ */
+export async function hasHyroxStationSplits(): Promise<boolean> {
+  return hasColumn("hyrox_results", "station_splits");
+}
+
+/** 8 站站榜檢視（migration-20261129-station-splits.sql §4）；不存在 → 空榜 */
+export async function hasHyroxStationLeaderboard(): Promise<boolean> {
+  return hasRelation("hyrox_station_leaderboard");
 }
 
 /**

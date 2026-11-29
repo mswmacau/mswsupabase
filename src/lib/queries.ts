@@ -2,6 +2,8 @@ import { cache } from "react";
 import { unstable_cache } from "next/cache";
 import { createClient } from "./supabase/server";
 import { anonClient } from "./supabase/anon";
+// 站榜檢視是否存在（migration-20261129-station-splits.sql 未貼時回空榜，不 500）
+import { hasHyroxStationLeaderboard } from "./schema-probe";
 import { coerceTheme, DEFAULT_THEME, type SiteTheme } from "./theme";
 import { coerceSeo, DEFAULT_SEO, type SiteSeo } from "./seo";
 import {
@@ -41,6 +43,7 @@ import type {
   HyroxPastEvent,
   HyroxRegistration,
   HyroxResultBoardRow,
+  HyroxStationLeaderboardRow,
   LeaderRow,
   MonthlyStat,
   MyHyroxResultRow,
@@ -2727,3 +2730,51 @@ export async function getMyHyroxResults(userId: string): Promise<MyHyroxResultRo
     return [];
   }
 }
+
+/**
+ * 站榜（8 站分段；hyrox_station_leaderboard 檢視，2026-11-29）。
+ *
+ * @param station 站別代碼（如 "skierg"）；空字串＝全部站別一起回
+ *                （頁面一次取回、自己按 pill 篩選，省掉 8 次往返）。
+ *
+ * 為什麼只用 React `cache()`、不掛 unstable_cache：
+ *   unstable_cache 的 key 是模組載入時固定的字串，帶參數的查詢若共用同一個
+ *   key，不同站別會互相蓋掉（本站既有的完賽榜查詢就有這個隱患）。
+ *   站榜一次只有幾百列、頁面本來就是 force-dynamic，用 per-request 去重
+ *   足夠，而且核可／改分段後不必等 60 秒快取過期。
+ *
+ * 降級（工單 §三-4）：檢視不存在（migration 未貼）→ 回 []，不 500。
+ *   先問 hasRelation 再查，避免每次渲染都在 log 留下一行 404。
+ */
+export const getHyroxStationLeaderboard = cache(
+  async (station = ""): Promise<HyroxStationLeaderboardRow[]> => {
+    try {
+      if (!(await hasHyroxStationLeaderboard())) return [];
+      const supabase = anonClient();
+      if (!supabase) return [];
+
+      let query = supabase
+        .from("hyrox_station_leaderboard")
+        .select(
+          "result_id,station_code,station_label,station_order,division_code," +
+            "division_label,race_name,race_date,seconds,rank,display_name,public_code"
+        )
+        .order("station_order", { ascending: true })
+        .order("rank", { ascending: true })
+        .limit(2000);
+
+      if (station) query = query.eq("station_code", station);
+
+      const { data } = await query;
+      return ((data as unknown as HyroxStationLeaderboardRow[]) ?? []).map((row) => ({
+        ...row,
+        station_order: Number(row.station_order ?? 0),
+        seconds: Number(row.seconds ?? 0),
+        rank: Number(row.rank ?? 0),
+        public_code: row.public_code ?? "",
+      }));
+    } catch {
+      return [];
+    }
+  }
+);

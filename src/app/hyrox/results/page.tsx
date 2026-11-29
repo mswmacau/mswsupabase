@@ -26,9 +26,11 @@ import { getCurrentProfile } from "@/lib/supabase/server";
 import {
   getHyroxDivisions,
   getHyroxResultsBoard,
+  getHyroxStationLeaderboard,
   getMyHyroxResults,
 } from "@/lib/queries";
 import { ResultSubmitForm } from "@/components/hyrox/ResultSubmitForm";
+import { StationBoard } from "@/components/hyrox/StationBoard";
 import { ChipScroller } from "@/components/hyrox/ChipScroller";
 import {
   MyHyroxResults,
@@ -36,6 +38,7 @@ import {
 } from "@/components/hyrox/MyHyroxResults";
 // 純格式化函式：必須來自非 "use client" 模組，否則 server 呼叫會拋錯
 import { formatFinish } from "@/lib/hyrox-format";
+import { HYROX_STATIONS } from "@/lib/hyrox-stations";
 import "../../public-ui.css";
 
 export const dynamic = "force-dynamic";
@@ -50,10 +53,11 @@ export const metadata: Metadata = {
 export default async function HyroxResultsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ d?: string | string[] }>;
+  searchParams: Promise<{ d?: string | string[]; s?: string | string[] }>;
 }) {
   const params = await searchParams;
   const dParam = Array.isArray(params.d) ? params.d[0] : params.d;
+  const sParam = Array.isArray(params.s) ? params.s[0] : params.s;
 
   const divisions = await getHyroxDivisions();
 
@@ -65,9 +69,12 @@ export default async function HyroxResultsPage({
    *   3. 選定類別的榜體（直接 filter，排序已由查詢層保證）
    * 只在這裡查一次，避免「先猜類別再查該類別」造成兩次查詢。
    */
-  const [profile, allRows] = await Promise.all([
+  const [profile, allRows, stationAll] = await Promise.all([
     getCurrentProfile(),
     getHyroxResultsBoard(""),
+    // 8 站榜：一次取回全部站別（8 站 × 幾百列），頁面自己按 pill 篩選；
+    // 檢視不存在（migration 未貼）時回 []，不會 500（工單 §三-4）
+    getHyroxStationLeaderboard(""),
   ]);
 
   /** 每類別已核可筆數 */
@@ -95,6 +102,55 @@ export default async function HyroxResultsPage({
   const board = active
     ? allRows.filter((row) => row.division_code === active.code)
     : [];
+
+  /* ===== 8 站榜（2026-11-29；?s=<station>）=====
+   *   · rank 在 DB 是 dense_rank() 分區 (station_code, division_code)
+   *     → 榜體必須鎖定一個組別，否則同一站會出現重複名次
+   *   · 沒帶 ?d= 時，挑「這一站資料最多的組別」，而不是沿用完賽榜的預設
+   *     （否則常出現「此站暫無資料」而其實別的組別有成績）
+   */
+  const stationCounts = new Map<string, number>();
+  for (const row of stationAll) {
+    stationCounts.set(row.station_code, (stationCounts.get(row.station_code) ?? 0) + 1);
+  }
+
+  const activeStation = HYROX_STATIONS.find((s) => s.code === sParam) ?? null;
+  const stationRows = activeStation
+    ? stationAll.filter((row) => row.station_code === activeStation.code)
+    : [];
+
+  const stationDivisionCounts = new Map<string, number>();
+  for (const row of stationRows) {
+    stationDivisionCounts.set(
+      row.division_code,
+      (stationDivisionCounts.get(row.division_code) ?? 0) + 1
+    );
+  }
+  const busiestStationDivision =
+    divisions.length > 0
+      ? divisions.reduce((best, cur) =>
+          (stationDivisionCounts.get(cur.code) ?? 0) > (stationDivisionCounts.get(best.code) ?? 0)
+            ? cur
+            : best
+        )
+      : null;
+
+  const stationDivision = activeStation
+    ? (divisions.find((x) => x.code === dParam) ?? busiestStationDivision ?? active)
+    : null;
+
+  const stationBoard = activeStation
+    ? stationRows
+        .filter((row) => row.division_code === stationDivision?.code)
+        .slice()
+        .sort((a, b) => a.rank - b.rank || a.seconds - b.seconds)
+    : [];
+
+  /** 切換站別時保留目前的組別（?d=），沒有就交給頁面自己挑 */
+  const stationHref = (code: string) => {
+    const d = active?.code ?? dParam;
+    return d ? `/hyrox/results?d=${d}&s=${code}` : `/hyrox/results?s=${code}`;
+  };
 
   const mine: MyResultRow[] = profile
     ? await getMyHyroxResults(profile.id)
@@ -170,9 +226,66 @@ export default async function HyroxResultsPage({
         </ChipScroller>
       </section>
 
+      {/* ===== 8 站榜：8 個 pill（一次顯示一站；?s= 連結，無 JS 可切換） =====
+          站名用 anon 可讀的白名單（src/lib/hyrox-stations.ts），不從 DB 撈，
+          所以檢視還沒建時 pill 照樣在，點下去顯示「此站暫無資料」而不是空白。 */}
+      <section className="container-msw mt-5">
+        <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-white/40">
+          8 站榜
+        </p>
+        <ChipScroller label="8 站榜">
+          {HYROX_STATIONS.map((station) => {
+            const isActive = activeStation?.code === station.code;
+            const count = stationCounts.get(station.code) ?? 0;
+            const offHref = stationDivision?.code
+              ? `/hyrox/results?d=${stationDivision.code}`
+              : "/hyrox/results";
+            return (
+              <Link
+                key={station.code}
+                href={isActive ? offHref : stationHref(station.code)}
+                aria-current={isActive ? "true" : undefined}
+                aria-label={`${station.en} ${station.zh}，${count} 筆成績`}
+                className={`flex min-h-11 shrink-0 items-center gap-1.5 px-3 py-2.5 text-sm transition ${
+                  isActive ? "slab bg-vital text-white" : "text-white/60 hover:text-white"
+                }`}
+              >
+                <span className="font-semibold">{station.en}</span>
+                <span
+                  className={`text-[11px] ${isActive ? "text-white/75" : "text-white/40"}`}
+                >
+                  {station.zh}
+                </span>
+                <span
+                  aria-hidden
+                  className={`tnum text-xs font-bold ${
+                    isActive
+                      ? "text-white/80"
+                      : count > 0
+                        ? "text-vital-bright"
+                        : "text-white/30"
+                  }`}
+                >
+                  {count}
+                </span>
+              </Link>
+            );
+          })}
+        </ChipScroller>
+      </section>
+
       <div className="container-msw mt-8 grid gap-8 lg:grid-cols-3 lg:gap-10">
-        {/* ===== 榜體（左 2/3） ===== */}
+        {/* ===== 榜體（左 2/3） =====
+            選了站別 → 站榜；否則 → 完賽榜（原本的內容一行不動） */}
         <section className="min-w-0 lg:col-span-2">
+          {activeStation ? (
+            <StationBoard
+              station={activeStation}
+              divisionLabel={stationDivision?.label ?? null}
+              rows={stationBoard}
+            />
+          ) : (
+            <>
           {active && (
             <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--line-hairline-strong)] pb-4">
               <h2 className="text-2xl font-black tracking-tight md:text-3xl">
@@ -202,7 +315,7 @@ export default async function HyroxResultsPage({
                     const isFirst = i === 0;
                     return (
                       <li
-                        key={row.id}
+                        key={row.public_code || row.id}
                         style={{ animationDelay: `${i * 60}ms` }}
                         className={`card-dark podium-in relative flex min-w-0 flex-col overflow-hidden p-2.5 sm:p-3.5 md:p-4 ${s.border} ${s.order} ${
                           isFirst
@@ -253,7 +366,7 @@ export default async function HyroxResultsPage({
                 <ol className="mt-4 divide-y divide-[var(--line-fine)] border-t border-[var(--line-fine)]">
                   {rest.map((row, i) => (
                     <li
-                      key={row.id}
+                      key={row.public_code || row.id}
                       style={{ animationDelay: `${Math.min(i, 12) * 30}ms` }}
                       className="board-in flex min-h-11 flex-wrap items-center gap-x-4 gap-y-1 py-3"
                     >
@@ -271,6 +384,8 @@ export default async function HyroxResultsPage({
                   ))}
                 </ol>
               )}
+            </>
+          )}
             </>
           )}
         </section>
