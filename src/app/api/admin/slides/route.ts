@@ -412,10 +412,71 @@ async function countSlides(
   return { count: count ?? 0, error };
 }
 
+/**
+ * 這個路徑還被「其他列」引用幾次？（刪 Storage 前的安全檢查，2026-11-29）
+ *
+ * · 只查 home_slides：同一張表的所有列（含 is_active=false、含其他 placement）
+ * · 同時比對 path 與 path_mobile_path（任一指向同檔都算被引用）
+ * · 任何錯誤／例外 → 回 1（保守：當成「還有人用」，寧留孤兒檔也不誤刪共用圖）
+ * · withMobile=false（DB 沒有 path_mobile_path）→ 只查 path
+ */
+async function countOtherRefs(
+  supabase: SupabaseClient,
+  path: string,
+  exceptId: string,
+  withMobile: boolean
+): Promise<number> {
+  try {
+    const { count, error } = await supabase
+      .from("home_slides")
+      .select("id", { count: "exact", head: true })
+      .eq("path", path)
+      .neq("id", exceptId);
+
+    if (error) {
+      console.warn(
+        "[admin/slides] 檢查 path 引用失敗（保守當作仍被引用）：",
+        error.message
+      );
+      return 1;
+    }
+    if ((count ?? 0) > 0) return count ?? 1;
+  } catch (err) {
+    console.warn("[admin/slides] 檢查 path 引用例外（保守當作仍被引用）：", err);
+    return 1;
+  }
+
+  if (!withMobile) return 0;
+
+  try {
+    const { count, error } = await supabase
+      .from("home_slides")
+      .select("id", { count: "exact", head: true })
+      .eq(MOBILE_COLUMN, path)
+      .neq("id", exceptId);
+
+    if (error) {
+      // 42703＝欄位不存在（hasColumn 的快取與實際不一致時的降級）：這一條忽略即可
+      if (String((error as { code?: unknown }).code ?? "") === "42703") return 0;
+      console.warn(
+        "[admin/slides] 檢查 path_mobile_path 引用失敗（保守當作仍被引用）：",
+        error.message
+      );
+      return 1;
+    }
+    return count ?? 0;
+  } catch (err) {
+    console.warn(
+      "[admin/slides] 檢查 path_mobile_path 引用例外（保守當作仍被引用）：",
+      err
+    );
+    return 1;
+  }
+}
+
 /* =============================================================
  * GET — 指定位置的輪播圖（含停用）
  *   ?placement=home|hyrox（缺省 home）
- *
  * 【欄位不存在時的行為】一律當 home，不回 400：
  *   要求 hyrox 時回空清單（不能把首頁的圖當成 HYROX 的圖）；
  *   要求 home（或沒帶）時回全部列（與改動前完全一致）。
@@ -676,6 +737,28 @@ export async function POST(request: Request) {
       const rowRec = row as unknown as Record<string, unknown>;
       const targetPath = String(rowRec.path ?? "");
       const mobilePath = withMobile ? String(rowRec[MOBILE_COLUMN] ?? "") : "";
+      const uniquePaths = Array.from(
+        new Set([targetPath, mobilePath].filter((p) => p !== ""))
+      );
+
+      /*
+       * 【資料遺失防護 2026-11-29】刪檔前先確認「沒有其他列」引用同一個路徑。
+       *
+       * 背景（線上已發生一次）：placement 上線後允許 A(home) 與 B(hyrox) 共用同一張圖
+       * （站主重用首頁圖是批准的行為）。舊版 remove 不管三七二十一就把 Storage 檔案刪掉，
+       * 結果 B 刪掉後 A 變成破圖，且原檔救不回。
+       *
+       * 口徑：
+       *   · 只查 home_slides（同一張表的所有列，含 is_active=false、含其他 placement）
+       *   · path 與 path_mobile_path 任一指向同檔，都算「仍被引用」
+       *   · 查詢失敗／例外 → 一律當「仍被引用」（寧可留孤兒檔，不可誤刪共用圖）
+       */
+      const keepPaths = new Set<string>();
+      for (const p of uniquePaths) {
+        const refs = await countOtherRefs(supabase, p, id, withMobile);
+        if (refs > 0) keepPaths.add(p);
+      }
+      const removablePaths = uniquePaths.filter((p) => !keepPaths.has(p));
 
       const { data: deleted, error: delErr } = await supabase
         .from("home_slides")
@@ -690,14 +773,13 @@ export async function POST(request: Request) {
 
       // Storage 物件：best-effort，失敗只記 log、不擋主流程
       // （DB 列已刪，留孤兒物件比讓管理員刪不掉好處理；storage 政策見 schema-r6.sql:151）
-      // 桌面版與手機版一次 remove：兩個路徑都是 {uid}/… 形狀，同一個 bucket、同一套政策。
-      const storagePaths = [targetPath, mobilePath].filter((p) => p !== "");
+      // 只刪「沒有其他列引用」的路徑；被共用的圖留在 bucket，前台照常顯示。
       let storageDeleted = false;
-      if (storagePaths.length > 0) {
+      if (removablePaths.length > 0) {
         try {
           const { error: storageErr } = await supabase.storage
             .from(SITE_ASSETS)
-            .remove(storagePaths);
+            .remove(removablePaths);
           if (storageErr) {
             console.warn(
               "[admin/slides] Storage 刪除失敗（不擋主流程）：",
@@ -711,21 +793,32 @@ export async function POST(request: Request) {
         }
       }
 
+      const keptReason =
+        keepPaths.size > 0 ? "其他輪播仍引用此檔" : undefined;
+
       revalidateSlides();
       await writeAuditLog(
         supabase,
         actorId,
         "home",
         "slides-remove",
-        `刪除首頁輪播圖（${storagePaths.join("、") || "無檔案"}${storageDeleted ? "" : "，Storage 物件待清理"}）`
+        `刪除輪播圖紀錄（${uniquePaths.join("、") || "無檔案"}）` +
+          (keptReason
+            ? `；${[...keepPaths].join("、")} 仍被其他輪播引用，未刪除檔案`
+            : storageDeleted
+              ? ""
+              : "；Storage 物件待清理")
       );
 
       return jsonOk({
         removed: id,
         storage_deleted: storageDeleted,
-        message: storageDeleted
-          ? "已刪除輪播圖。"
-          : "已刪除輪播圖紀錄；圖片檔清理失敗，已記錄待處理。",
+        ...(keptReason ? { storage_kept_reason: keptReason } : {}),
+        message: keptReason
+          ? "已刪除輪播圖紀錄；圖片仍被其他輪播使用，未刪除檔案。"
+          : storageDeleted
+            ? "已刪除輪播圖。"
+            : "已刪除輪播圖紀錄；圖片檔清理失敗，已記錄待處理。",
       });
     }
 
