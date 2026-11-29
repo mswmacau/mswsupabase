@@ -45,6 +45,11 @@ export interface HomeSlide {
    * （欄位不存在時 select 會整個 400，後台清單會變成 0 筆）。
    */
   path_mobile_path?: string | null;
+  /**
+   * 輪播位置：`home` 首頁、`hyrox` HYROX 頁。
+   * 欄位尚未建立（migration 未跑）時一律視為 `home`，行為與改動前相同。
+   */
+  placement?: SlidePlacement;
   /** 點整張圖要去的站內路徑（只會是單一 / 開頭），可為 null */
   link_url: string | null;
   sort_order: number;
@@ -71,6 +76,16 @@ const SLIDE_COLUMNS =
  */
 const MOBILE_COLUMN = "path_mobile_path";
 
+/**
+ * 輪播位置欄位（需求 5）。
+ * 同樣用 hasColumn 探測：站主未貼 migration 前硬選這一欄，
+ * PostgREST 會回 400（42703），首頁輪播會整塊消失。
+ */
+const PLACEMENT_COLUMN = "placement";
+
+/** 輪播位置。預設 `home`——所有既有呼叫端一行都不用改。 */
+export type SlidePlacement = "home" | "hyrox";
+
 /** DB 列 → HomeSlide（補上型別與 null 正規化；結構穩定，缺欄位也不會炸） */
 function toSlide(row: Record<string, unknown>): HomeSlide {
   return {
@@ -82,6 +97,8 @@ function toSlide(row: Record<string, unknown>): HomeSlide {
     is_active: row.is_active !== false,
     starts_at: typeof row.starts_at === "string" ? row.starts_at : null,
     ends_at: typeof row.ends_at === "string" ? row.ends_at : null,
+    // 欄位不存在／舊資料沒填 → 一律當首頁（與改動前的行為一致）
+    placement: row.placement === "hyrox" ? "hyrox" : "home",
     // 欄位不存在／該列沒填 → null（前台回退桌面版）
     path_mobile_path:
       typeof row.path_mobile_path === "string" && row.path_mobile_path
@@ -90,29 +107,74 @@ function toSlide(row: Record<string, unknown>): HomeSlide {
   };
 }
 
+/**
+ * 公開讀取的實作（不快取）。`placement` 決定要哪一種位置的輪播。
+ *
+ * 【為什麼不用 select("*") 再過濾】
+ * placement 欄位是後加的：migration 未跑時 select 這一欄會整個 400，
+ * 連原本該顯示的首頁輪播都會消失。所以先用 hasColumn 探測，
+ * 不存在就當作「全部都是首頁」，與改動前完全一致。
+ */
+async function fetchActiveSlides(
+  placement: SlidePlacement
+): Promise<HomeSlide[]> {
+  const supabase = anonClient();
+  if (!supabase) return [];
+
+  const [withMobile, withPlacement] = await Promise.all([
+    hasColumn("home_slides", MOBILE_COLUMN),
+    hasColumn("home_slides", PLACEMENT_COLUMN),
+  ]);
+
+  /**
+   * HYROX 頁的輪播 fail closed：欄位不存在時回空陣列。
+   *
+   * 不能像首頁那樣「回全部列」——那會把首頁的形象圖當成 HYROX 的圖貼上去，
+   * 站主看到的是錯的內容，比看不到更糟。首頁相反：欄位不存在時必須照舊顯示，
+   * 否則 migration 未跑就整個首頁沒有輪播。
+   */
+  if (placement === "hyrox" && !withPlacement) return [];
+
+  const columns = [
+    SLIDE_COLUMNS,
+    ...(withMobile ? [MOBILE_COLUMN] : []),
+    ...(withPlacement ? [PLACEMENT_COLUMN] : []),
+  ].join(",");
+
+  let query = supabase.from("home_slides").select(columns);
+  // 欄位不存在時不能加 eq（會 42703 整個查詢失敗）：舊資料一律視為首頁
+  if (withPlacement) query = query.eq(PLACEMENT_COLUMN, placement);
+
+  const { data, error } = await query
+    .order("sort_order", { ascending: true })
+    .order("created_at", { ascending: true })
+    .limit(HOME_SLIDES_MAX);
+
+  // 表還沒建（42P01 / PGRST205）或任何讀取錯誤 → 回空陣列，頁面照常渲染
+  if (error || !data) return [];
+
+  // 欄位清單是執行期組出來的，supabase-js 的 select 泛型會推成 ParserError；
+  // 這裡的形狀由 toSlide() 逐欄正規化，所以用 unknown 過一層是安全的。
+  return (data as unknown as Record<string, unknown>[]).map(toSlide);
+}
+
 /** 公開讀取：只回「啟用中且在排程期間內」的輪播圖，依 sort_order 升冪。 */
 export const getActiveSlides = unstable_cache(
-  cache(async (): Promise<HomeSlide[]> => {
-    const supabase = anonClient();
-    if (!supabase) return [];
+  cache(async (): Promise<HomeSlide[]> => fetchActiveSlides("home")),
+  ["home-slides", "home"],
+  { tags: [HOME_SLIDES_TAG], revalidate: 60 }
+);
 
-    const withMobile = await hasColumn("home_slides", MOBILE_COLUMN);
-
-    const { data, error } = await supabase
-      .from("home_slides")
-      .select(withMobile ? `${SLIDE_COLUMNS},${MOBILE_COLUMN}` : SLIDE_COLUMNS)
-      .order("sort_order", { ascending: true })
-      .order("created_at", { ascending: true })
-      .limit(HOME_SLIDES_MAX);
-
-    // 表還沒建（42P01 / PGRST205）或任何讀取錯誤 → 回空陣列，首頁照常渲染
-    if (error || !data) return [];
-
-    // 欄位清單是執行期組出來的，supabase-js 的 select 泛型會推成 ParserError；
-    // 這裡的形狀由 toSlide() 逐欄正規化，所以用 unknown 過一層是安全的。
-    return (data as unknown as Record<string, unknown>[]).map(toSlide);
-  }),
-  ["home-slides"],
+/**
+ * HYROX 頁的輪播（需求 5）。
+ *
+ * 刻意做成**另一個** unstable_cache 而不是 getActiveSlides(placement)：
+ * 兩者共用同一組 tag（任何一次寫入都會一起失效），但 key 不同，
+ * 不會出現「首頁的圖被當成 HYROX 頁的圖」這種跨頁污染。
+ */
+export const getHyroxSlides = unstable_cache(
+  cache(async (): Promise<HomeSlide[]> => fetchActiveSlides("hyrox")),
+  ["home-slides", "hyrox"],
   { tags: [HOME_SLIDES_TAG], revalidate: 60 }
 );
 
@@ -142,14 +204,34 @@ export async function isSlidesTableReady(): Promise<boolean> {
 /**
  * 後台讀取：全部（含停用），不快取。
  * 用帶 cookie 的 server client，才吃得到 is_admin() 那條 RLS 政策。
+ *
+ * `placement` 預設 `home`：舊呼叫端（後台頁的 initialSlides）一行都不用改。
+ * 欄位不存在時忽略這個條件、回全部列——與改動前的行為一致。
  */
-export async function getAllSlides(): Promise<HomeSlide[]> {
+export async function getAllSlides(
+  placement: SlidePlacement = "home"
+): Promise<HomeSlide[]> {
   const supabase = await createClient();
   if (!supabase) return [];
 
-  const { data, error } = await supabase
-    .from("home_slides")
-    .select(SLIDE_COLUMNS)
+  const [withMobile, withPlacement] = await Promise.all([
+    hasColumn("home_slides", MOBILE_COLUMN),
+    hasColumn("home_slides", PLACEMENT_COLUMN),
+  ]);
+
+  const columns = [
+    SLIDE_COLUMNS,
+    ...(withMobile ? [MOBILE_COLUMN] : []),
+    ...(withPlacement ? [PLACEMENT_COLUMN] : []),
+  ].join(",");
+
+  // 後台同理：HYROX 分頁在欄位不存在時回空清單，不要顯示首頁那批（會誤編）
+  if (placement === "hyrox" && !withPlacement) return [];
+
+  let query = supabase.from("home_slides").select(columns);
+  if (withPlacement) query = query.eq(PLACEMENT_COLUMN, placement);
+
+  const { data, error } = await query
     .order("sort_order", { ascending: true })
     .order("created_at", { ascending: true })
     .limit(HOME_SLIDES_MAX);
@@ -160,5 +242,5 @@ export async function getAllSlides(): Promise<HomeSlide[]> {
     return [];
   }
 
-  return (data as Record<string, unknown>[]).map(toSlide);
+  return (data as unknown as Record<string, unknown>[]).map(toSlide);
 }

@@ -34,7 +34,7 @@ import {
 import { RULES } from "@/lib/config";
 import { todayISO } from "@/lib/utils";
 import { uploadImageFile } from "@/lib/upload";
-import { FetchError, postJson } from "@/lib/fetch-json";
+import { FetchError, postJson, requestJson } from "@/lib/fetch-json";
 import {
   HYROX_STATIONS,
   STATION_MAX_SECONDS,
@@ -54,6 +54,19 @@ export interface ResultDivisionOption {
   label: string;
   /** 每隊人數：1 單人 / 2 雙人 / 4 四人 */
   team_size: number;
+}
+
+/**
+ * 賽事下拉的選項（GET /api/hyrox/races 的 races[]）。
+ * 本檔自帶最小形狀，與 API 契約一字對應；後端日後加欄位不影響這裡。
+ */
+interface RaceOption {
+  id: string;
+  name: string;
+  city?: string | null;
+  held_on?: string | null;
+  held_until?: string | null;
+  season?: string | null;
 }
 
 /** 上傳階段（同 RunUploadForm：讓進度有層次，不是只有轉圈） */
@@ -127,6 +140,15 @@ export function ResultSubmitForm({
   const [ss, setSs] = useState(0);
   const [raceName, setRaceName] = useState("");
   const [raceDate, setRaceDate] = useState("");
+  /**
+   * 賽事下拉（需求 2）。
+   *  · `races === null` → 載入中（下拉 disabled）
+   *  · `races !== null` → 有資料，顯示下拉
+   *  · `racesUnavailable` → 降級：退回原本的自由文字輸入（保留已輸入內容）
+   */
+  const [races, setRaces] = useState<RaceOption[] | null>(null);
+  const [racesUnavailable, setRacesUnavailable] = useState(false);
+  const [raceId, setRaceId] = useState("");
   const [teamName, setTeamName] = useState("");
   const [teammates, setTeammates] = useState<string[]>([]);
   const [note, setNote] = useState("");
@@ -154,6 +176,38 @@ export function ResultSubmitForm({
   // 另以 todayISO() 即時計（同 API 口徑，澳門時區）。
   useEffect(() => {
     dateInputRef.current?.setAttribute("max", todayISO());
+  }, []);
+
+  /**
+   * 取賽事清單（只取一次）。
+   *
+   * 降級條件（工單 5）：404／500／非 JSON／回空陣列 → 一律退回自由文字輸入。
+   * 理由：賽事名單是後加的 migration，站主未貼之前這支 API 不存在；
+   * 若讓表單卡在「空下拉」，等於整個完賽提交不能用。
+   * 錯誤一律不顯示（不新增文案），使用者只會見到原本的文字輸入框。
+   */
+  useEffect(() => {
+    let alive = true;
+    requestJson<{ races?: RaceOption[] }>("/api/hyrox/races", { method: "GET" })
+      .then((data) => {
+        if (!alive) return;
+        const list = Array.isArray(data.races) ? data.races : [];
+        if (list.length === 0) {
+          // 空清單＝後台還沒建任何賽事 → 自由文字仍可交，不擋人
+          setRacesUnavailable(true);
+          setRaces(null);
+          return;
+        }
+        setRaces(list);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setRacesUnavailable(true);
+        setRaces(null);
+      });
+    return () => {
+      alive = false;
+    };
   }, []);
 
   const teamSize = division?.team_size ?? 1;
@@ -224,6 +278,18 @@ export function ResultSubmitForm({
       setTeammates([]);
     }
     setFieldErrors((prev) => ({ ...prev, division_code: undefined }));
+  }
+
+  /**
+   * 選賽事：同步 race_name（送出仍會帶，舊後端照樣收得到）＋自動帶出比賽日期。
+   * 日期仍然可以改（同一賽事可能分兩天舉行）。
+   */
+  function pickRace(id: string) {
+    setRaceId(id);
+    const picked = races?.find((r) => r.id === id) ?? null;
+    setRaceName(picked ? picked.name : "");
+    if (picked?.held_on) setRaceDate(picked.held_on);
+    setFieldErrors((prev) => ({ ...prev, race_name: undefined }));
   }
 
   /** 把錯誤顯示到對應欄位，並滾到第一個錯誤（§1.6：錯誤自動滾到第一個） */
@@ -313,6 +379,8 @@ export function ResultSubmitForm({
         division_code: division!.code,
         finish_time: `${pad2(hh)}:${pad2(mm)}:${pad2(ss)}`,
         race_name: raceName.trim(),
+        // 有選賽事才會帶；舊後端忽略未知欄位，仍以 race_name 為準
+        race_id: raceId === "" ? null : raceId,
         race_date: raceDate,
         team_name: isTeam ? teamName.trim() : null,
         teammates: isTeam ? teammates.map((t) => t.trim()) : [],
@@ -360,6 +428,7 @@ export function ResultSubmitForm({
     setSs(0);
     setRaceName("");
     setRaceDate("");
+    setRaceId("");
     setTeamName("");
     setTeammates([]);
     setNote("");
@@ -572,19 +641,50 @@ export function ResultSubmitForm({
               <StepNo n="03" />
               <span className="min-w-0 break-words">賽事名稱</span>
             </label>
-            <input
-              id="race_name"
-              name="race_name"
-              type="text"
-              value={raceName}
-              onChange={(e) => setRaceName(e.target.value)}
-              maxLength={80}
-              required
-              placeholder="例：2026 HYROX 廣州站"
-              aria-invalid={!!fieldErrors.race_name}
-              aria-describedby={fieldErrors.race_name ? "err-race_name" : undefined}
-              className={`field min-h-11 ${fieldErrors.race_name ? "border-vital" : ""}`}
-            />
+            {racesUnavailable ? (
+              /* 降級：賽事名單未就緒（API 404／500／空清單）→ 原本的自由文字輸入，
+                 已輸入的內容原樣保留，不讓表單卡死 */
+              <input
+                id="race_name"
+                name="race_name"
+                type="text"
+                value={raceName}
+                onChange={(e) => setRaceName(e.target.value)}
+                maxLength={80}
+                required
+                placeholder="例：2026 HYROX 廣州站"
+                aria-invalid={!!fieldErrors.race_name}
+                aria-describedby={fieldErrors.race_name ? "err-race_name" : undefined}
+                className={`field min-h-11 ${fieldErrors.race_name ? "border-vital" : ""}`}
+              />
+            ) : (
+              <>
+                <select
+                  id="race_name"
+                  name="race_name"
+                  value={raceId}
+                  onChange={(e) => pickRace(e.target.value)}
+                  required
+                  /* 載入中 disabled（不新增 spinner 文案）；有資料才可選 */
+                  disabled={races === null}
+                  aria-invalid={!!fieldErrors.race_name}
+                  aria-describedby={
+                    fieldErrors.race_name ? "err-race_name" : undefined
+                  }
+                  className={`field min-h-11 ${fieldErrors.race_name ? "border-vital" : ""}`}
+                >
+                  <option value="">—</option>
+                  {(races ?? []).map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1.5 text-xs text-white/60">
+                  找不到你的賽事？請聯絡管理員
+                </p>
+              </>
+            )}
             <FieldError message={fieldErrors.race_name} id="err-race_name" />
           </div>
 

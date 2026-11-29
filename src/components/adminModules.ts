@@ -78,6 +78,9 @@ export const PATH_MODULE: Record<string, AdminModule> = {
   "/admin/analytics": "analytics",
   "/admin/schedule": "schedule",
   "/admin/events": "events",
+  // 賽事名單（HYROX 成績提交的下拉來源）與 HYROX 同一模組：
+  // 兩者都是「活動」的子集，另開模組會多一個站主永遠不會單獨設定的權限格。
+  "/admin/races": "events",
   "/admin/hyrox": "events",
   "/admin/members": "members",
   "/admin/review": "review",

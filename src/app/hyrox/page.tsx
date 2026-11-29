@@ -34,6 +34,8 @@ import {
 } from "lucide-react";
 import { getCurrentProfile } from "@/lib/supabase/server";
 import { getHyroxEvents, getMyHyroxRegistrations } from "@/lib/queries";
+import { getHyroxSlides } from "@/lib/home-slides";
+import { SlideCarousel } from "@/components/home/SlideCarousel";
 import { formatDate, todayISO, weekdayLabel } from "@/lib/utils";
 import { publicAssetUrl } from "@/lib/assets";
 import { PaymentBadge } from "@/components/hyrox/PaymentBadge";
@@ -69,6 +71,8 @@ export default async function HyroxPage() {
    * 靠這裡的舊寫法（includeArchived）永遠會是空的。
    */
   const events = await getHyroxEvents();
+  /* HYROX 頁頂部輪播（需求 5）：placement='hyrox'；沒有圖時整塊不渲染 */
+  const hyroxSlides = await getHyroxSlides();
   const today = todayISO();
   const next = pickNextEvent(events, today);
   const past = await loadPastEvents();
@@ -81,6 +85,12 @@ export default async function HyroxPage() {
 
   return (
     <div className="pub-shell pb-16 pt-20 md:pb-20 md:pt-24">
+      {/* ===== 0. 輪播（需求 5）：沒有 HYROX 輪播圖時整塊不渲染 =====
+          手機 4:3、桌面 16:9；有手機版圖走 <picture>，沒有就回退桌面圖。 */}
+      {hyroxSlides.length > 0 && (
+        <SlideCarousel slides={hyroxSlides} variant="hyrox" />
+      )}
+
       {/* ===== 1. Hero ===== */}
       <section className="relative overflow-hidden">
         <div className="grid-lines absolute inset-0" />

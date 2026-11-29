@@ -136,11 +136,21 @@ function slideMobilePath(slide: HomeSlide): string | null {
  */
 const MOBILE_PATH_KEY = "path_mobile_path" as const;
 
+/**
+ * 輪播位置（需求 5）：`home` 首頁、`hyrox` HYROX 頁。
+ *
+ * 預設值必須是 `home`——migration 尚未加 placement 欄位時，
+ * 後端會忽略這個參數並回全部列，行為與改動前逐字相同。
+ */
+export type SlidePlacement = "home" | "hyrox";
+
 /* =============================================================
  * 元件
  * ============================================================= */
 export function SlidesManager({ initialSlides }: { initialSlides: HomeSlide[] }) {
   const [slides, setSlides] = useState<HomeSlide[]>(initialSlides);
+  /** 目前正在編輯哪一種位置的輪播（首頁／HYROX 頁） */
+  const [placement, setPlacement] = useState<SlidePlacement>("home");
   const [loading, setLoading] = useState(true);
   const [slow, setSlow] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -223,7 +233,7 @@ export function SlidesManager({ initialSlides }: { initialSlides: HomeSlide[] })
     setError(null);
     try {
       const data = await requestJson<{ slides?: HomeSlide[] }>(
-        "/api/admin/slides",
+        `/api/admin/slides?placement=${placement}`,
         { method: "GET" }
       );
       if (!aliveRef.current) return;
@@ -236,13 +246,16 @@ export function SlidesManager({ initialSlides }: { initialSlides: HomeSlide[] })
     } finally {
       if (aliveRef.current) setLoading(false);
     }
-  }, [applyList]);
+  }, [applyList, placement]);
 
   // 掛載後對帳一次：表面上是多打一次 API，實際上是把「表還沒建」這類
   // 伺服器端才知道的問題顯示給管理員（initialSlides 只會是空陣列）。
   // 注意：所有 setState 都放在 promise 回呼裡，effect body 本身不碰 state。
   useEffect(() => {
-    requestJson<{ slides?: HomeSlide[] }>("/api/admin/slides", { method: "GET" })
+    requestJson<{ slides?: HomeSlide[] }>(
+      `/api/admin/slides?placement=${placement}`,
+      { method: "GET" }
+    )
       .then((data) => {
         if (aliveRef.current) applyList(data.slides ?? []);
       })
@@ -252,7 +265,7 @@ export function SlidesManager({ initialSlides }: { initialSlides: HomeSlide[] })
       .finally(() => {
         if (aliveRef.current) setLoading(false);
       });
-  }, [applyList]);
+  }, [applyList, placement]);
 
   // 超過 3 秒給文字說明，而不是只有轉圈
   useEffect(() => {
@@ -305,6 +318,7 @@ export function SlidesManager({ initialSlides }: { initialSlides: HomeSlide[] })
             path,
             [MOBILE_PATH_KEY]: mobilePath,
             alt: altFromFile(file),
+            placement,
           },
         });
         added += 1;
@@ -426,11 +440,53 @@ export function SlidesManager({ initialSlides }: { initialSlides: HomeSlide[] })
     }
   }
 
+  /**
+   * 切換「首頁／HYROX 頁」。
+   * 清空清單再讓上面的 effect 依新的 placement 重讀，避免短暫把首頁的圖
+   * 顯示在 HYROX 分頁下（那會讓管理員以為 HYROX 已經有圖）。
+   */
+  function switchPlacement(next: SlidePlacement) {
+    if (next === placement) return;
+    setPlacement(next);
+    setSlides([]);
+    setDrafts({});
+    setError(null);
+    setNotice(null);
+    setLoading(true);
+  }
+
   const full = slides.length >= MAX_SLIDES;
   const busy = uploading !== null || reordering || cropFile !== null;
 
   return (
     <div className="min-w-0 space-y-5">
+      {/* ===== 位置切換（需求 5）：首頁／HYROX 頁 ===== */}
+      <div
+        role="group"
+        aria-label="輪播位置"
+        className="flex flex-wrap items-center gap-2"
+      >
+        {(
+          [
+            { key: "home", label: "首頁" },
+            { key: "hyrox", label: "HYROX 頁" },
+          ] as const
+        ).map((opt) => {
+          const active = placement === opt.key;
+          return (
+            <button
+              key={opt.key}
+              type="button"
+              aria-pressed={active}
+              onClick={() => switchPlacement(opt.key)}
+              className={`btn-base min-h-11 px-4 text-xs ${active ? "btn-vital" : "btn-ghost"}`}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+      </div>
+
       {/* ===== 數量與規格 ===== */}
       <div className="card-dark min-w-0 p-3 md:p-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -531,7 +587,7 @@ export function SlidesManager({ initialSlides }: { initialSlides: HomeSlide[] })
       )}
 
       {/* ===== 空狀態 ===== */}
-      {!loading && slides.length === 0 && !error && (
+      {!loading && slides.length === 0 && !error && placement === "home" && (
         <p className="rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-5 text-center text-xs leading-relaxed text-white/60">
           還沒有輪播圖。上傳 10–20 張首頁形象圖，就會自動顯示在首頁主視覺下方。
         </p>

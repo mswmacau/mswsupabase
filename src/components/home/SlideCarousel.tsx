@@ -93,7 +93,25 @@ const IMAGE_CLASS_WITH_MOBILE: Record<SlideFit, string> = {
   plain: "object-cover",
 };
 
-export function SlideCarousel({ slides }: { slides: HomeSlide[] }) {
+/**
+ * 輪播變體：
+ *  · `home`（預設）＝首頁主視覺下方，固定高度（176/210/240），行為與改動前逐字相同。
+ *  · `hyrox`＝HYROX 頁頂部，改用比例框（手機 4:3、桌面 16:9），
+ *    因為 HYROX 頁的輪播是「相片主角」，固定高度在寬螢幕會把圖壓扁。
+ *
+ * 兩者共用同一支元件與同一組操作（圓點、箭頭、滑動、鍵盤、自動播放），
+ * 只有「外框比例」與「圖片取景」不同；`home` 的兩組 class 完全不動，
+ * 避免為了 HYROX 改壞已上線的首頁。
+ */
+export type SlideCarouselVariant = "home" | "hyrox";
+
+export function SlideCarousel({
+  slides,
+  variant = "home",
+}: {
+  slides: HomeSlide[];
+  variant?: SlideCarouselVariant;
+}) {
   // 先把「組不出公開網址」的列濾掉（例如 env 未設定），避免渲染空圖
   const items = useMemo(
     () =>
@@ -143,6 +161,20 @@ export function SlideCarousel({ slides }: { slides: HomeSlide[] }) {
     ? ""
     : "transition-transform duration-500 ease-out";
 
+  const isHyrox = variant === "hyrox";
+
+  /** 圖高：home 固定 px（首屏預算），hyrox 用比例（4:3 → 16:9） */
+  const frameClass = isHyrox
+    ? "relative aspect-[4/3] w-full md:aspect-[16/9]"
+    : "relative h-[176px] w-full sm:h-[210px] md:h-[240px] lg:h-[240px]";
+
+  /**
+   * HYROX 頁一律 object-cover + 居中：照片就是要填滿，
+   * 不用 home 那套依檔名放大的權宜做法（那套是為首頁現有素材而設）。
+   * 有手機版圖時由 <picture> 換圖，比例已對齊 4:3，所以不會裁到主體。
+   */
+  const hyroxImageClass = "object-cover object-center";
+
   // 圓點窗口：張數超過 MAX_DOTS 時只顯示當前位置附近的 6 個，
   // 起點夾在 [0, count - MAX_DOTS]，current 一定落在窗口內，且往後翻時不會來回跳。
   const dotStart =
@@ -178,10 +210,14 @@ export function SlideCarousel({ slides }: { slides: HomeSlide[] }) {
 
   return (
     <section
-      className="container-msw min-w-0 pt-6 md:pt-8"
+      className={
+        isHyrox
+          ? "container-msw min-w-0 pb-6 md:pb-8"
+          : "container-msw min-w-0 pt-6 md:pt-8"
+      }
       role="region"
       aria-roledescription="carousel"
-      aria-label="首頁形象輪播"
+      aria-label={isHyrox ? "HYROX 形象輪播" : "首頁形象輪播"}
       tabIndex={0}
       onKeyDown={onKeyDown}
       onMouseEnter={() => setPaused(true)}
@@ -195,7 +231,7 @@ export function SlideCarousel({ slides }: { slides: HomeSlide[] }) {
             直接把主 CTA 推到首屏之外（桌面 y≈935）。收短之後
             首屏才容得下「這是什麼＋下一步做什麼」。 */}
         <div
-          className="relative h-[176px] w-full sm:h-[210px] md:h-[240px] lg:h-[240px]"
+          className={frameClass}
           onTouchStart={(e) => {
             setPaused(true);
             touchStartX.current = e.touches[0]?.clientX ?? null;
@@ -230,7 +266,9 @@ export function SlideCarousel({ slides }: { slides: HomeSlide[] }) {
                     decoding="async"
                     /* class 見 IMAGE_CLASS_WITH_MOBILE 的說明：手機版不再套 1.96 放大，
                        卡片仍保留 object-contain 以免切掉文字。 */
-                    className={`absolute inset-0 h-full w-full ${IMAGE_CLASS_WITH_MOBILE[fit]}`}
+                    className={`absolute inset-0 h-full w-full ${
+                      isHyrox ? hyroxImageClass : IMAGE_CLASS_WITH_MOBILE[fit]
+                    }`}
                   />
                 </picture>
               ) : (
@@ -240,7 +278,7 @@ export function SlideCarousel({ slides }: { slides: HomeSlide[] }) {
                   fill
                   sizes="(max-width: 768px) 100vw, 1200px"
                   priority={i === 0}
-                  className={IMAGE_CLASS[fit]}
+                  className={isHyrox ? hyroxImageClass : IMAGE_CLASS[fit]}
                 />
               );
 
