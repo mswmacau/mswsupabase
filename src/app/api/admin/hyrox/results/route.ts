@@ -23,6 +23,7 @@
  */
 
 import { revalidatePath, revalidateTag } from "next/cache";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { authorizeModule } from "@/lib/admin-guard";
 import { writeAuditLog } from "@/lib/audit";
 import { HYROX_RESULTS_TAG } from "@/lib/queries";
@@ -110,7 +111,204 @@ export async function POST() {
   return jsonMethodNotAllowed();
 }
 export const PUT = POST;
-export const DELETE = POST;
+
+/* =============================================================
+ * DELETE — 管理員刪除一筆成績（2026-12-01）
+ *
+ *   DELETE /api/admin/hyrox/results?id=<uuid>
+ *
+ * 為什麼需要：`hyrox_results` 的 DELETE 政策只允許「本人刪自己的待審列」，
+ * 後台完全沒有刪除入口，誤提交／測試資料只能請人跑 SQL。這支補上管理員端。
+ *
+ * 【多一道刪檔防護（沿用 2026-11-29 slides 的修法）】
+ *   同一張截圖可能被多筆成績引用（例如同一場賽事的隊友共用一張完賽證明，
+ *   或管理員把同一張圖補到另一筆）。刪列前先確認這個路徑有沒有其他列在用，
+ *   有就只刪列、不刪檔，回 storage_kept:true，避免把別人的截圖一起刪掉。
+ *
+ * 【降級】
+ *   · split_image_path 欄位不存在（A 項 v2 未貼）→ 不 select、不當刪檔目標，
+ *     第一次 42703 就自動退回只讀 image_path，不會 500。
+ *   · 刪檔失敗不擋主流程（列已刪，留孤兒檔比讓管理員刪不掉好處理）。
+ *
+ * 【稽核】
+ *   module='hyrox_results'、action='delete'，摘要寫「人話」：
+ *   會員顯示名／賽事名／完賽時間——**不含任何 UUID**（站主要看得懂）。
+ *   （admin_audit_log 沒有 target_table 欄位，表名由 module 表達。）
+ * ============================================================= */
+export async function DELETE(request: Request) {
+  try {
+    const auth = await authorizeModule("review", { write: true });
+    if (!auth.ok) return auth.res;
+    const { supabase, actorId } = auth;
+
+    const id = (new URL(request.url).searchParams.get("id") ?? "").trim();
+    if (!id) return jsonValidation({ id: "缺少成績編號（id）。" });
+    if (!isUuid(id)) return jsonValidation({ id: "成績編號格式錯誤。" });
+
+    /* --- 讀列（split_image_path 不存在時降級重讀一次）--- */
+    const baseColumns =
+      "id,user_id,race_name,finish_seconds,image_path,status," +
+      "profile:profiles!hyrox_results_user_id_fkey(display_name)";
+
+    type Row = {
+      id: string;
+      user_id: string;
+      race_name: string;
+      finish_seconds: number;
+      image_path: string | null;
+      status: ResultStatus;
+      split_image_path?: string | null;
+      profile: { display_name: string | null } | null;
+    };
+
+    const readRow = (withSplit: boolean) =>
+      supabase
+        .from("hyrox_results")
+        .select(withSplit ? `${baseColumns},split_image_path` : baseColumns)
+        .eq("id", id)
+        .maybeSingle();
+
+    let supportsSplit = true;
+    let readRes = await readRow(true);
+    if (readRes.error && String((readRes.error as { code?: unknown }).code ?? "") === "42703") {
+      supportsSplit = false;
+      readRes = await readRow(false);
+    }
+
+    if (readRes.error) return dbFail("DELETE /api/admin/hyrox/results read", readRes.error);
+
+    const row = readRes.data as unknown as Row | null;
+    if (!row) return jsonNotFound("找不到這筆成績。");
+
+    /* --- 刪列（.select 確認真的刪到；RLS 過濾成 0 列時也回 404）--- */
+    const { data: deleted, error: delErr } = await supabase
+      .from("hyrox_results")
+      .delete()
+      .eq("id", id)
+      .select("id");
+
+    if (delErr) return dbFail("DELETE /api/admin/hyrox/results delete", delErr);
+    if (!deleted || (deleted as { id: string }[]).length === 0) {
+      return jsonNotFound("找不到這筆成績。");
+    }
+
+    /* --- 截圖：先查有沒有其他列引用同一路徑，再決定刪不刪檔 --- */
+    const paths = Array.from(
+      new Set(
+        [row.image_path, supportsSplit ? row.split_image_path : null]
+          .filter((p): p is string => typeof p === "string" && p !== "")
+      )
+    );
+
+    const keptPaths: string[] = [];
+    for (const p of paths) {
+      const refs = await countResultRefs(supabase, p, supportsSplit);
+      if (refs > 0) keptPaths.push(p);
+    }
+    const removable = paths.filter((p) => !keptPaths.includes(p));
+
+    let storageDeleted = false;
+    if (removable.length > 0) {
+      try {
+        const { error: rmErr } = await supabase.storage
+          .from(PROOF_BUCKET)
+          .remove(removable);
+        if (rmErr) {
+          console.warn(
+            "[admin/hyrox/results] 截圖刪除失敗（不擋主流程）：",
+            rmErr.message
+          );
+        } else {
+          storageDeleted = true;
+        }
+      } catch (err) {
+        console.warn("[admin/hyrox/results] 截圖刪除例外（不擋主流程）：", err);
+      }
+    }
+
+    revalidatePath("/hyrox/results");
+    revalidateTag(HYROX_RESULTS_TAG, { expire: 60 });
+
+    await writeAuditLog(
+      supabase,
+      actorId,
+      "hyrox_results",
+      "delete",
+      `刪除成績：${row.profile?.display_name ?? "會員"}／${row.race_name}／${finishLabel(row.finish_seconds)}`
+    );
+
+    return jsonOk({
+      deleted: id,
+      storage_deleted: storageDeleted,
+      // 機器可讀：這次有圖片因為「別筆還在用」而被保留下來
+      storage_kept: keptPaths.length > 0,
+      ...(keptPaths.length > 0
+        ? { storage_kept_reason: "其他成績仍引用這張截圖" }
+        : {}),
+      message:
+        keptPaths.length > 0
+          ? "已刪除成績；截圖仍被其他成績使用，未刪除檔案。"
+          : "已刪除成績。",
+    });
+  } catch (err) {
+    return jsonInternal("DELETE /api/admin/hyrox/results", err);
+  }
+}
+
+/**
+ * 這張截圖還被幾筆「其他成績」引用？（列已刪，不必排除自己）
+ *
+ * · 同時比對 image_path 與 split_image_path
+ * · 查詢失敗／例外 → 回 1（保守：當成還有人用，寧留孤兒檔也不誤刪共用圖）
+ * · split_image_path 欄位不存在 → 只查 image_path
+ */
+async function countResultRefs(
+  supabase: SupabaseClient,
+  path: string,
+  supportsSplit: boolean
+): Promise<number> {
+  try {
+    const { count, error } = await supabase
+      .from("hyrox_results")
+      .select("id", { count: "exact", head: true })
+      .eq("image_path", path);
+
+    if (error) {
+      console.warn(
+        "[admin/hyrox/results] 檢查截圖引用失敗（保守當作仍被引用）：",
+        error.message
+      );
+      return 1;
+    }
+    if ((count ?? 0) > 0) return count ?? 1;
+  } catch (err) {
+    console.warn("[admin/hyrox/results] 檢查截圖引用例外（保守當作仍被引用）：", err);
+    return 1;
+  }
+
+  if (!supportsSplit) return 0;
+
+  try {
+    const { count, error } = await supabase
+      .from("hyrox_results")
+      .select("id", { count: "exact", head: true })
+      .eq("split_image_path", path);
+
+    if (error) {
+      const code = String((error as { code?: unknown }).code ?? "");
+      if (code === "42703") return 0;
+      console.warn(
+        "[admin/hyrox/results] 檢查 split_image_path 引用失敗（保守當作仍被引用）：",
+        error.message
+      );
+      return 1;
+    }
+    return count ?? 0;
+  } catch (err) {
+    console.warn("[admin/hyrox/results] 檢查 split_image_path 引用例外：", err);
+    return 1;
+  }
+}
 
 export async function GET(request: Request) {
   try {
@@ -357,4 +555,10 @@ function isSchemaMissing(error: unknown): boolean {
 
 function schemaOutdated() {
   return jsonErr("完賽排行榜尚未開放，請稍後再試。", "SCHEMA_OUTDATED", 400);
+}
+
+/** DB 錯誤統一出口：表未建 → 400 SCHEMA_OUTDATED；其餘交給 jsonInternal（不回原文） */
+function dbFail(where: string, error: unknown) {
+  if (isSchemaMissing(error)) return schemaOutdated();
+  return jsonInternal(where, error);
 }
