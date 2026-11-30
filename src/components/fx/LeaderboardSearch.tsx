@@ -207,25 +207,15 @@ export function LeaderboardSearch({
               <NoResult />
             ) : (
               <>
-                {/* 前三名：層次化 podium（#1 最高最亮） */}
-                <div className="stagger mt-12 grid gap-5 lg:grid-cols-3">
-                  {[podium1, podium2, podium3]
-                    .filter((r): r is RankedRow => Boolean(r))
-                    .map((r) => (
-                      <PodiumCard
-                        key={rowDomId("rank-detail", r.rank, r.row.name)}
-                        row={r.row}
-                        rank={r.rank}
-                        goalKm={goalKm}
-                        change={rankChange(
-                          r.row.public_code,
-                          r.rank,
-                          prevAvailable,
-                          prevRanks
-                        )}
-                      />
-                    ))}
-                </div>
+                {/* 前三名：金銀銅頒獎台（#1 居中、台階最高） */}
+                <LeaderPodium
+                  rows={[podium1, podium2, podium3].filter((r): r is RankedRow =>
+                    Boolean(r)
+                  )}
+                  goalKm={goalKm}
+                  prevAvailable={prevAvailable}
+                  prevRanks={prevRanks}
+                />
 
                 {/* 第 4 名之後：節奏式 ledger 排版 */}
                 {rest.length > 0 && (
@@ -289,15 +279,21 @@ export function LeaderboardSearch({
 
           {allTime.length ? (
             filteredAllTime.length ? (
-              <div className="stagger mt-12 grid gap-px sm:grid-cols-2">
-                {filteredAllTime.map((r) => (
-                  <AllTimeRow
-                    key={rowDomId("alltime-detail", r.rank, r.row.name)}
-                    row={r.row}
-                    rank={r.rank}
-                  />
-                ))}
-              </div>
+              <>
+                {/* 前三名：同一套金銀銅頒獎台（總榜沒有進度條與升降標記） */}
+                <LeaderPodium rows={filteredAllTime.slice(0, 3)} />
+                {filteredAllTime.length > 3 && (
+                  <div className="stagger mt-12 grid gap-px sm:grid-cols-2">
+                    {filteredAllTime.slice(3).map((r) => (
+                      <AllTimeRow
+                        key={rowDomId("alltime-detail", r.rank, r.row.name)}
+                        row={r.row}
+                        rank={r.rank}
+                      />
+                    ))}
+                  </div>
+                )}
+              </>
             ) : (
               <NoResult />
             )
@@ -406,90 +402,147 @@ function RowDetail({
   );
 }
 
-/** 前三名：層次化卡片（#1 強調色描邊 + 更高抬升） */
-function PodiumCard({
-  row,
-  rank,
+/**
+ * 前三名：金銀銅頒獎台（站主要求「頭三位用金銀銅色、更醒目更大的台階」）。
+ *
+ * 版面
+ *  · 三欄不換行，第 1 名居中（DOM 順序仍是 1→2→3，用 order 只調視覺，讀屏照名次唸）
+ *  · 台階高：桌面 96／76／64，手機 86／68／58
+ *  · 名次數字：桌面 56／44／36px，手機等比縮小（390 三欄各約 110px，56px 會擠爆）
+ *  · 顏色一律用 globals.css 的 --color-gold／silver／bronze，不寫死 hex
+ *
+ * 內容沿用原本 PodiumCard 的欄位（顯示名、里程、積分、次數、升降、進度），
+ * 沒有新增任何文字；`goalKm` 不傳（總榜）時就不顯示進度條。
+ */
+const PODIUM_META = {
+  1: {
+    color: "var(--color-gold)",
+    block: "h-[86px] md:h-[96px]",
+    num: "text-[34px] md:text-[56px]",
+    order: "order-2",
+  },
+  2: {
+    color: "var(--color-silver)",
+    block: "h-[68px] md:h-[76px]",
+    num: "text-[28px] md:text-[44px]",
+    order: "order-1",
+  },
+  3: {
+    color: "var(--color-bronze)",
+    block: "h-[58px] md:h-[64px]",
+    num: "text-[24px] md:text-[36px]",
+    order: "order-3",
+  },
+} as const;
+
+function LeaderPodium({
+  rows,
   goalKm,
-  change,
+  prevAvailable,
+  prevRanks,
 }: {
-  row: LeaderRow;
-  rank: number;
-  goalKm: number;
-  change: number | "none" | "same" | "new";
+  rows: RankedRow[];
+  /** 有傳才顯示達標進度（月榜）；總榜不傳 */
+  goalKm?: number;
+  prevAvailable?: boolean;
+  prevRanks?: Record<string, number | undefined>;
 }) {
-  const pct = goalKm > 0 ? Math.min(100, (row.total_km / goalKm) * 100) : 0;
-  const isFirst = rank === 1;
-  const accentClass =
-    rank === 1
-      ? "border-vital/60 bg-vital/[0.06]"
-      : rank === 2
-        ? "border-white/20 bg-ink/50"
-        : "border-white/10 bg-transparent";
+  if (!rows.length) return null;
+  const ordered = [...rows].sort((a, b) => a.rank - b.rank);
+
+  /*
+   * 不足 3 筆時置中，不留空位：
+   *   1 人 → 單欄置中（不到半屏寬，不會變成貼左的孤兒卡）
+   *   2 人 → 兩欄置中（第 2 名在左、第 1 名在右，與頒獎台慣例一致）
+   *   3 人 → 三欄，第 1 名居中（order 只調視覺，DOM 仍是 1→2→3）
+   */
+  const count = ordered.length;
+  const gridClass =
+    count >= 3
+      ? "grid-cols-3"
+      : count === 2
+        ? "mx-auto max-w-md grid-cols-2"
+        : "mx-auto max-w-[240px] grid-cols-1";
 
   return (
-    <article
-      className={`group relative overflow-hidden border p-7 z-raise ${accentClass} ${
-        isFirst ? "lg:-mt-6" : rank === 3 ? "lg:mt-6" : ""
-      }`}
-    >
-      {/* 巨型名次數字 */}
-      <span
-        aria-hidden
-        className={`rank-figure pointer-events-none absolute -top-5 right-4 text-8xl transition-colors duration-500 md:text-9xl ${
-          isFirst ? "text-vital/25" : "text-white/[0.06]"
-        }`}
-      >
-        {String(rank).padStart(2, "0")}
-      </span>
+    <div className={`stagger mt-12 grid items-end gap-3 md:gap-5 ${gridClass}`}>
+      {ordered.map((r) => {
+        const meta = PODIUM_META[(r.rank as 1 | 2 | 3) ?? 1] ?? PODIUM_META[3];
+        const pct =
+          goalKm && goalKm > 0
+            ? Math.min(100, (r.row.total_km / goalKm) * 100)
+            : null;
+        const showChange =
+          typeof prevAvailable === "boolean" && prevRanks !== undefined;
 
-      <div className="relative">
-        <div className="flex items-center gap-2.5">
-          <span
-            className={`slab inline-flex items-center gap-1.5 border px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] ${
-              isFirst
-                ? "border-vital/60 bg-vital/15 text-vital-bright"
-                : "border-white/15 bg-white/5 text-white/70"
-            }`}
+        return (
+          <article
+            key={rowDomId("rank-detail", r.rank, r.row.name)}
+            className={`flex min-w-0 flex-col ${meta.order}`}
           >
-            {rank === 1 ? <Trophy size={12} /> : <Medal size={12} />}
-            Rank {rank}
-          </span>
-          <ChangeMark change={change} />
-        </div>
+            <div className="min-w-0 text-center">
+              {showChange && (
+                <div className="mb-2 flex justify-center">
+                  <ChangeMark
+                    change={rankChange(
+                      r.row.public_code,
+                      r.rank,
+                      prevAvailable as boolean,
+                      prevRanks as Record<string, number | undefined>
+                    )}
+                  />
+                </div>
+              )}
 
-        <h3 className="mt-6 truncate text-xl font-black tracking-tight">
-          {row.name}
-        </h3>
-        <div className="mt-1.5 text-[11px] font-semibold uppercase tracking-[0.18em] text-white/50">
-          {row.runs} 次提交 · {row.points} 積分
-        </div>
+              <h3 className="truncate text-sm font-black tracking-tight md:text-lg">
+                {r.row.name}
+              </h3>
 
-        <div className="mt-8 flex items-end gap-2">
-          <span
-            className={`stat-figure text-5xl leading-none md:text-6xl ${
-              isFirst ? "text-vital-bright" : "text-white"
-            }`}
-          >
-            {formatKm(row.total_km)}
-          </span>
-          <span className="text-accent-blue mb-1.5 text-[11px] font-semibold uppercase tracking-[0.22em]">
-            km
-          </span>
-        </div>
+              <div className="mt-1 flex items-baseline justify-center gap-1">
+                <span className="stat-figure text-2xl leading-none md:text-4xl">
+                  {formatKm(r.row.total_km)}
+                </span>
+                <span className="text-accent-blue text-[9px] font-semibold uppercase tracking-[0.18em] md:text-[10px]">
+                  km
+                </span>
+              </div>
 
-        {/* 達標進度：細軌 */}
-        <div className="mt-6">
-          <div className="meter">
-            <div className="meter-fill" style={{ width: `${pct}%` }} />
-          </div>
-          <div className="mt-2 flex justify-between text-[10px] font-semibold uppercase tracking-[0.16em] text-white/45">
-            <span>進度</span>
-            <span className="tnum">{Math.round(pct)}%</span>
-          </div>
-        </div>
-      </div>
-    </article>
+              <div className="mt-1 text-[9px] font-semibold uppercase tracking-[0.14em] text-white/50 md:text-[10px]">
+                {r.row.runs} 次提交 · {r.row.points} 積分
+              </div>
+
+              {pct !== null && (
+                <div className="mt-2">
+                  <div className="meter">
+                    <div className="meter-fill" style={{ width: `${pct}%` }} />
+                  </div>
+                  <div className="mt-1 flex justify-between text-[9px] font-semibold uppercase tracking-[0.14em] text-white/45">
+                    <span>進度</span>
+                    <span className="tnum">{Math.round(pct)}%</span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* 台階 */}
+            <div
+              className={`mt-3 flex ${meta.block} items-center justify-center border-x border-t`}
+              style={{
+                borderColor: `color-mix(in srgb, ${meta.color} 75%, transparent)`,
+                background: `linear-gradient(180deg, color-mix(in srgb, ${meta.color} 42%, transparent), rgba(255,255,255,0.03))`,
+              }}
+            >
+              <span
+                className={`rank-figure leading-none ${meta.num}`}
+                style={{ color: meta.color }}
+              >
+                {String(r.rank).padStart(2, "0")}
+              </span>
+            </div>
+          </article>
+        );
+      })}
+    </div>
   );
 }
 
