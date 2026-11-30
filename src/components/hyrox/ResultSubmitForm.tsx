@@ -35,6 +35,7 @@ import { RULES } from "@/lib/config";
 import { todayISO } from "@/lib/utils";
 import { uploadImageFile } from "@/lib/upload";
 import { createClient } from "@/lib/supabase/client";
+import type { OcrOutcome } from "@/lib/hyrox/ocr";
 import { FetchError, postJson, requestJson } from "@/lib/fetch-json";
 import {
   HYROX_STATIONS,
@@ -192,6 +193,16 @@ export function ResultSubmitForm({
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<FieldKey, string>>>({});
   const [success, setSuccess] = useState<string | null>(null);
+
+  /**
+   * OCR 自動辨識（2026-12-01）。
+   * phase：idle（未按）／running／done（交叉驗證通過）／confirm（有值但加總對不上）／fail
+   * tesseract.js 只在按下按鈕時才 dynamic import，first-load 不含它。
+   */
+  const [ocrPhase, setOcrPhase] = useState<"idle" | "running" | "done" | "confirm" | "fail">("idle");
+  const [ocr, setOcr] = useState<OcrOutcome | null>(null);
+  const [ocrUseFinish, setOcrUseFinish] = useState(true);
+  const [ocrUseStations, setOcrUseStations] = useState(true);
 
   const [preview, setPreview] = useState<string | null>(null);
   const [fileName, setFileName] = useState("");
@@ -463,6 +474,58 @@ export function ResultSubmitForm({
       setPending(false);
       setSlow(false);
       setStage("idle");
+    }
+  }
+
+  /** 把辨識到的值寫進表單（只寫不送出；使用者仍要自己按提交） */
+  function applyOcrValues(useFinish: boolean, useStations: boolean) {
+    if (!ocr) return;
+    if (useFinish && ocr.finishSeconds !== null) {
+      setHh(Math.floor(ocr.finishSeconds / 3600));
+      setMm(Math.floor((ocr.finishSeconds % 3600) / 60));
+      setSs(ocr.finishSeconds % 60);
+      setFieldErrors((prev) => ({ ...prev, finish_time: undefined }));
+    }
+    if (useStations && Object.keys(ocr.stations).length > 0) {
+      setStationInput((prev) => {
+        const next = { ...prev };
+        for (const [code, secs] of Object.entries(ocr.stations)) {
+          next[code] = formatStationTime(secs);
+        }
+        return next;
+      });
+      setStationOpen(true);
+      setFieldErrors((prev) => ({ ...prev, station_splits: undefined }));
+    }
+  }
+
+  /** 按「自動辨識」：動態載入 tesseract（首次才下載約 6MB 資產） */
+  async function runOcrNow() {
+    if (!selectedFile || ocrPhase === "running") return;
+    setOcrPhase("running");
+    setOcr(null);
+    try {
+      const mod = await import("@/lib/hyrox/ocr");
+      if (!mod.supportsWasmSimd()) {
+        setOcrPhase("fail");
+        return;
+      }
+      const result = await mod.runOcr(selectedFile);
+      if (result.status === "failed") {
+        setOcrPhase("fail");
+        setOcr(result);
+        return;
+      }
+      setOcr(result);
+      setOcrUseFinish(result.finishSeconds !== null);
+      setOcrUseStations(Object.keys(result.stations).length > 0);
+      setOcrPhase(result.status === "ok" ? "done" : "confirm");
+      // 交叉驗證通過就即時填入；needs-confirm 只填完賽時間，分段留給人工
+      if (result.status === "ok") applyOcrValues(true, true);
+      else if (result.finishSeconds !== null) applyOcrValues(true, false);
+    } catch (e) {
+      console.warn("[ocr] 失敗", e);
+      setOcrPhase("fail");
     }
   }
 
@@ -979,6 +1042,149 @@ export function ResultSubmitForm({
           )}
           <FieldError message={fieldErrors.image_path} id="err-image_path" />
         </div>
+
+
+        {/* ===== OCR 自動辨識（2026-12-01）：次要按鈕 + 小面板 =====
+            圖片完全不外傳：tesseract.js 在瀏覽器內用 WASM 跑，
+            資產自架在 /public/tesseract。按鈕只在「已選圖」後出現。 */}
+        {selectedFile && (
+          <div className="space-y-3">
+            <button
+              type="button"
+              onClick={() => void runOcrNow()}
+              disabled={ocrPhase === "running"}
+              className="clip-slab inline-flex min-h-11 items-center gap-2 border border-cobalt/45 bg-cobalt/[0.06] px-4 text-sm font-semibold text-white/85 transition hover:border-cobalt hover:bg-cobalt/15 disabled:opacity-60"
+            >
+              {ocrPhase === "running" ? <Loader2 size={15} className="animate-spin" /> : null}
+              自動辨識
+            </button>
+
+            {ocrPhase === "running" && (
+              <p className="text-xs text-white/60">
+                辨識中…（首次需下載約 6MB，之後會快取）
+              </p>
+            )}
+
+            {ocrPhase === "fail" && (
+              <p className="text-xs text-white/60">無法辨識，請手動填寫</p>
+            )}
+
+            {(ocrPhase === "done" || ocrPhase === "confirm") && ocr && (
+              <div className="slab border border-cobalt/30 bg-cobalt/[0.04] p-3">
+                <p className="text-xs leading-relaxed text-white/75">
+                  {ocrPhase === "done"
+                    ? "已填入以下項目，請逐項確認：完賽時間／Avg Run／8 站／8 段跑步"
+                    : "需確認"}
+                </p>
+
+                <ul className="mt-2 space-y-2">
+                  {/* 完賽時間 */}
+                  <li className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
+                    <span className="min-w-0 break-words text-xs text-white/70">
+                      完賽時間＝{ocr.finish ?? "—"}
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setOcrUseFinish((v) => !v)}
+                        aria-pressed={ocrUseFinish}
+                        className={`clip-slab min-h-9 border px-2.5 text-[11px] ${ocrUseFinish ? "border-cobalt bg-cobalt/20 text-white" : "border-white/20 text-white/60"}`}
+                      >
+                        採用
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          document.getElementById("finish-hh")?.focus();
+                        }}
+                        className="clip-slab min-h-9 border border-white/20 px-2.5 text-[11px] text-white/70"
+                      >
+                        修改
+                      </button>
+                    </span>
+                  </li>
+
+                  {/* Avg Run */}
+                  <li className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
+                    <span className="min-w-0 break-words text-xs text-white/70">
+                      Avg Run＝{ocr.avgRun !== null ? formatStationTime(ocr.avgRun) : "—"}
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          document.getElementById("station-splits-panel")?.scrollIntoView({ block: "center" });
+                        }}
+                        className="clip-slab min-h-9 border border-white/20 px-2.5 text-[11px] text-white/70"
+                      >
+                        修改
+                      </button>
+                    </span>
+                  </li>
+
+                  {/* 8 站 */}
+                  <li className="flex flex-wrap items-start justify-between gap-2 border-t border-white/10 pt-2">
+                    <span className="min-w-0 flex-1 break-words text-xs leading-relaxed text-white/70">
+                      8 站＝
+                      {Object.keys(ocr.stations).length === 0
+                        ? "—"
+                        : HYROX_STATIONS.filter((st) => ocr.stations[st.code] !== undefined)
+                            .map((st) => `${st.en} ${formatStationTime(ocr.stations[st.code])}`)
+                            .join("・")}
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setOcrUseStations((v) => !v)}
+                        aria-pressed={ocrUseStations}
+                        className={`clip-slab min-h-9 border px-2.5 text-[11px] ${ocrUseStations ? "border-cobalt bg-cobalt/20 text-white" : "border-white/20 text-white/60"}`}
+                      >
+                        採用
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStationOpen(true);
+                          document.getElementById("station-splits-panel")?.scrollIntoView({ block: "center" });
+                        }}
+                        className="clip-slab min-h-9 border border-white/20 px-2.5 text-[11px] text-white/70"
+                      >
+                        修改
+                      </button>
+                    </span>
+                  </li>
+
+                  {/* 8 段跑步 */}
+                  <li className="flex flex-wrap items-start justify-between gap-2 border-t border-white/10 pt-2">
+                    <span className="min-w-0 flex-1 break-words text-xs leading-relaxed text-white/70">
+                      8 段跑步＝
+                      {ocr.runs.length === 0
+                        ? "—"
+                        : ocr.runs.map((v, i) => `Run ${i + 1} ${formatStationTime(v)}`).join("・")}
+                    </span>
+                  </li>
+                </ul>
+
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => applyOcrValues(ocrUseFinish, ocrUseStations)}
+                    className="clip-slab inline-flex min-h-10 items-center border border-cobalt/55 bg-cobalt/15 px-3 text-xs font-semibold text-white/85"
+                  >
+                    套用
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void runOcrNow()}
+                    className="clip-slab inline-flex min-h-10 items-center border border-white/20 px-3 text-xs text-white/70"
+                  >
+                    重新辨識
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* 備註（選填） */}
         <div>

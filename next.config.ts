@@ -106,7 +106,17 @@ const nextConfig: NextConfig = {
     const isDev = process.env.NODE_ENV !== "production";
     const csp = [
       "default-src 'self'",
-      `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
+      /*
+       * 'wasm-unsafe-eval'（2026-12-01，OCR 自動辨識）：
+       * tesseract.js 在瀏覽器內以 WebAssembly 執行辨識；沒有這一項，
+       * Chrome 會直接以 CSP 擋掉 WebAssembly 編譯（不是 JS eval，不放寬 JS）。
+       */
+      `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'${isDev ? " 'unsafe-eval'" : ""}`,
+      /*
+       * worker-src：tesseract 以 Worker 執行（預設用 blob: 包 worker.min.js）。
+       * 只放行同源與 blob:，不放行任何外部來源。
+       */
+      "worker-src 'self' blob:",
       "style-src 'self' 'unsafe-inline'",
       // data:/blob: 供截圖預覽（URL.createObjectURL）與內聯圖示；
       // *.supabase.co 供 Supabase Storage 公開圖
