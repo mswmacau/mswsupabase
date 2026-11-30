@@ -22,6 +22,12 @@ export default async function HyroxResultsTab() {
    */
   const access = await getAdminAccess();
   const canExport = access.review === "full";
+  /*
+   * 刪除（2026-12-01）：與匯出同一把尺——只有 review=full 才看得到。
+   * 政策已定稿：admin_module_access('review')='full'，第二級 read 一定被擋
+   * （API 403、DB 0 列），所以 read 連按鈕都不該出現。
+   */
+  const canDelete = access.review === "full";
 
   if (!isSupabaseConfigured) {
     return (
@@ -42,7 +48,7 @@ export default async function HyroxResultsTab() {
         核對完賽截圖與成績；核可後即時上榜（完賽排行榜 60 秒內更新）。
         拒絕要填原因，會員會看到。
       </p>
-      <ResultsReview canExport={canExport} />
+      <ResultsReview canExport={canExport} canDelete={canDelete} />
     </div>
   );
 }
