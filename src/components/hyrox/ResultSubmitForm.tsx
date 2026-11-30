@@ -1445,6 +1445,26 @@ export function ResultSubmitForm({
                   </li>
                   )}
 
+                  {/* Roxzone（只在偵測到時顯示；與 ROXZONE 分項比對） */}
+                  {ocr.roxzone !== null && (
+                  <li className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
+                    <span className="min-w-0 break-words text-xs text-white/70">
+                      Roxzone＝{formatStationTime(ocr.roxzone)}
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      {ocr.checks.roxzone.state !== "unknown" && (
+                        <span
+                          className={`text-[10px] font-semibold ${ocr.checks.roxzone.state === "ok" ? "text-emerald-300" : "text-amber-300"}`}
+                        >
+                          {ocr.checks.roxzone.state === "ok"
+                            ? "可採用"
+                            : `需確認（尚差 ${Math.abs(ocr.checks.roxzone.diff ?? 0)} 秒）`}
+                        </span>
+                      )}
+                    </span>
+                  </li>
+                  )}
+
                   {/* 8 段跑步（只有偵測到才顯示） */}
                   {ocr.runs.length > 0 && (
                   <li className="flex flex-wrap items-start justify-between gap-2 border-t border-white/10 pt-2">
