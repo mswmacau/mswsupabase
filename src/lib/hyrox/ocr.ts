@@ -508,6 +508,39 @@ export async function runOcr(
     tableRows = rowsFromTsv(tableRes.data.tsv);
   }
 
+  /*
+   * 右欄裁切重試（2026-12-01）：
+   * 實測 gz-doubleswomen / gz-relaymixed 這兩張，全文 OCR 只抓到 4–6 個時間
+   * （版面分析把整張表格當成一塊圖），但同一張圖只裁右欄（x 55–95%）就抓到 17–18 個。
+   * 所以「全文時間行 < 12」時，再試一次右欄裁切；哪一種抓到較多就用哪一種。
+   * 不針對特定檔案放寬門檻，只是多跑一次。
+   */
+  const timeRowsOf = (rs: Row[]) => rs.filter((r) => r.seconds !== null).length;
+  /** 用過右欄裁切 → y 是裁切座標，不能再拿去整張圖逐行重試 */
+  let usedCropFallback = false;
+  if (timeRowsOf(tableRows) < 12 && !tableFile) {
+    const rect = {
+      left: Math.round(canvas.width * 0.55),
+      top: Math.round(canvas.height * 0.1),
+      width: Math.round(canvas.width * 0.4),
+      height: Math.round(canvas.height * 0.85),
+    };
+    try {
+      const rr = await worker.recognize(
+        tableFile ?? file,
+        { rectangle: rect },
+        { text: true, tsv: true }
+      );
+      const cropped = rowsFromTsv(rr.data.tsv);
+      if (timeRowsOf(cropped) > timeRowsOf(tableRows)) {
+        tableRows = cropped;
+        usedCropFallback = true;
+      }
+    } catch {
+      /* 裁切重試失敗就沿原本結果 */
+    }
+  }
+
   let finishSeconds = pickFinish(rows) ?? pickFinish(tableRows);
   /*
    * 完賽時間與表格分屬兩張圖（完賽頁 / Splits 頁），所以這裡不再「沒 finish 就整張失敗」：
@@ -545,6 +578,20 @@ export async function runOcr(
   const { slots, expectY, anchors } = assignByProximity(tableRows, step);
 
   /*
+   * 右欄裁切的路徑沒有站名（標籤在裁切區外），只能按順序對位；
+   * 而裁切從 y=10% 開始，Avg Run 通常已被切掉，所以整體要往後挪一格，
+   * 否則 Run 1 會被當成 Avg Run、後面全部位移（實測 doubleswomen 就是這樣）。
+   * 只有 19 個 token（含 Overall、Avg 也在）時才不挪。
+   */
+  const tokenCount = slots.filter((v) => v !== null).length;
+  if (usedCropFallback && tokenCount > 0 && tokenCount < 19) {
+    slots.unshift(null);
+    slots.pop();
+    expectY.unshift(null);
+    expectY.pop();
+  }
+
+  /*
    * 表格存在性判斷：只有完賽頁（沒有 Splits 表）時，整頁只有狀態列時鐘、
    * 「View 1 race together 59:48」等雜訊，硬套 19 行會把它們填進 Run 1 / Avg Run
    * （實測出現 Run 1 = 4880:33）。
@@ -558,7 +605,7 @@ export async function runOcr(
   const tablePresent = timeRowCount >= 12;
 
   // 逐行重試：只補「留空」的行，上限 MAX_ROW_RETRY
-  const retryIdx = tablePresent
+  const retryIdx = tablePresent && !usedCropFallback
     ? slots
         .map((v, i) => (v === null && expectY[i] !== null ? i : -1))
         .filter((i) => i >= 0)
