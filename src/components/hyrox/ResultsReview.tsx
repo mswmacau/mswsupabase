@@ -599,6 +599,9 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
                         loading="lazy"
                         className="h-24 w-full object-contain md:h-20"
                       />
+                      <span className="block border-t border-white/10 bg-black/50 px-2 py-0.5 text-center text-[10px] font-semibold text-white/70">
+                        項目時間截圖
+                      </span>
                     </button>
                   )}
 
