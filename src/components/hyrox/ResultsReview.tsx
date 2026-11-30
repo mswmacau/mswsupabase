@@ -28,6 +28,7 @@ import {
   Loader2,
   RefreshCw,
   Save,
+  Trash2,
   X,
 } from "lucide-react";
 import { AdminError, AdminModal, AdminNotice } from "@/components/admin/ui";
@@ -142,6 +143,14 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
   const [rejectNote, setRejectNote] = useState("");
   const [rejectError, setRejectError] = useState<string | null>(null);
   const [rejectPending, setRejectPending] = useState(false);
+
+  /* 刪除（2026-12-01）：後台要能清掉誤提交的成績，不再只能靠 SQL。
+     deleteUnavailable 一旦為 true（端點未部署）→ 所有刪除按鈕停用，
+     避免管理員以為刪掉了、其實每次都 404。 */
+  const [deleteTarget, setDeleteTarget] = useState<AdminResultRow | null>(null);
+  const [deletePending, setDeletePending] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleteUnavailable, setDeleteUnavailable] = useState(false);
 
   /* 8 站分段（2026-11-29）：一次只展開一列，草稿存「使用者打的字」 */
   const [stationOpenId, setStationOpenId] = useState<string | null>(null);
@@ -279,6 +288,57 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
     setRejectTarget(null);
     setRejectNote("");
     router.refresh();
+  }
+
+  /**
+   * 刪除一筆成績（DELETE /api/admin/hyrox/results?id=…）。
+   *
+   * 降級判斷刻意分兩種 404：
+   *   · 405，或 404 而且回應不是 JSON → 端點未部署 → 「此功能尚未開放。」＋停用
+   *   · 404 而且是 JSON 錯誤信封 → 真的是「找不到」（可能別人已刪）→ 顯示伺服器句子
+   * 這樣才不會把「這筆已不存在」誤判成「功能沒上線」，也不會反過來。
+   */
+  async function confirmDelete() {
+    const target = deleteTarget;
+    if (!target || deletePending) return;
+    setDeletePending(true);
+    setDeleteError(null);
+    try {
+      const res = await fetch(
+        `/api/admin/hyrox/results?id=${encodeURIComponent(target.id)}`,
+        { method: "DELETE", headers: { "Content-Type": "application/json" } }
+      );
+      const contentType = res.headers.get("content-type") ?? "";
+      const isJson = contentType.includes("application/json");
+
+      if (res.status === 405 || (res.status === 404 && !isJson)) {
+        setDeleteError("此功能尚未開放。");
+        setDeleteUnavailable(true);
+        return;
+      }
+      if (!isJson) {
+        setDeleteError(`伺服器回應異常（HTTP ${res.status}），請稍後再試。`);
+        return;
+      }
+      const data = (await res.json().catch(() => null)) as
+        | { ok?: boolean; error?: string; deleted?: string }
+        | null;
+      if (!data || data.ok !== true) {
+        setDeleteError(
+          typeof data?.error === "string" ? data.error : "刪除失敗，請稍後再試。"
+        );
+        return;
+      }
+      // 成功：先把卡片移掉（不必重抓整份名單，其他列的簽名網址無需重簽）
+      setRows((prev) => prev.filter((r) => r.id !== target.id));
+      setDeleteTarget(null);
+      setNotice("已刪除。");
+      router.refresh();
+    } catch {
+      setDeleteError("網路中斷，請檢查連線後再試。");
+    } finally {
+      setDeletePending(false);
+    }
   }
 
   const shownError = actionError ?? error;
@@ -570,9 +630,10 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
                     )}
                   </div>
 
-                  {/* 動作（只對 pending） */}
-                  {row.status === "pending" && (
-                    <div className="flex flex-none items-center gap-2 md:flex-col md:items-stretch">
+                  {/* 動作：核可／拒絕只對 pending；刪除對任何狀態都可（誤提交要清得掉） */}
+                  <div className="flex flex-none flex-wrap items-center gap-2 md:flex-col md:items-stretch">
+                    {row.status === "pending" && (
+                      <>
                       <button
                         type="button"
                         onClick={() => void approve(row)}
@@ -598,8 +659,20 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
                       >
                         <X size={15} /> 拒絕
                       </button>
-                    </div>
-                  )}
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeleteTarget(row);
+                        setDeleteError(null);
+                      }}
+                      disabled={busyId === row.id || deleteUnavailable}
+                      className="btn-base btn-ghost min-h-11 flex-1 px-4 py-2 text-sm text-vital disabled:opacity-60"
+                    >
+                      <Trash2 size={15} /> 刪除
+                    </button>
+                  </div>
                 </div>
               </li>
             );
@@ -639,6 +712,40 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
       )}
 
       {/* 拒絕原因（§5-11 凍結文案欄位名） */}
+      {/* 刪除確認（凍結文案；未按「確認刪除」前不會發出任何請求） */}
+      {deleteTarget && (
+        <AdminModal
+          title="刪除此筆成績？"
+          description="刪除後無法復原；截圖若沒有其他紀錄引用，會一併移除。"
+          onClose={() => {
+            if (!deletePending) setDeleteTarget(null);
+          }}
+          dismissible={!deletePending}
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                disabled={deletePending}
+                className="btn-base btn-ghost min-h-11 px-4 text-sm disabled:opacity-60"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => void confirmDelete()}
+                disabled={deletePending || deleteUnavailable}
+                className="btn-base btn-vital min-h-11 px-4 text-sm disabled:opacity-60"
+              >
+                {deletePending ? <Loader2 size={15} className="animate-spin" /> : "確認刪除"}
+              </button>
+            </>
+          }
+        >
+          {deleteError ? <AdminError message={deleteError} /> : <span />}
+        </AdminModal>
+      )}
+
       {rejectTarget && (
         <AdminModal
           title="拒絕這筆完賽成績"

@@ -340,6 +340,13 @@ export function RacesManager() {
         </ul>
       )}
 
+      {/* ===== 空狀態（2026-12-01） ===== */}
+      {!loading && rows.length === 0 && !error && (
+        <p className="rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-5 text-center text-xs leading-relaxed text-white/60">
+          尚未新增賽事
+        </p>
+      )}
+
       {/* ===== 新增／編輯表單 ===== */}
       {(creating || editing) && (
         <AdminModal
