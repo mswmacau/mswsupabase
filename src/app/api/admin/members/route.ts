@@ -437,6 +437,30 @@ export async function POST(request: Request) {
     if (roleRaw !== undefined && roleRaw !== null && parseRole(roleRaw) === null) {
       fields.role = "角色只能是 member 或 admin。";
     }
+
+    /*
+     * admin_level（2026-12-01 修正）
+     *
+     * 事故：用後台新增管理員時只寫了 role='admin'，admin_level 留在 NULL。
+     * admin_module_access() 對「無級別」是 fail closed 回 'none'，
+     * 於是新管理員登入後每個模組都被擋，等於沒有權限。
+     *
+     * 修法：role='admin' 且呼叫端沒指定級別 → 預設 2（第二級）。
+     * 不可能預設 1：第一級依設計只能由 SQL 維護（見 migration-admin-levels.sql §5），
+     * API 一旦能給 1，就是一條提權路徑。呼叫端若明確送 1 → 400。
+     */
+    let adminLevel: 2 | null = null;
+    if (role === "admin") {
+      const rawLevel = body.admin_level;
+      if (rawLevel === undefined || rawLevel === null) {
+        adminLevel = 2;
+      } else if (rawLevel === 2) {
+        adminLevel = 2;
+      } else {
+        fields.admin_level = "新增管理員只接受第二級（第一級只能由 SQL 維護）。";
+      }
+    }
+
     if (Object.keys(fields).length > 0) return jsonValidation(fields);
 
     // 沒有 service_role 就無法建立 auth 使用者 —— 明確拒絕，不回假成功
@@ -473,11 +497,14 @@ export async function POST(request: Request) {
     // 觸發器 handle_new_user 已用 user_metadata.display_name 建好 member 列；
     // 這裡補上最終的 display_name / role（service_role 會 bypass RLS，
     // auth.uid() 為 null 時 guard 觸發器直接放行）。
+    // admin_level 一定要在同一次 update 寫入（或留給下面補），不能只給 role：
+    // 只給 role 會留下 admin + NULL，該帳號登入後所有後台模組都會被擋。
     const { error: profileError } = await adminClient
       .from("profiles")
       .update({
         ...(displayName ? { display_name: displayName } : {}),
         role,
+        ...(adminLevel !== null ? { admin_level: adminLevel } : {}),
       })
       .eq("id", newUserId);
 
@@ -491,7 +518,9 @@ export async function POST(request: Request) {
       actorId,
       "members",
       "create",
-      `新增會員 ${email}${role === "admin" ? "（管理員）" : ""}。`
+      `新增會員 ${email}${
+        role === "admin" ? "（管理員，第二級 — 已連帶設定 admin_level=2）" : ""
+      }。`
     );
 
     return jsonOk({
@@ -502,10 +531,15 @@ export async function POST(request: Request) {
           email,
           display_name: displayName,
           role,
+          // 與上面寫入的值一致；讓前端不必再查一次就能顯示「第二級」
+          admin_level: adminLevel,
           status: "active",
         },
       },
-      message: "已新增會員帳號。",
+      message:
+        role === "admin"
+          ? "已新增管理員帳號（第二級）。"
+          : "已新增會員帳號。",
     });
   } catch (err) {
     return jsonInternal("POST /api/admin/members", err);
@@ -653,6 +687,44 @@ export async function PATCH(request: Request) {
       hasProfileChanges ||
       (!hasPointsDelta && !hasTestChange && !hasKmCorrection && !hasAdminLevelChange);
 
+    /* ---------- 角色改為管理員時，連帶補級別（2026-12-01 修正） ----------
+     * 事故：用「改角色 → 管理員」把人升成 admin 時，admin_level 留在 NULL，
+     * admin_module_access() 對無級別 fail closed 回 'none'，該帳號登入後
+     * 所有後台模組都被擋，等於沒有權限。
+     *
+     * 做法：升成 admin 且目前沒有級別 → 先呼叫 admin_set_member_admin_level(2)。
+     *   · 這支 RPC 會同時把 role 設成 admin、admin_level 設成 2（原子），
+     *     失敗（例如呼叫者不是第一級）時整段不留半套，不會再產生壞帳號。
+     *   · 已有級別（1 或 2）一律不動——避免把第一級降成第二級。
+     * 之後仍會跑一般的資料更新（role 再設一次是幂等的）。
+     */
+    let autoLevelSet = false;
+    if (role === "admin") {
+      const { data: target, error: targetErr } = await supabase
+        .from("profiles")
+        .select("admin_level")
+        .eq("id", userId)
+        .maybeSingle();
+
+      if (targetErr) {
+        return jsonInternal("PATCH /api/admin/members read admin_level", targetErr);
+      }
+
+      const currentLevel =
+        (target as { admin_level?: number | null } | null)?.admin_level ?? null;
+
+      if (currentLevel === null) {
+        const { error: levelErr } = await supabase.rpc(
+          "admin_set_member_admin_level",
+          { p_id: userId, p_level: 2 }
+        );
+        if (levelErr) {
+          return rpcFailure("PATCH /api/admin/members auto admin_level", levelErr);
+        }
+        autoLevelSet = true;
+      }
+    }
+
     /* ---------- 第一段：會員資料 / 角色 / 狀態 ---------- */
     if (shouldUpdateProfile) {
       const { error } = await supabase.rpc("admin_update_member", {
@@ -773,6 +845,8 @@ export async function PATCH(request: Request) {
     // admin_get_member 不含 is_test（那支 RPC 沒改），以剛剛 toggle 的結果補上，
     // 讓前端可以就地覆蓋那一列，不必再打一次列表 API。
     if (member && testFlagSaved !== null) member.is_test = testFlagSaved;
+    // 升成管理員時若順手補了級別，回傳值以 2 為準（admin_get_member 不一定帶這一欄）
+    if (member && autoLevelSet) member.admin_level = 2;
     // 里程同理：以更正 RPC 的回傳值為準，避免快取或讀寫時序讓畫面停在舊值
     if (member && kmCorrection !== null) member.total_km = kmCorrection.after;
     const memberName = member?.display_name || member?.email || userId;
@@ -781,7 +855,13 @@ export async function PATCH(request: Request) {
       const changes: string[] = [];
       if (displayName !== null) changes.push("名稱");
       if (phone !== null) changes.push("電話");
-      if (role !== null) changes.push(`角色=${role}`);
+      if (role !== null) {
+        changes.push(
+          autoLevelSet
+            ? "角色=admin（第二級；admin_level 由 NULL 連帶設為 2）"
+            : `角色=${role}`
+        );
+      }
       if (status !== null) {
         changes.push(`狀態=${status}`);
         if (statusReason) changes.push(`原因：${statusReason}`);
