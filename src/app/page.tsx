@@ -1007,7 +1007,7 @@ export default async function HomePage({
     <section className="pub-shell pub-band-0 pub-pad" data-fx-seq>
       <div className="container-msw">
         <div className="pub-head">
-          <h2 className="pub-head-title">本月場次</h2>
+          <h2 className="pub-head-title">活動月曆</h2>
         </div>
 
         <p className="mt-3 max-w-xl text-sm leading-relaxed text-white/70">
