@@ -1392,6 +1392,15 @@ export function ResultSubmitForm({
                             .join("・")}
                     </span>
                     <span className="flex items-center gap-1.5">
+                      {ocr.checks.stations.state !== "unknown" && (
+                        <span
+                          className={`text-[10px] font-semibold ${ocr.checks.stations.state === "ok" ? "text-emerald-300" : "text-amber-300"}`}
+                        >
+                          {ocr.checks.stations.state === "ok"
+                            ? "可採用"
+                            : `需確認（尚差 ${Math.abs(ocr.checks.stations.diff ?? 0)} 秒）`}
+                        </span>
+                      )}
                       <button
                         type="button"
                         onClick={() => setOcrUseStations((v) => !v)}
@@ -1429,6 +1438,15 @@ export function ResultSubmitForm({
                             .join("・")}
                     </span>
                     <span className="flex items-center gap-1.5">
+                      {ocr.checks.runs.state !== "unknown" && (
+                        <span
+                          className={`text-[10px] font-semibold ${ocr.checks.runs.state === "ok" ? "text-emerald-300" : "text-amber-300"}`}
+                        >
+                          {ocr.checks.runs.state === "ok"
+                            ? "可採用"
+                            : `需確認（尚差 ${Math.abs(ocr.checks.runs.diff ?? 0)} 秒）`}
+                        </span>
+                      )}
                       <button
                         type="button"
                         onClick={() => setOcrUseRuns((v) => !v)}

@@ -48,6 +48,21 @@ export interface OcrOutcome {
   roxzone: number | null;
   /** ok = 交叉驗證通過；needs-confirm = 有值但加總對不上／有空格 */
   status: "ok" | "needs-confirm" | "failed";
+  /** 完賽頁的三個分項（RUNNING / FUNCTIONAL / ROXZONE），用於分組驗算 */
+  runningSeconds: number | null;
+  functionalSeconds: number | null;
+  roxTargetSeconds: number | null;
+  /**
+   * 三個子集合的驗算結果（各自獨立）：
+   *  · runs：sum(run1..8) vs RUNNING
+   *  · stations：sum(8 站) vs FUNCTIONAL
+   *  · roxzone：Roxzone vs ROXZONE
+   */
+  checks: {
+    runs: { state: "ok" | "short" | "unknown"; diff: number | null };
+    stations: { state: "ok" | "short" | "unknown"; diff: number | null };
+    roxzone: { state: "ok" | "short" | "unknown"; diff: number | null };
+  };
   /** 除錯用：19 行模板逐格是否有值 */
   filled: boolean[];
   /** 除錯用：token 的 y 序列取樣（前 5、後 5） */
@@ -328,6 +343,30 @@ function pickFinish(rows: Row[]): number | null {
   return null;
 }
 
+/**
+ * 完賽頁的分項列：`RUNNING  FUNCTIONAL  ROXZONE` 三個標籤同一行，
+ * 下一行就是 `46:25  59:17  09:11`。取這三個值做分組驗算。
+ */
+function pickTriple(
+  rows: Row[]
+): { running: number; functional: number; roxzone: number } | null {
+  for (let i = 0; i < rows.length; i++) {
+    const t = rows[i].text;
+    if (!/running/i.test(t) || !/functional/i.test(t)) continue;
+    for (let j = i; j < Math.min(rows.length, i + 3); j++) {
+      const times = rows[j].text.match(/(\d{1,2}):(\d{2})/g) ?? [];
+      if (times.length >= 3) {
+        const [a, b, c] = times.slice(0, 3).map((x) => {
+          const [m, s] = x.split(":").map(Number);
+          return m * 60 + s;
+        });
+        return { running: a, functional: b, roxzone: c };
+      }
+    }
+  }
+  return null;
+}
+
 /** RUNNING / FUNCTIONAL / ROXZONE 三段合計（接力賽完賽時間被吃首位時用） */
 function pickRelaySum(rows: Row[]): number | null {
   for (let i = 0; i < rows.length; i++) {
@@ -433,6 +472,14 @@ export async function runOcr(file: Blob): Promise<OcrOutcome> {
     avgRun: null,
     roxzone: null,
     status: "failed",
+    runningSeconds: null,
+    functionalSeconds: null,
+    roxTargetSeconds: null,
+    checks: {
+      runs: { state: "unknown", diff: null },
+      stations: { state: "unknown", diff: null },
+      roxzone: { state: "unknown", diff: null },
+    },
     filled: new Array(SPLIT_ROWS.length).fill(false),
     tokens: [],
   };
@@ -545,8 +592,48 @@ export async function runOcr(file: Blob): Promise<OcrOutcome> {
     (roxzone ?? 0);
   const complete =
     runs.length === 8 && Object.keys(stations).length === 8 && roxzone !== null;
-  const sumOk =
-    complete && finishSeconds !== null && Math.abs(sum - finishSeconds) <= 3;
+
+  /*
+   * 分組驗算（2026-12-01 升級）：
+   * 原本用「全部加總 ≈ Overall」，只要漏一站就一定不過；改成拿完賽頁的
+   * RUNNING / FUNCTIONAL / ROXZONE 三個分項各自比對，這樣「跑段全中、站缺 1」
+   * 仍然可以讓跑段那組通過，只把站那組標需確認並寫出差額。
+   */
+  const triple = pickTriple(rows);
+  const runsSum = runs.reduce((a, b) => a + b, 0);
+  const stationsSum = Object.values(stations).reduce((a, b) => a + b, 0);
+
+  const check = (
+    sum: number,
+    target: number | null,
+    filledCount: number,
+    total: number
+  ): { state: "ok" | "short" | "unknown"; diff: number | null } => {
+    if (target === null || filledCount === 0) return { state: "unknown", diff: null };
+    const diff = target - sum;
+    if (Math.abs(diff) <= 3 && filledCount === total) return { state: "ok", diff: 0 };
+    return { state: "short", diff };
+  };
+
+  const checks = {
+    runs: check(runsSum, triple?.running ?? null, runs.length, 8),
+    stations: check(stationsSum, triple?.functional ?? null, Object.keys(stations).length, 8),
+    roxzone: check(
+      roxzone ?? 0,
+      triple?.roxzone ?? null,
+      typeof roxzone === "number" ? 1 : 0,
+      1
+    ),
+  };
+
+  // 沒有三段分項（只交了表格頁）→ 退回舊的總和驗算，作為最後一道
+  const sumOk = triple
+    ? checks.runs.state === "ok" &&
+      checks.stations.state === "ok" &&
+      checks.roxzone.state === "ok"
+    : complete &&
+      finishSeconds !== null &&
+      Math.abs(sum - finishSeconds) <= 3;
 
   return {
     finish: finishSeconds !== null ? secondsToHms(finishSeconds) : null,
@@ -560,6 +647,10 @@ export async function runOcr(file: Blob): Promise<OcrOutcome> {
      */
     status:
       sumOk && !finishSuspect && finishSeconds !== null ? "ok" : "needs-confirm",
+    runningSeconds: triple?.running ?? null,
+    functionalSeconds: triple?.functional ?? null,
+    roxTargetSeconds: triple?.roxzone ?? null,
+    checks,
     filled: slots.map((v) => v !== null),
     tokens: sampleTokens(rows),
     reason:
