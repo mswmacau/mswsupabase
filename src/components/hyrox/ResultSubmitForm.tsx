@@ -34,6 +34,7 @@ import {
 import { RULES } from "@/lib/config";
 import { todayISO } from "@/lib/utils";
 import { UPLOAD_LIMIT_HINT, uploadImageFile } from "@/lib/upload";
+import { ImgError } from "@/lib/image-compress";
 import { createClient } from "@/lib/supabase/client";
 import type { OcrOutcome } from "@/lib/hyrox/ocr";
 import { FetchError, postJson, requestJson } from "@/lib/fetch-json";
@@ -571,6 +572,15 @@ export function ResultSubmitForm({
       }
       if (uploadedSplitPath && !committed && !networkFailure) {
         void discardUploadedShot(uploadedSplitPath);
+      }
+
+      /*
+       * 上傳層的錯誤（含大小上限）是 ImgError，不是 FetchError；
+       * 不特別處理就會掉到最下面的通用句，使用者看不到「超過 12 MB」那句（D-04）。
+       */
+      if (err instanceof ImgError) {
+        setError(err.message);
+        return;
       }
 
       if (err instanceof FetchError) {
@@ -1597,6 +1607,7 @@ export function ResultSubmitForm({
             >
               <ImagePlus size={22} className="text-white/70" />
               <span className="text-sm font-semibold text-white/75">項目時間截圖（選填）</span>
+              <span className="text-xs text-white/60">{UPLOAD_LIMIT_HINT}</span>
             </button>
           )}
         </div>
