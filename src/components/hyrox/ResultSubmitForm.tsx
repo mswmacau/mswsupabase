@@ -1332,7 +1332,8 @@ export function ResultSubmitForm({
                 </p>
 
                 <ul className="mt-2 space-y-2">
-                  {/* 完賽時間 */}
+                  {/* 完賽時間（只在真的偵測到時顯示，不留空殼） */}
+                  {ocr.finish !== null && (
                   <li className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
                     <span className="min-w-0 break-words text-xs text-white/70">
                       完賽時間＝{ocr.finish ?? "—"}
@@ -1357,8 +1358,10 @@ export function ResultSubmitForm({
                       </button>
                     </span>
                   </li>
+                  )}
 
-                  {/* Avg Run */}
+                  {/* Avg Run（只有偵測到才顯示） */}
+                  {ocr.avgRun !== null && (
                   <li className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
                     <span className="min-w-0 break-words text-xs text-white/70">
                       Avg Run＝{ocr.avgRun !== null ? formatStationTime(ocr.avgRun) : "—"}
@@ -1375,8 +1378,10 @@ export function ResultSubmitForm({
                       </button>
                     </span>
                   </li>
+                  )}
 
-                  {/* 8 站 */}
+                  {/* 8 站（只有偵測到才顯示） */}
+                  {Object.keys(ocr.stations).length > 0 && (
                   <li className="flex flex-wrap items-start justify-between gap-2 border-t border-white/10 pt-2">
                     <span className="min-w-0 flex-1 break-words text-xs leading-relaxed text-white/70">
                       8 站＝
@@ -1407,8 +1412,10 @@ export function ResultSubmitForm({
                       </button>
                     </span>
                   </li>
+                  )}
 
-                  {/* 8 段跑步 */}
+                  {/* 8 段跑步（只有偵測到才顯示） */}
+                  {ocr.runs.length > 0 && (
                   <li className="flex flex-wrap items-start justify-between gap-2 border-t border-white/10 pt-2">
                     <span className="min-w-0 flex-1 break-words text-xs leading-relaxed text-white/70">
                       8 段跑步＝
@@ -1442,6 +1449,7 @@ export function ResultSubmitForm({
                       </button>
                     </span>
                   </li>
+                  )}
                 </ul>
 
                 <div className="mt-3 flex flex-wrap gap-2">

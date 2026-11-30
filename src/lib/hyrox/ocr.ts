@@ -447,7 +447,13 @@ export async function runOcr(file: Blob): Promise<OcrOutcome> {
   const rows = rowsFromTsv(res.data.tsv);
 
   let finishSeconds = pickFinish(rows);
-  if (finishSeconds === null) {
+  /*
+   * 完賽時間與表格分屬兩張圖（完賽頁 / Splits 頁），所以這裡不再「沒 finish 就整張失敗」：
+   * 只有表格時仍回分段，status 一律 needs-confirm（沒有完賽時間無法驗算，不自動套用）。
+   */
+  const timeRowCountEarly = rows.filter((r) => r.seconds !== null).length;
+  const tableLikely = timeRowCountEarly >= 12;
+  if (finishSeconds === null && !tableLikely) {
     return { ...empty, tokens: sampleTokens(rows), reason: "no-finish" };
   }
 
@@ -456,7 +462,7 @@ export async function runOcr(file: Blob): Promise<OcrOutcome> {
    * （實測 sg-relaywomen 真值 59:48 → 09:48），改用 RUNNING+FUNCTIONAL+ROXZONE 合計。
    */
   let finishSuspect = false;
-  if (finishSeconds < 600) {
+  if (finishSeconds !== null && finishSeconds < 600) {
     const rxSum = pickRelaySum(rows);
     if (rxSum !== null && rxSum > finishSeconds + 120) {
       finishSeconds = rxSum;
@@ -539,24 +545,32 @@ export async function runOcr(file: Blob): Promise<OcrOutcome> {
     (roxzone ?? 0);
   const complete =
     runs.length === 8 && Object.keys(stations).length === 8 && roxzone !== null;
-  const sumOk = complete && Math.abs(sum - finishSeconds) <= 3;
+  const sumOk =
+    complete && finishSeconds !== null && Math.abs(sum - finishSeconds) <= 3;
 
   return {
-    finish: secondsToHms(finishSeconds),
+    finish: finishSeconds !== null ? secondsToHms(finishSeconds) : null,
     finishSeconds,
     stations,
     runs,
     avgRun,
     roxzone,
-    status: sumOk && !finishSuspect ? "ok" : "needs-confirm",
+    /*
+     * 只有表格（沒完賽時間）→ 一律 needs-confirm；就算加總看起來合理也不能自動套用。
+     */
+    status:
+      sumOk && !finishSuspect && finishSeconds !== null ? "ok" : "needs-confirm",
     filled: slots.map((v) => v !== null),
     tokens: sampleTokens(rows),
-    reason: sumOk
-      ? finishSuspect
-        ? "finish-suspect"
-        : undefined
-      : complete
-        ? "sum-mismatch"
-        : "incomplete-rows",
+    reason:
+      finishSeconds === null
+        ? "no-finish"
+        : sumOk
+          ? finishSuspect
+            ? "finish-suspect"
+            : undefined
+          : complete
+            ? "sum-mismatch"
+            : "incomplete-rows",
   };
 }
