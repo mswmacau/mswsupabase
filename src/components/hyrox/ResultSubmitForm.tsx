@@ -33,7 +33,7 @@ import {
 } from "lucide-react";
 import { RULES } from "@/lib/config";
 import { todayISO } from "@/lib/utils";
-import { uploadImageFile } from "@/lib/upload";
+import { UPLOAD_LIMIT_HINT, uploadImageFile } from "@/lib/upload";
 import { createClient } from "@/lib/supabase/client";
 import type { OcrOutcome } from "@/lib/hyrox/ocr";
 import { FetchError, postJson, requestJson } from "@/lib/fetch-json";
@@ -1312,7 +1312,7 @@ export function ResultSubmitForm({
                 點擊上傳完賽證明截圖
               </span>
               <span className="text-xs text-white/60">
-                支援 JPG / PNG / WEBP，長邊超過 1600px 會自動壓縮；不支援 iPhone HEIC
+                {UPLOAD_LIMIT_HINT}
               </span>
             </button>
           )}

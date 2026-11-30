@@ -44,7 +44,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { pickImagePair, publicAssetUrl } from "@/lib/assets";
 import { FetchError, requestJson } from "@/lib/fetch-json";
 import type { HomeSlide } from "@/lib/home-slides";
-import { uploadSlideImage } from "@/lib/upload";
+import { UPLOAD_LIMIT_HINT, uploadSlideImage, uploadTooLargeMessage } from "@/lib/upload";
+import { RULES } from "@/lib/config";
 import {
   ImageCropDialog,
   type CropOutput,
@@ -270,6 +271,17 @@ export function SlidesManager({ initialSlides }: { initialSlides: HomeSlide[] })
     let added = 0;
 
     for (const [i, file] of files.entries()) {
+      /*
+       * 原檔大小上限（D-04）：輪播會先裁剪再上傳，裁剪後的 blob 一定遠小於 12MB，
+       * 所以 `uploadImageFile` 那道檢查在這條路徑永遠不會觸發。必須在裁剪前先擋，
+       * 否則「上限 12MB」這句提示對輪播就是假的。
+       */
+      if (file.size > RULES.MAX_UPLOAD_SOURCE_MB * 1024 * 1024) {
+        failed.push(`${file.name}：${uploadTooLargeMessage(file.size)}`);
+        if (aliveRef.current) setUploading({ total: files.length, done: i + 1 });
+        continue;
+      }
+
       // 先裁剪（16:9 桌面 ＋ 4:3 手機）；按取消＝放棄這批剩下的圖
       const cropped = await cropOne(file);
       if (!cropped) break;
@@ -476,7 +488,7 @@ export function SlidesManager({ initialSlides }: { initialSlides: HomeSlide[] })
           </button>
         </div>
         <p className="mt-2 text-xs leading-relaxed text-white/60">
-          建議 10–20 張，1600×900（16:9），單張壓縮後 &lt;300KB。整批上傳時系統會自動壓縮；
+          建議 10–20 張，1600×900（16:9），單張壓縮後 &lt;300KB。{UPLOAD_LIMIT_HINT}；
           iPhone 相片請先轉 JPG，或在相機設定改為「相容性最佳」。
         </p>
       </div>

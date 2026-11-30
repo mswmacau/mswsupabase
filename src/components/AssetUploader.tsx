@@ -24,6 +24,7 @@
 
 import { useRef, useState } from "react";
 import { ImagePlus, Loader2, RefreshCw, Trash2 } from "lucide-react";
+import { UPLOAD_LIMIT_HINT } from "@/lib/upload";
 import { uploadImageFile } from "@/lib/upload";
 import { publicAssetUrl } from "@/lib/assets";
 import {
@@ -205,7 +206,7 @@ export function AssetUploader({
 
       {/* T-11：提示常駐顯示——已上傳後仍看得到建議（V1 O2/O3） */}
       <p className="text-xs text-white/70">
-        {hint ?? KIND_HINTS[kind]} {HEIC_HINT}
+        {hint ?? KIND_HINTS[kind]} {UPLOAD_LIMIT_HINT} {HEIC_HINT}
       </p>
       {error && (
         <p role="alert" aria-live="polite" className="text-xs text-red-300">

@@ -12,6 +12,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, CheckCircle2, Loader2, Send } from "lucide-react";
 import { ProofUploader } from "./ProofUploader";
+import { UPLOAD_LIMIT_HINT } from "@/lib/upload";
 import { postHyrox } from "./api";
 
 export function ResubmitProof({ registrationId }: { registrationId: string }) {
@@ -55,7 +56,7 @@ export function ResubmitProof({ registrationId }: { registrationId: string }) {
     <div className="mt-4 border-t border-[var(--line-fine)] pt-4">
       <h3 className="text-sm font-bold text-white/85">重新上傳轉帳證明</h3>
       <p className="mt-1 break-words text-xs leading-relaxed text-white/55">
-        可上載 1 個檔案，大小上限為 10 MB。請確認截圖看得到金額與時間。
+        {UPLOAD_LIMIT_HINT}
       </p>
 
       <div className="mt-3">

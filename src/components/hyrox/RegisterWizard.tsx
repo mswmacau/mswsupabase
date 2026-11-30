@@ -31,6 +31,7 @@ import type { Gender, PaymentStatus } from "@/lib/types";
 // 驗證規則與後端共用同一份（src/lib/profile-fields.ts），避免前端放行、後端退回
 import { FULL_NAME_MAX, normalizePhone } from "@/lib/profile-fields";
 import { StepIndicator } from "./StepIndicator";
+import { UPLOAD_LIMIT_HINT } from "@/lib/upload";
 import { DisclaimerText } from "./DisclaimerText";
 import { ProofUploader } from "./ProofUploader";
 import { postHyrox, type RegisterResponse } from "./api";
@@ -602,7 +603,7 @@ export function RegisterWizard({ event, qrUrl, profile }: RegisterWizardProps) {
               轉帳證明上傳
             </label>
             <p className="mb-2 break-words text-xs text-white/55">
-              可上載 1 個檔案，大小上限為 10 MB
+              {UPLOAD_LIMIT_HINT}
             </p>
             <ProofUploader
               value={proofPath}

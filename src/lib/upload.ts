@@ -10,6 +10,21 @@
 import { createClient } from "./supabase/client";
 import { compressImage, extFromMime, ImgError } from "./image-compress";
 import type { AssetKind } from "./assets";
+import { RULES } from "./config";
+
+/**
+ * 上傳上限的**唯一來源**（2026-12-01 D-04）。
+ * 原本三套：ProofUploader 10MB、config 12MB、壓縮後 1.2MB。
+ * 現在所有入口（完賽證明／項目時間／活動封面／輪播／教練／禮品／付款截圖）
+ * 都走這裡：`file.size` 超過就擋，文案逐字共用同一個模板。
+ */
+export function uploadTooLargeMessage(sizeBytes: number): string {
+  const mb = (sizeBytes / 1024 / 1024).toFixed(1);
+  return `檔案 ${mb} MB 超過 ${RULES.MAX_UPLOAD_SOURCE_MB} MB 上限，請先壓縮或重新截圖。`;
+}
+
+/** 上傳區的統一說明句（所有入口共用，逐字相同） */
+export const UPLOAD_LIMIT_HINT = `支援 JPG / PNG / WEBP，上限 ${RULES.MAX_UPLOAD_SOURCE_MB} MB；大圖會自動壓縮`;
 
 /**
  * 可上傳的種類 = 既有 AssetKind ＋ 付費活動的付款截圖 "payment"。
@@ -95,6 +110,11 @@ export async function uploadImageFile(
     throw new ImgError("尚未連接 Supabase，請稍後再試。");
   }
 
+  // 單一上限：所有入口都在這裡擋，不再各自判斷（D-04）
+  if (file.size > RULES.MAX_UPLOAD_SOURCE_MB * 1024 * 1024) {
+    throw new ImgError(uploadTooLargeMessage(file.size));
+  }
+
   const blob = await compressImage(file);
 
   let uid: string | undefined;
@@ -143,6 +163,10 @@ export async function uploadImageFile(
 export async function uploadSlideImage(file: File): Promise<string> {
   const supabase = createClient();
   if (!supabase) throw new ImgError("尚未連接 Supabase，請稍後再試。");
+
+  if (file.size > RULES.MAX_UPLOAD_SOURCE_MB * 1024 * 1024) {
+    throw new ImgError(uploadTooLargeMessage(file.size));
+  }
 
   const blob = await compressImage(file);
   const ext = extFromMime(blob.type || "image/jpeg");

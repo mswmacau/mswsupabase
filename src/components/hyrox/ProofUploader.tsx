@@ -17,11 +17,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, ImagePlus, Loader2, RefreshCw, Trash2, X } from "lucide-react";
-import { uploadImageFile } from "@/lib/upload";
+import { UPLOAD_LIMIT_HINT, uploadImageFile, uploadTooLargeMessage } from "@/lib/upload";
 import { publicAssetUrl } from "@/lib/assets";
 import { RULES } from "@/lib/config";
-
-const MAX_BYTES = 10 * 1024 * 1024; // 10 MB（契約：可上載 1 個檔案，大小上限 10 MB）
 
 export function ProofUploader({
   value,
@@ -61,9 +59,9 @@ export function ProofUploader({
   async function handleFile(f: File) {
     setError(null);
 
-    if (f.size > MAX_BYTES) {
+    if (f.size > RULES.MAX_UPLOAD_SOURCE_MB * 1024 * 1024) {
       setError(
-        `檔案 ${(f.size / 1024 / 1024).toFixed(1)} MB 超過 10 MB 上限，請先壓縮或重新截圖。`
+        uploadTooLargeMessage(f.size)
       );
       if (fileRef.current) fileRef.current.value = "";
       return;
@@ -117,7 +115,7 @@ export function ProofUploader({
             {pending ? "上傳中…" : "點擊選擇轉帳截圖"}
           </span>
           <span className="max-w-full break-words text-xs text-white/55">
-            支援 JPG / PNG / WEBP，上限 10 MB；截圖太大會自動壓縮
+            {UPLOAD_LIMIT_HINT}
           </span>
         </button>
       ) : (
