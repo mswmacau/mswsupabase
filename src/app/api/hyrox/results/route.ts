@@ -29,7 +29,12 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { todayISO } from "@/lib/utils";
-import { hasHyroxRaces, hasHyroxRunSplits, hasHyroxStationSplits } from "@/lib/schema-probe";
+import {
+  hasHyroxRaces,
+  hasHyroxRunSplits,
+  hasHyroxSplitImage,
+  hasHyroxStationSplits,
+} from "@/lib/schema-probe";
 import { normalizeStationSplits } from "@/lib/hyrox-stations";
 import { normalizeAvgRun, normalizeRunSplits } from "@/lib/hyrox-runs";
 import {
@@ -211,6 +216,31 @@ export async function POST(request: Request) {
       !IMAGE_PATH_RE.test(imagePath)
     ) {
       fields.image_path = "請重新上傳完賽證明截圖。";
+    }
+
+    /*
+     * split_image_path（第二張圖：項目時間證明；選填）
+     * 規則與 image_path 完全相同（必須在呼叫者自己的 {uid}/ 之下、同樣的副檔名），
+     * 另外多一條：不可與 image_path 指向同一張（兩個角色應該是兩張圖）。
+     */
+    let splitImagePath: string | null = null;
+    if (body.split_image_path !== undefined && body.split_image_path !== null) {
+      const rawSplit = body.split_image_path;
+      let p = typeof rawSplit === "string" ? rawSplit.trim() : "";
+      if (p.startsWith("/")) p = p.slice(1);
+
+      if (
+        !p ||
+        p.includes("..") ||
+        !p.startsWith(`${user.id}/`) ||
+        !IMAGE_PATH_RE.test(p)
+      ) {
+        fields.split_image_path = "請重新上傳項目時間證明截圖。";
+      } else if (!fields.image_path && p === imagePath) {
+        fields.split_image_path = "兩張截圖不可相同，請上傳不同圖片。";
+      } else {
+        splitImagePath = p;
+      }
     }
 
     // note：選填，≤200 字（超長截斷而不是拒絕——備註不是關鍵欄位）
@@ -427,6 +457,21 @@ export async function POST(request: Request) {
     }
 
     /*
+     * 第二張截圖（migration-20261201-split-image.sql）。
+     * 與跑步分段同一種探測（己方 client + limit 0）；未貼時剝掉並記進 dropped。
+     */
+    if (splitImagePath) {
+      if (await hasHyroxSplitImage(supabase)) {
+        insertRow.split_image_path = splitImagePath;
+      } else {
+        dropped.push("split_image_path");
+        console.warn(
+          "[api/hyrox/results] split_image_path 欄位不存在（migration 未貼），本次提交不含項目時間截圖。"
+        );
+      }
+    }
+
+    /*
      * 賽事參照：race_id 欄位由 migration-20261129-races.sql 建立。
      * 上面已用 hasHyroxRaces() 確認「表在」，正常情況下欄位一定也在；
      * 但若 migration 中途失敗（表建了、欄位沒加），insert 會回 42703，
@@ -448,6 +493,7 @@ export async function POST(request: Request) {
         "station_splits",
         "run_splits",
         "avg_run_seconds",
+        "split_image_path",
       ];
       const stripped = OPTIONAL_COLUMNS.filter((k) => k in insertRow);
       if (stripped.length > 0) {

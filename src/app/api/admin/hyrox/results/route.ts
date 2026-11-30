@@ -30,6 +30,7 @@ import { HYROX_RESULTS_TAG } from "@/lib/queries";
 import {
   hasHyroxRaces,
   hasHyroxRunSplits,
+  hasHyroxSplitImage,
   hasHyroxStationSplits,
 } from "@/lib/schema-probe";
 import {
@@ -94,6 +95,8 @@ type RawRow = {
   station_splits?: unknown;
   /** 賽事主檔參照（migration-20261129-races.sql 未貼時不存在 → undefined） */
   race_id?: string | null;
+  /** 第二張截圖（migration-20261201-split-image.sql 未貼時不存在 → undefined） */
+  split_image_path?: string | null;
   /** 跑步分段（migration-20261130-run-splits.sql 未貼時不存在 → undefined） */
   run_splits?: unknown;
   avg_run_seconds?: number | null;
@@ -192,12 +195,9 @@ export async function DELETE(request: Request) {
         .eq("id", id)
         .maybeSingle();
 
-    let supportsSplit = true;
-    let readRes = await readRow(true);
-    if (readRes.error && String((readRes.error as { code?: unknown }).code ?? "") === "42703") {
-      supportsSplit = false;
-      readRes = await readRow(false);
-    }
+    // 第二張截圖欄位是否已建立（有快取；未貼時不 select，也不當刪檔目標）
+    const supportsSplit = await hasHyroxSplitImage(supabase);
+    const readRes = await readRow(supportsSplit);
 
     if (readRes.error) return dbFail("DELETE /api/admin/hyrox/results read", readRes.error);
 
@@ -366,6 +366,8 @@ export async function GET(request: Request) {
     const supportsRace = await hasHyroxRaces();
     // 跑步分段：沒有公開檢視可當代理，用管理員自己的 client 探（見 schema-probe 說明）
     const supportsRuns = await hasHyroxRunSplits(supabase);
+    // 第二張截圖（migration-20261201-split-image.sql）
+    const supportsSplitImage = await hasHyroxSplitImage(supabase);
 
     let columns =
       "id,division_code,race_name,race_date,finish_seconds,team_name," +
@@ -375,6 +377,7 @@ export async function GET(request: Request) {
     if (supportsSplits) columns += ",station_splits";
     if (supportsRace) columns += ",race_id";
     if (supportsRuns) columns += ",run_splits,avg_run_seconds";
+    if (supportsSplitImage) columns += ",split_image_path";
 
     let query = supabase
       .from("hyrox_results")
@@ -403,10 +406,16 @@ export async function GET(request: Request) {
       );
     }
 
-    /* --- 截圖 signed URL：一次簽一批（1 小時），只簽有值的列 --- */
-    const paths = rows
-      .map((r) => r.image_path)
-      .filter((p): p is string => typeof p === "string" && p.length > 0);
+    /* --- 截圖 signed URL：一次簽一批（1 小時），只簽有值的列 ---
+     * 兩張圖（完賽證明／項目時間證明）一起簽，去重後只簽一次。
+     */
+    const paths = Array.from(
+      new Set(
+        rows
+          .flatMap((r) => [r.image_path, r.split_image_path])
+          .filter((p): p is string => typeof p === "string" && p.length > 0)
+      )
+    );
 
     const urlMap = new Map<string, string>();
     if (paths.length > 0) {
@@ -449,6 +458,11 @@ export async function GET(request: Request) {
       // 未貼 migration 時恆為 null（前台一律顯示「未填」，不會出現 undefined）
       station_splits: readSplits(r.station_splits),
       proof_url: r.image_path ? (urlMap.get(r.image_path) ?? null) : null,
+      // 未貼 migration 時恆為 null（前台顯示「未附」）
+      split_proof_url:
+        typeof r.split_image_path === "string" && r.split_image_path
+          ? (urlMap.get(r.split_image_path) ?? null)
+          : null,
     }));
 
     return jsonOk({ results });

@@ -211,61 +211,6 @@ export async function hasHyroxStationLeaderboard(): Promise<boolean> {
 }
 
 /**
- * 跑步分段欄位（migration-20261130-run-splits.sql）：`run_splits` 與 `avg_run_seconds`。
- *
- * 【為什麼這一支要傳呼叫者的 client，而不是自己建 anon】
- * 前面兩支（station_splits／race_id）都有「anon 讀得到的代理」可用；
- * 跑步分段沒有對應的檢視，而 anon 對 hyrox_results 沒有 SELECT：
- *   · 欄位不存在 → 42703
- *   · 欄位存在   → 42501 permission denied
- * 兩種都是「錯誤」，分辨不出來。
- * 但**已登入會員**對自己的列有 SELECT（results_select_own_or_admin），
- * 對底表做 `select(...).limit(0)` 就能問出真正的答案：
- *   · 欄位不存在 → 42703
- *   · 欄位存在   → 200 + 空陣列（limit 0 不取列，RLS 不影響判斷）
- * 因此由呼叫端把自己的 supabase client 傳進來。
- *
- * 快取：true 永久、false 60 秒（站主貼完 migration 不必重啟服務）。
- */
-export async function hasHyroxRunSplits(
-  supabase: SupabaseClient
-): Promise<boolean> {
-  const key = "hyrox_results.run_splits.authed";
-  const hit = cache.get(key);
-  if (hit && hit.expiresAt > Date.now()) return hit.promise;
-
-  const pending = (async (): Promise<boolean> => {
-    try {
-      const { error } = await supabase
-        .from("hyrox_results")
-        .select("run_splits")
-        .limit(0);
-
-      if (!error) return true;
-      // 42703／PGRST204＝欄位不存在；其餘（含 42501 權限）一律當「現在不能用這一欄」
-      if (isMissingColumnError(error) || isMissingRelationError(error)) return false;
-      console.warn(
-        "[schema-probe] hyrox_results(run_splits) 探測失敗（當作不存在）：",
-        (error as { message?: unknown }).message
-      );
-      return false;
-    } catch (err) {
-      console.warn("[schema-probe] hyrox_results(run_splits) 探測例外：", err);
-      return false;
-    }
-  })();
-
-  // 先佔位；resolve 後再依結果調整有效期（true 永久／false 60 秒）
-  cache.set(key, { promise: pending, expiresAt: Number.POSITIVE_INFINITY });
-  const exists = await pending;
-  cache.set(key, {
-    promise: pending,
-    expiresAt: exists ? Number.POSITIVE_INFINITY : Date.now() + NEGATIVE_TTL_MS,
-  });
-  return exists;
-}
-
-/**
  * 賽事主檔表（migration-20261129-races.sql）。
  *
  * 用「關聯是否存在」探測，不用 hasColumn('hyrox_results','race_id')。
@@ -283,6 +228,72 @@ export async function hasHyroxRaces(): Promise<boolean> {
 /** 輪播位置欄（migration-20261129-slides-placement.sql）；不存在時一切當 'home' */
 export async function hasSlidesPlacement(): Promise<boolean> {
   return hasColumn("home_slides", "placement");
+}
+
+/**
+ * 探測 hyrox_results 上某個「後加的選填欄位」是否存在。
+ *
+ * 【為什麼要傳呼叫者的 client，而不是自己建 anon】
+ * 前兩支（station_splits／race_id）都有「anon 讀得到的代理」可用；
+ * 跑步分段與第二張截圖沒有對應的檢視，而 anon 對 hyrox_results 沒有 SELECT：
+ *   · 欄位不存在 → 42703
+ *   · 欄位存在   → 42501 permission denied
+ * 兩種都是「錯誤」，分辨不出來。
+ * 但**已登入會員**對自己的列有 SELECT（results_select_own_or_admin），
+ * 對底表做 `select(...).limit(0)` 就能問出真正的答案：
+ *   · 欄位不存在 → 42703
+ *   · 欄位存在   → 200 + 空陣列（limit 0 不取列，RLS 不影響判斷）
+ *
+ * 快取：true 永久、false 60 秒（站主貼完 migration 不必重啟服務）。
+ * 每個欄位各自一個 key，所以「只貼了其中一支」也能正確判斷。
+ */
+async function hasHyroxResultColumn(
+  supabase: SupabaseClient,
+  column: string
+): Promise<boolean> {
+  const key = `hyrox_results.${column}.authed`;
+  const hit = cache.get(key);
+  if (hit && hit.expiresAt > Date.now()) return hit.promise;
+
+  const pending = (async (): Promise<boolean> => {
+    try {
+      const { error } = await supabase
+        .from("hyrox_results")
+        .select(column)
+        .limit(0);
+
+      if (!error) return true;
+      // 42703／PGRST204＝欄位不存在；其餘（含 42501 權限）一律當「現在不能用這一欄」
+      if (isMissingColumnError(error) || isMissingRelationError(error)) return false;
+      console.warn(
+        `[schema-probe] hyrox_results(${column}) 探測失敗（當作不存在）：`,
+        (error as { message?: unknown }).message
+      );
+      return false;
+    } catch (err) {
+      console.warn(`[schema-probe] hyrox_results(${column}) 探測例外：`, err);
+      return false;
+    }
+  })();
+
+  // 先佔位；resolve 後再依結果調整有效期（true 永久／false 60 秒）
+  cache.set(key, { promise: pending, expiresAt: Number.POSITIVE_INFINITY });
+  const exists = await pending;
+  cache.set(key, {
+    promise: pending,
+    expiresAt: exists ? Number.POSITIVE_INFINITY : Date.now() + NEGATIVE_TTL_MS,
+  });
+  return exists;
+}
+
+/** 跑步分段欄位（migration-20261130-run-splits.sql）：run_splits 與 avg_run_seconds 同時建立 */
+export function hasHyroxRunSplits(supabase: SupabaseClient): Promise<boolean> {
+  return hasHyroxResultColumn(supabase, "run_splits");
+}
+
+/** 第二張截圖（migration-20261201-split-image.sql） */
+export function hasHyroxSplitImage(supabase: SupabaseClient): Promise<boolean> {
+  return hasHyroxResultColumn(supabase, "split_image_path");
 }
 
 /**
