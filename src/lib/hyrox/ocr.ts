@@ -1,21 +1,26 @@
 /**
- * src/lib/hyrox/ocr.ts — 瀏覽器內 HYROX 成績截圖辨識（tesseract.js，不上傳圖片）
+ * src/lib/hyrox/ocr.ts — 瀏覽器內 HYROX 成績截圖辨識（tesseract.js，圖片不外傳）
  *
- * 演算法照 team-lead 2026-12-01 的實測結論（兩段法）：
- *   Pass A：先 OCR 全頁找 `Finish time` 標籤（要 blocks/bbox）→ 裁標籤下方
- *           x 8–90%、高約 10% 的區域 → 預處理 → digit whitelist → HH:MM:SS
- *   Pass B：只裁右側 x 60–98%，同預處理 → 取 `\d{1,2}:\d{2}` 依 y 排序
- *   行對位：Splits 固定 19 行（Avg Run … Overall），用「數字個數 + 最後一個值是否≈完賽時間」
- *           判斷缺的是頭（Avg Run 被捲出畫面）還是尾（Overall）
- *   交叉驗證：run1..8 + 8 站 + Roxzone 之和與 Pass A 相差 ≤3 秒才算通過
+ * 【2026-12-01 第二版：就近指派】第一版把「偵測到的時間序列」按出現順序對到
+ * 19 行模板，只要漏一行，後面全部位移一格，造成「8 站只中 0–5 個」。
+ * 這版改成 team-lead 指定的 proximity assignment：
+ *   1. 整張 OCR（含 tsv），取所有時間 token 的 y 座標
+ *   2. 用「讀得到的站名標籤」當錨點（標籤只用來定位，不用來決定時間值）
+ *   3. 錨點之間線性插值出每行預期 y，逐行找最近且 |Δy| < 0.45×行距 的 token
+ *   4. 距離太遠就留空，**不會往下一個補**（漏行只空一格，不整體位移）
+ *   5. 只對留空的行做逐行小裁切重辨識（每張上限 6 行）
  *
- * 這個檔只能在 client component 內「動態」import：
+ * 其餘照舊：
+ *   · 完賽時間：`Finish time` 下一行；接力賽 MM:SS 被吃首位時用
+ *     RUNNING+FUNCTIONAL+ROXZONE 合計回推並標「需確認」
+ *   · 交叉驗證：run1..8 + 8 站 + Roxzone 與完賽時間差 ≤3 秒才算通過
+ *
+ * 這個檔只能在 client component 內「動態」import（靜態 import 會進 first-load bundle）：
  *   const { runOcr } = await import("@/lib/hyrox/ocr");
- * 靜態 import 會把 tesseract.js 拉進 first-load bundle。
  *
  * 資產全部自架在 /public/tesseract（CSP 不放行 CDN）：
  *   worker.min.js、tesseract-core-simd-lstm.wasm.js、lang/eng.traineddata.gz
- * 合計約 6MB，首次按下才下載；traineddata 會寫進 IndexedDB 快取。
+ * 合計約 5.8MB，首次按下才下載；traineddata 會寫進 IndexedDB 快取。
  */
 
 import { HYROX_STATIONS } from "@/lib/hyrox-stations";
@@ -35,20 +40,22 @@ export interface OcrOutcome {
   /** HH:MM:SS；辨識不到為 null */
   finish: string | null;
   finishSeconds: number | null;
-  /** 8 站（code → 秒）；對位失敗為空物件 */
+  /** 8 站（code → 秒）；對不出來的站不會出現 */
   stations: Record<string, number>;
-  /** Run 1–8（秒），長度固定 8（缺的填 0 不採用） */
+  /** Run 1–8（秒），只放有值的 */
   runs: number[];
   avgRun: number | null;
   roxzone: number | null;
-  /** ok = 交叉驗證通過；needs-confirm = 有值但加總對不上 */
+  /** ok = 交叉驗證通過；needs-confirm = 有值但加總對不上／有空格 */
   status: "ok" | "needs-confirm" | "failed";
-  /** 給 console 除錯用：Pass B 抓到的原始時間序列 */
+  /** 除錯用：19 行模板逐格是否有值 */
+  filled: boolean[];
+  /** 除錯用：token 的 y 序列取樣（前 5、後 5） */
   tokens: string[];
   reason?: string;
 }
 
-/** 19 行模板（順序固定，照 team-lead 給的實測結果） */
+/** 19 行模板（順序固定，照 team-lead 給的官方順序） */
 const SPLIT_ROWS = [
   "avg",
   "run1",
@@ -71,19 +78,50 @@ const SPLIT_ROWS = [
   "overall",
 ] as const;
 
-/** 8 站的 code（與 HYROX_STATIONS 一致，這裡只做型別收斂） */
+type SplitKey = (typeof SPLIT_ROWS)[number];
+
+/** 8 站的 code（與 HYROX_STATIONS 一致） */
 const STATION_CODES = HYROX_STATIONS.map((s) => s.code);
+
+/** 每張圖最多重試幾行（成本控制） */
+const MAX_ROW_RETRY = 6;
+
+/** 站名 → 模板 key。標籤只用來當錨點 */
+const LABEL_RULES: { key: SplitKey; re: RegExp }[] = [
+  { key: "avg", re: /avg\s*run/i },
+  { key: "skierg", re: /ski\s*erg|^ski\b/i },
+  { key: "sled_push", re: /sled\s*pu(?!l)/i },
+  { key: "sled_pull", re: /sled\s*pu|sled\s*pi/i },
+  { key: "burpee_broad_jump", re: /burpee|broad\s*ju/i },
+  { key: "rowing", re: /row(ing)?\b/i },
+  { key: "farmers_carry", re: /farmer/i },
+  { key: "sandbag_lunge", re: /sandbag|lung/i },
+  { key: "wall_ball", re: /wall\s*ba/i },
+  { key: "roxzone", re: /rox\s*zon/i },
+  { key: "overall", re: /over\s*all|overa/i },
+  { key: "run1", re: /run\s*1\b/i },
+  { key: "run2", re: /run\s*2\b/i },
+  { key: "run3", re: /run\s*3\b/i },
+  { key: "run4", re: /run\s*4\b/i },
+  { key: "run5", re: /run\s*5\b/i },
+  { key: "run6", re: /run\s*6\b/i },
+  { key: "run7", re: /run\s*7\b/i },
+  { key: "run8", re: /run\s*8\b/i },
+];
 
 let workerPromise: Promise<TesseractWorker> | null = null;
 
 /** 這個瀏覽器能不能跑 simd wasm（不支援就請使用者手動填，不 fallback 到 CDN） */
 export function supportsWasmSimd(): boolean {
   try {
-    return typeof WebAssembly === "object" && WebAssembly.validate(
-      new Uint8Array([
-        0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0,
-        253, 15, 253, 98, 11,
-      ])
+    return (
+      typeof WebAssembly === "object" &&
+      WebAssembly.validate(
+        new Uint8Array([
+          0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65,
+          0, 253, 15, 253, 98, 11,
+        ])
+      )
     );
   } catch {
     return false;
@@ -95,35 +133,31 @@ async function getWorker(): Promise<TesseractWorker> {
   if (workerPromise) return workerPromise;
   workerPromise = (async () => {
     const mod = await import("tesseract.js");
-    const createWorker = (mod as unknown as {
-      createWorker: (
-        lang: string,
-        oem: number,
-        options: Record<string, unknown>
-      ) => Promise<TesseractWorker>;
-    }).createWorker;
+    const createWorker = (
+      mod as unknown as {
+        createWorker: (
+          lang: string,
+          oem: number,
+          options: Record<string, unknown>
+        ) => Promise<TesseractWorker>;
+      }
+    ).createWorker;
 
     return createWorker("eng", 1, {
       workerPath: "/tesseract/worker.min.js",
       corePath: "/tesseract",
       langPath: "/tesseract/lang",
       gzip: true,
-      // 只在 console 印進度，不進 UI（文案凍結，不新增百分比句子）
-      logger: (m: { status: string; progress: number }) => {
-        if (m.status === "recognizing text") return;
-      },
+      logger: () => {},
     });
   })();
   return workerPromise;
 }
 
 /**
- * 任意圖片 → 原生尺寸的 canvas。
- *
- * 【為什麼不直接傳 ImageBitmap 給 tesseract】
- * v5 的 recognize() 只認 HTMLImageElement / HTMLCanvasElement / File / Blob，
+ * 任意圖片 → 原生尺寸 canvas。
+ * v5 的 recognize() 只認 HTMLImageElement / HTMLCanvasElement / File / Blob；
  * 傳 ImageBitmap 會拋 "Error attempting to read image."（實測）。
- * 先 decode 成 bitmap、再畫到 canvas，後續所有裁切都從這張 canvas 取。
  */
 async function toCanvas(file: Blob): Promise<HTMLCanvasElement> {
   const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
@@ -136,10 +170,7 @@ async function toCanvas(file: Blob): Promise<HTMLCanvasElement> {
   return canvas;
 }
 
-/**
- * 灰階 → 反相 → 對比正規化 → threshold 160（照實測參數）。
- * 深色底白字的最終結果是「白底黑字」，OCR 對這種最穩。
- */
+/** 灰階 → 反相 → 對比正規化 → threshold 160（只用於逐行重試） */
 function preprocess(
   src: CanvasImageSource,
   sw: number,
@@ -158,14 +189,12 @@ function preprocess(
   const d = img.data;
   let min = 255;
   let max = 0;
-  // 1) 灰階 + 找極值
   for (let i = 0; i < d.length; i += 4) {
     const g = (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114) | 0;
     d[i] = d[i + 1] = d[i + 2] = g;
     if (g < min) min = g;
     if (g > max) max = g;
   }
-  // 2) 反相 + 3) 正規化到 0–255 + 4) threshold 160
   const span = Math.max(1, max - min);
   for (let i = 0; i < d.length; i += 4) {
     const inv = 255 - d[i];
@@ -179,7 +208,7 @@ function preprocess(
   return canvas;
 }
 
-/** 裁一塊區域並預處理，回傳 canvas（可直接丟給 worker.recognize） */
+/** 裁一塊區域並預處理，回傳 canvas */
 function crop(
   src: HTMLCanvasElement,
   rect: { x: number; y: number; w: number; h: number },
@@ -192,74 +221,6 @@ function crop(
   if (ctx) ctx.drawImage(src, rect.x, rect.y, rect.w, rect.h, 0, 0, c.width, c.height);
   return preprocess(c, c.width, c.height, scale);
 }
-
-/** "1:20:33" / "01:20:33" → 秒；格式不對回 null */
-function toSeconds(t: string): number | null {
-  const m = t.match(/(\d{1,2}):(\d{2}):(\d{2})/);
-  if (!m) return null;
-  const h = Number(m[1]);
-  const mm = Number(m[2]);
-  const ss = Number(m[3]);
-  if (mm > 59 || ss > 59) return null;
-  return h * 3600 + mm * 60 + ss;
-}
-
-/** 秒 → "HH:MM:SS"（表單要的格式） */
-export function secondsToHms(sec: number): string {
-  const h = Math.floor(sec / 3600);
-  const m = Math.floor((sec % 3600) / 60);
-  const s = sec % 60;
-  return [h, m, s].map((n) => String(n).padStart(2, "0")).join(":");
-}
-
-/** 從 tsv 取 (text, top, left) 的詞表；沒有 tsv 就退回純文字逐行 */
-function wordsFromTsv(tsv: string | undefined): { text: string; top: number; left: number }[] {
-  if (!tsv) return [];
-  const out: { text: string; top: number; left: number }[] = [];
-  for (const line of tsv.split("\n")) {
-    const cols = line.split("\t");
-    if (cols.length < 12 || cols[0] !== "5") continue; // level 5 = word
-    const text = (cols[11] ?? "").trim();
-    if (!text) continue;
-    out.push({ text, top: Number(cols[7]) || 0, left: Number(cols[6]) || 0 });
-  }
-  return out;
-}
-
-/**
- * 全文解析（實測結論：比「裁切＋二值化」準）
- *
- * 為什麼改了 team-lead 原本的裁切方案：我用 20 張樣本實測，
- * 直接把整張圖丟給 tesseract（不裁、不二值化）讀出來的字，
- * 比「裁右欄 + invert + threshold 160」乾淨得多——
- * 後者每頁只抓到 4–7 個時間（列被雜訊切斷），全文版抓到 16–19 個。
- * 差別在於 App 的表格有紫色進度條與灰字 rank，二值化後全變成雜訊。
- * 因此主路徑改成「一次全文 OCR + 用標籤與行序對位」，
- * 裁切與預處理函式保留在檔內，作為日後 fallback 用。
- */
-
-/** 標籤 → 內部 key（只收有信心嘅寫法；其餘一律不認） */
-const LABEL_RULES: { key: string; re: RegExp }[] = [
-  { key: "avg", re: /avg\s*run/i },
-  { key: "skierg", re: /^ski\b|ski\s*erg/i },
-  { key: "sled_push", re: /sled\s*push/i },
-  { key: "sled_pull", re: /sled\s*pull/i },
-  { key: "burpee_broad_jump", re: /burpee|broad\s*jump/i },
-  { key: "rowing", re: /^row\b|rowing/i },
-  { key: "farmers_carry", re: /farmer/i },
-  { key: "sandbag_lunge", re: /sandbag|lung/i },
-  { key: "wall_ball", re: /wall\s*ball/i },
-  { key: "roxzone", re: /rox\s*zone/i },
-  { key: "overall", re: /over\s*all|overa/i },
-  { key: "run8", re: /run\s*8\b/i },
-  { key: "run7", re: /run\s*7\b/i },
-  { key: "run6", re: /run\s*6\b/i },
-  { key: "run5", re: /run\s*5\b/i },
-  { key: "run4", re: /run\s*4\b/i },
-  { key: "run3", re: /run\s*3\b/i },
-  { key: "run2", re: /run\s*2\b/i },
-  { key: "run1", re: /run\s*1\b/i },
-];
 
 /** 一行裡的第一個時間 → 秒。支援 H:MM:SS、MM:SS（接力賽完賽時間是 09:48） */
 function firstTimeSeconds(line: string): number | null {
@@ -278,86 +239,190 @@ function firstTimeSeconds(line: string): number | null {
   return mm * 60 + ss;
 }
 
-interface ParsedLine {
-  key: string | null;
-  seconds: number | null;
+/** 秒 → "HH:MM:SS" */
+export function secondsToHms(sec: number): string {
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  return [h, m, s].map((n) => String(n).padStart(2, "0")).join(":");
+}
+
+/** OCR 的一行（含 y 中心座標） */
+interface Row {
+  y: number;
   text: string;
+  seconds: number | null;
+  key: SplitKey | null;
 }
 
-/** 把全文切成「標籤 + 時間」的行；雜訊行（含 km / %）直接丟掉 */
-function parseLines(text: string): ParsedLine[] {
-  const out: ParsedLine[] = [];
-  for (const raw of text.split("\n")) {
-    const line = raw.trim();
-    if (!line) continue;
-    if (/km\b|%/i.test(line)) continue;
-    const seconds = firstTimeSeconds(line);
-    const key = LABEL_RULES.find((r) => r.re.test(line))?.key ?? null;
-    out.push({ key, seconds, text: line });
+/**
+ * tsv → 行（level 5 = word）。
+ * 同一行的判定：與上一行的 top 相差 ≤ 14px（1080 高的截圖行距約 50px）。
+ */
+function rowsFromTsv(tsv: string | undefined): Row[] {
+  if (!tsv) return [];
+  const words: { text: string; top: number }[] = [];
+  for (const line of tsv.split("\n")) {
+    const c = line.split("\t");
+    if (c.length < 12 || c[0] !== "5") continue;
+    const text = (c[11] ?? "").trim();
+    if (!text) continue;
+    words.push({ text, top: Number(c[7]) || 0 });
   }
-  return out;
+  if (!words.length) return [];
+
+  words.sort((a, b) => a.top - b.top);
+  const rows: Row[] = [];
+  let cur: typeof words = [];
+  let curTop = words[0].top;
+  const flush = () => {
+    if (!cur.length) return;
+    const text = cur.map((w) => w.text).join(" ");
+    const y = cur.reduce((s, w) => s + w.top, 0) / cur.length;
+    rows.push({
+      y,
+      text,
+      seconds: firstTimeSeconds(text),
+      key: LABEL_RULES.find((r) => r.re.test(text))?.key ?? null,
+    });
+    cur = [];
+  };
+  for (const w of words) {
+    if (cur.length && w.top - curTop > 14) {
+      flush();
+      curTop = w.top;
+    }
+    if (!cur.length) curTop = w.top;
+    cur.push(w);
+  }
+  flush();
+  return rows;
 }
 
-/** Pass A：Finish time 標籤下一行（實測 11/11 都是緊接在標籤後） */
-function pickFinish(lines: ParsedLine[], textSource: string[]): number | null {
-  for (let i = 0; i < lines.length; i++) {
-    if (!/finish\s*time/i.test(lines[i].text)) continue;
-    for (let j = i; j < Math.min(lines.length, i + 3); j++) {
-      if (lines[j].seconds !== null) return lines[j].seconds;
+/** 取某一行的時間（該行沒有就往下找 1 行，處理 OCR 換行） */
+function rowSeconds(rows: Row[], i: number): number | null {
+  const cur = rows[i];
+  if (cur?.seconds !== null && cur?.seconds !== undefined) return cur.seconds;
+  const nxt = rows[i + 1];
+  if (nxt && Math.abs(nxt.y - (cur?.y ?? 0)) < 20 && nxt.seconds !== null) return nxt.seconds;
+  return null;
+}
+
+/** 完賽時間：Finish time 下一行；退而用 Overall；再退用帶小時的 H:MM:SS */
+function pickFinish(rows: Row[]): number | null {
+  for (let i = 0; i < rows.length; i++) {
+    if (!/finish\s*time/i.test(rows[i].text)) continue;
+    for (let j = i; j < Math.min(rows.length, i + 3); j++) {
+      const v = rowSeconds(rows, j);
+      if (v !== null) return v;
     }
   }
-  /*
-   * 標籤沒讀到（例如只上傳了 Splits 頁）→ 只接受「帶小時」的 H:MM:SS，
-   * 因為 Splits 頁最下方那行 Overall 就是完賽時間。
-   * 刻意不再用「第一個 >= 180 秒的時間」：那會抓到狀態列的時鐘（08:44、16:43）。
-   */
-  const hms = [...textSource].find((l) => /\d{1,2}:\d{2}:\d{2}/.test(l));
+  const hms = rows.find((r) => /\d{1,2}:\d{2}:\d{2}/.test(r.text));
   if (hms) {
-    const m = hms.match(/(\d{1,2}):(\d{2}):(\d{2})/);
+    const m = hms.text.match(/(\d{1,2}):(\d{2}):(\d{2})/);
     if (m) return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
   }
-  // 連 H:MM:SS 都讀不到（Splits 頁被裁掉底部）→ 退而用 Overall 那一行
-  for (const l of lines) {
-    if (/over\s*all|overa/i.test(l.text) && l.seconds !== null) return l.seconds;
+  for (const r of rows) {
+    if (/over\s*all|overa/i.test(r.text) && r.seconds !== null) return r.seconds;
   }
   return null;
 }
 
-/**
- * RUNNING / FUNCTIONAL / ROXZONE 三段合計（接力賽的完賽時間常被 OCR 吃掉首位數字，
- * 例如真值 59:48 讀成 09:48）。三段合計與官方完賽時間只差轉換時間（實測 ~7 秒），
- * 拿來當「明顯不合理時的交叉檢查」比直接採用錯誤值安全。
- */
-function pickRelaySum(lines: ParsedLine[]): number | null {
-  for (let i = 0; i < lines.length; i++) {
-    if (!/functional/i.test(lines[i].text) || !/rox\s*zone/i.test(lines[i].text)) continue;
-    for (let j = i; j < Math.min(lines.length, i + 3); j++) {
-      const times = lines[j].text.match(/(\d{1,2}):(\d{2})/g) ?? [];
+/** RUNNING / FUNCTIONAL / ROXZONE 三段合計（接力賽完賽時間被吃首位時用） */
+function pickRelaySum(rows: Row[]): number | null {
+  for (let i = 0; i < rows.length; i++) {
+    if (!/functional/i.test(rows[i].text) || !/rox\s*zon/i.test(rows[i].text)) continue;
+    for (let j = i; j < Math.min(rows.length, i + 3); j++) {
+      const times = rows[j].text.match(/(\d{1,2}):(\d{2})/g) ?? [];
       if (times.length >= 3) {
-        const secs = times.slice(0, 3).map((t) => {
-          const [m, ss] = t.split(":").map(Number);
-          return m * 60 + ss;
-        });
-        return secs.reduce((a, b) => a + b, 0);
+        return times
+          .slice(0, 3)
+          .map((t) => {
+            const [m, s] = t.split(":").map(Number);
+            return m * 60 + s;
+          })
+          .reduce((a, b) => a + b, 0);
       }
     }
   }
   return null;
 }
 
-/** 由標籤把行對到 19 行模板；同一 key 只取第一次 */
-function mapByLabel(lines: ParsedLine[]): Map<string, number> {
-  const map = new Map<string, number>();
-  for (const l of lines) {
-    if (!l.key || l.seconds === null) continue;
-    if (!map.has(l.key)) map.set(l.key, l.seconds);
+/**
+ * 就近指派：時間 token 依 y 對到 19 行模板。
+ * 錨點（有標籤的行）先固定 → 錨點之間插值 → 每行取最近且 <0.45×行距 的 token。
+ */
+function assignByProximity(
+  rows: Row[],
+  step: number
+): { slots: (number | null)[]; expectY: (number | null)[]; anchors: number } {
+  const slots: (number | null)[] = new Array(SPLIT_ROWS.length).fill(null);
+  const expectY: (number | null)[] = new Array(SPLIT_ROWS.length).fill(null);
+  const used = new Set<Row>();
+
+  const anchors: { idx: number; y: number }[] = [];
+  for (const r of rows) {
+    if (!r.key || r.seconds === null) continue;
+    const idx = SPLIT_ROWS.indexOf(r.key);
+    if (idx < 0 || slots[idx] !== null) continue;
+    slots[idx] = r.seconds;
+    expectY[idx] = r.y;
+    used.add(r);
+    anchors.push({ idx, y: r.y });
   }
-  return map;
+  anchors.sort((a, b) => a.idx - b.idx);
+
+  const candidates = rows.filter((r) => r.seconds !== null && !used.has(r));
+  for (let i = 0; i < SPLIT_ROWS.length; i++) {
+    if (slots[i] !== null) continue;
+
+    const left = [...anchors].reverse().find((a) => a.idx < i) ?? null;
+    const right = anchors.find((a) => a.idx > i) ?? null;
+    let y: number;
+    if (left && right) {
+      y = left.y + ((right.y - left.y) * (i - left.idx)) / (right.idx - left.idx);
+    } else if (left) {
+      y = left.y + step * (i - left.idx);
+    } else if (right) {
+      y = right.y - step * (right.idx - i);
+    } else {
+      const first = rows.find((r) => r.seconds !== null);
+      if (!first) break;
+      y = first.y + step * i;
+    }
+    expectY[i] = y;
+
+    let best: Row | null = null;
+    let bestD = Infinity;
+    for (const c of candidates) {
+      if (used.has(c)) continue;
+      const d = Math.abs(c.y - y);
+      if (d < bestD) {
+        bestD = d;
+        best = c;
+      }
+    }
+    if (best && bestD <= step * 0.45) {
+      slots[i] = best.seconds;
+      used.add(best);
+    }
+  }
+
+  return { slots, expectY, anchors: anchors.length };
+}
+
+/** token 的 y 序列取樣（前 5、後 5），給 console 與報告對照 */
+function sampleTokens(rows: Row[]): string[] {
+  const t = rows
+    .filter((r) => r.seconds !== null)
+    .map((r) => `y${Math.round(r.y)}:${r.text.slice(0, 12)}`);
+  if (t.length <= 10) return t;
+  return [...t.slice(0, 5), "…", ...t.slice(-5)];
 }
 
 /**
- * 主入口：一次全文 OCR → 解析 → 對位 → 交叉驗證。
- * 不 throw（除 worker 載入失敗）；任何辨識不到都回 status:"failed"，由 UI 請使用者手動填。
+ * 主入口：全文 OCR → 就近指派 → 逐行重試 → 交叉驗證。
+ * 不 throw（除 worker 載入失敗）；辨識不到一律 status:"failed"。
  */
 export async function runOcr(file: Blob): Promise<OcrOutcome> {
   const empty: OcrOutcome = {
@@ -368,6 +433,7 @@ export async function runOcr(file: Blob): Promise<OcrOutcome> {
     avgRun: null,
     roxzone: null,
     status: "failed",
+    filled: new Array(SPLIT_ROWS.length).fill(false),
     tokens: [],
   };
 
@@ -377,63 +443,114 @@ export async function runOcr(file: Blob): Promise<OcrOutcome> {
   const worker = await getWorker();
 
   await worker.setParameters({ tessedit_char_whitelist: "" });
-  const res = await worker.recognize(file, {}, { text: true });
-  const text = res.data.text ?? "";
-  const lines = parseLines(text);
-  const tokens = lines.filter((l) => l.seconds !== null).map((l) => l.text.slice(0, 24));
+  const res = await worker.recognize(file, {}, { text: true, tsv: true });
+  const rows = rowsFromTsv(res.data.tsv);
 
-  // eslint-disable-next-line no-console
-  console.log("[ocr] splits tokens", tokens);
-
-  let finishSeconds = pickFinish(lines, text.split("\n").map((l) => l.trim()));
-  if (finishSeconds === null) return { ...empty, tokens, reason: "no-finish" };
+  let finishSeconds = pickFinish(rows);
+  if (finishSeconds === null) {
+    return { ...empty, tokens: sampleTokens(rows), reason: "no-finish" };
+  }
 
   /*
-   * 合理性檢查：HYROX 最短的完賽時間也在 30 分鐘以上。
-   * 讀到 < 10 分鐘，幾乎一定是首位數字被吃掉（實測 sg-relaywomen：真值 59:48 → 09:48）。
-   * 這時改用 RUNNING+FUNCTIONAL+ROXZONE 的合計，並在 UI 標「需確認」。
+   * 合理性檢查：HYROX 最短也在 30 分鐘以上。讀到 < 10 分鐘幾乎一定是首位被吃掉
+   * （實測 sg-relaywomen 真值 59:48 → 09:48），改用 RUNNING+FUNCTIONAL+ROXZONE 合計。
    */
   let finishSuspect = false;
   if (finishSeconds < 600) {
-    const rxSum = pickRelaySum(lines);
+    const rxSum = pickRelaySum(rows);
     if (rxSum !== null && rxSum > finishSeconds + 120) {
       finishSeconds = rxSum;
       finishSuspect = true;
     }
   }
-  const finish = secondsToHms(finishSeconds);
 
-  const byKey = mapByLabel(lines);
+  // 行距：用有時間的行的中位數間距；估不到就用 50px
+  const ys = rows.filter((r) => r.seconds !== null).map((r) => r.y);
+  const gaps: number[] = [];
+  for (let i = 1; i < ys.length; i++) {
+    const d = ys[i] - ys[i - 1];
+    if (d > 8) gaps.push(d);
+  }
+  gaps.sort((a, b) => a - b);
+  const step = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 50;
+
+  const { slots, expectY, anchors } = assignByProximity(rows, step);
+
+  /*
+   * 表格存在性判斷：只有完賽頁（沒有 Splits 表）時，整頁只有狀態列時鐘、
+   * 「View 1 race together 59:48」等雜訊，硬套 19 行會把它們填進 Run 1 / Avg Run
+   * （實測出現 Run 1 = 4880:33）。
+   *
+   * 判準用「有時間的行數」而不是「標籤錨點數」：實測 Splits 頁的站名標籤只讀得到
+   * 3–5 個（team-lead 的 2–9/19 完全正確），用錨點數會把真的表格判成不存在。
+   * 完賽頁最多 8 行有時間（時鐘、三段、finish、Avg Pace…），Splits 頁 16–19 行，
+   * 所以門檻取 12。
+   */
+  const timeRowCount = rows.filter((r) => r.seconds !== null).length;
+  const tablePresent = timeRowCount >= 12;
+
+  // 逐行重試：只補「留空」的行，上限 MAX_ROW_RETRY
+  const retryIdx = tablePresent
+    ? slots
+        .map((v, i) => (v === null && expectY[i] !== null ? i : -1))
+        .filter((i) => i >= 0)
+        .slice(0, MAX_ROW_RETRY)
+    : [];
+
+  if (retryIdx.length) {
+    await worker.setParameters({ tessedit_char_whitelist: "0123456789:" });
+    for (const i of retryIdx) {
+      const y = expectY[i] as number;
+      const top = Math.max(0, y - step * 0.35);
+      const rect = {
+        x: canvas.width * 0.55,
+        y: top,
+        w: canvas.width * 0.4,
+        h: Math.min(canvas.height - top, step * 0.8),
+      };
+      try {
+        const r = await worker.recognize(crop(canvas, rect, 2), {}, { text: true });
+        const v = firstTimeSeconds((r.data.text ?? "").replace(/\s+/g, " "));
+        if (v !== null && v >= 30 && v <= 3600) slots[i] = v;
+      } catch {
+        /* 單行失敗不影響其他行 */
+      }
+    }
+    await worker.setParameters({ tessedit_char_whitelist: "" });
+  }
+
+  const at = (key: SplitKey) => (tablePresent ? slots[SPLIT_ROWS.indexOf(key)] : null);
   const stations: Record<string, number> = {};
   for (const code of STATION_CODES) {
-    const v = byKey.get(code);
+    const v = at(code as SplitKey);
     if (typeof v === "number" && v >= 30 && v <= 2400) stations[code] = v;
   }
   const runs: number[] = [];
   for (let i = 1; i <= 8; i++) {
-    const v = byKey.get(`run${i}`);
+    const v = at(`run${i}` as SplitKey);
     if (typeof v === "number") runs.push(v);
   }
-  const roxzone = byKey.get("roxzone") ?? null;
-  const avgRun = byKey.get("avg") ?? null;
+  const avgRun = at("avg");
+  const roxzone = at("roxzone");
 
-  // 交叉驗證：run1..8 + 8 站 + Roxzone ≈ 完賽時間（±3 秒）
   const sum =
     runs.reduce((a, b) => a + b, 0) +
     Object.values(stations).reduce((a, b) => a + b, 0) +
     (roxzone ?? 0);
-  const complete = runs.length === 8 && Object.keys(stations).length === 8 && roxzone !== null;
+  const complete =
+    runs.length === 8 && Object.keys(stations).length === 8 && roxzone !== null;
   const sumOk = complete && Math.abs(sum - finishSeconds) <= 3;
 
   return {
-    finish,
+    finish: secondsToHms(finishSeconds),
     finishSeconds,
     stations,
     runs,
     avgRun,
     roxzone,
     status: sumOk && !finishSuspect ? "ok" : "needs-confirm",
-    tokens,
+    filled: slots.map((v) => v !== null),
+    tokens: sampleTokens(rows),
     reason: sumOk
       ? finishSuspect
         ? "finish-suspect"
