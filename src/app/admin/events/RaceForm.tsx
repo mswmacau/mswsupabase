@@ -41,6 +41,11 @@ import {
   X,
 } from "lucide-react";
 import { deleteJson, patchJson, postJson } from "@/lib/fetch-json";
+import {
+  validateEndNotBeforeStart,
+  validateStartDate,
+  validateTitle,
+} from "@/lib/admin-form-validation";
 import { AlbumLinksEditor } from "./AlbumLinksEditor";
 import {
   RACE_STATUS_OPTIONS,
@@ -183,11 +188,13 @@ export function RaceForm({ mode, race, onClose, onSaved }: RaceFormProps) {
   /** 前端先驗一次（伺服器端白名單會再驗；這裡只是少一次來回） */
   function validate(): Record<string, string> {
     const out: Record<string, string> = {};
-    if (form.title.trim() === "") out.title = "請填寫賽事名稱。";
-    if (form.startDate.trim() === "") out.start_date = "請選擇開始日。";
-    if (form.endDate.trim() !== "" && form.endDate < form.startDate) {
-      out.end_date = "結束日不可早於開始日。";
-    }
+    // D-07：與活動／HYROX 場次共用同一組規則與文案
+    const titleErr = validateTitle(form.title);
+    if (titleErr) out.title = titleErr;
+    const startErr = validateStartDate(form.startDate);
+    if (startErr) out.start_date = startErr;
+    const rangeErr = validateEndNotBeforeStart(form.startDate, form.endDate);
+    if (rangeErr) out.end_date = rangeErr;
     if (form.albumUrl.trim() !== "" && !isHttpUrl(form.albumUrl)) {
       out.album_url = "相簿網址必須是 http／https 開頭。";
     }

@@ -27,6 +27,13 @@ import { AssetUploader } from "@/components/AssetUploader";
 import { EventPhotoManager } from "@/components/hyrox/EventPhotoManager";
 import { postHyrox, type HyroxApiResult } from "@/components/hyrox/api";
 import { eventDateValue, type HyroxEvent } from "@/components/hyrox/shared";
+import {
+  validateCapacity,
+  validateEndNotBeforeStart,
+  validateFeeYuan,
+  validateLocation,
+  validateTitle,
+} from "@/lib/admin-form-validation";
 
 const STATUS_OPTIONS = [
   { value: "draft", label: "草稿（前台看不到）" },
@@ -99,17 +106,18 @@ export function HyroxEventForm({
     setFieldErrors({});
 
     const localFields: Record<string, string> = {};
-    if (title.trim() === "") localFields.title = "請填寫場次標題。";
+    // D-07：三個表單共用同一組規則與逐字文案（src/lib/admin-form-validation.ts）
+    const titleErr = validateTitle(title);
+    if (titleErr) localFields.title = titleErr;
+    const feeErr = validateFeeYuan(feeYuan);
+    if (feeErr) localFields.fee_cents = feeErr;
+    const capErr = validateCapacity(capacity);
+    if (capErr) localFields.capacity = capErr;
+    const locErr = validateLocation(location);
+    if (locErr) localFields.location = locErr;
+    const rangeErr = validateEndNotBeforeStart(eventDate, eventDate, startTime, endTime);
+    if (rangeErr) localFields.end_time = rangeErr;
     const feeNum = Number(feeYuan);
-    if (!Number.isFinite(feeNum) || feeNum < 0) {
-      localFields.fee_cents = "費用請填 0 或正數（澳門幣）。";
-    }
-    if (capacity.trim() !== "") {
-      const n = Number(capacity);
-      if (!Number.isInteger(n) || n < 1) {
-        localFields.capacity = "名額請填正整數，或留空表示不限。";
-      }
-    }
     if (Object.keys(localFields).length > 0) {
       setFieldErrors(localFields);
       return;

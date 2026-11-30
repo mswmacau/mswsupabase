@@ -36,6 +36,14 @@ import Link from "next/link";
 import type { Event, EventStatus } from "@/lib/types";
 import { AssetUploader } from "@/components/AssetUploader";
 import {
+  validateCapacity,
+  validateEndNotBeforeStart,
+  validateLocation,
+  validateSortOrder,
+  validateStartDate,
+  validateTitle,
+} from "@/lib/admin-form-validation";
+import {
   deleteJson,
   FetchError,
   patchJson,
@@ -266,6 +274,36 @@ export function EventManager({ events }: { events: Event[] }) {
   }
 
   async function submit() {
+    /*
+     * D-07：活動表單原本沒有前端驗證，空標題要等 API 回「請填寫活動標題（1–120 字）。」。
+     * 現在先跟賽事／HYROX 場次用同一組規則與逐字文案驗一次（伺服器仍是最終防線）。
+     * 排序只在有填時驗：新增時留空代表「用預設」。
+     */
+    const local: Record<string, string> = {};
+    const titleErr = validateTitle(form.title);
+    if (titleErr) local.title = titleErr;
+    const dateErr = validateStartDate(form.event_date);
+    if (dateErr) local.event_date = dateErr;
+    const rangeErr = validateEndNotBeforeStart(
+      form.event_date,
+      form.end_date,
+      form.start_time,
+      form.end_time
+    );
+    if (rangeErr) local.end_date = rangeErr;
+    const locErr = validateLocation(form.location);
+    if (locErr) local.location = locErr;
+    const capErr = validateCapacity(form.capacity);
+    if (capErr) local.capacity = capErr;
+    if (form.sort_order.trim() !== "") {
+      const sortErr = validateSortOrder(form.sort_order);
+      if (sortErr) local.sort_order = sortErr;
+    }
+    if (Object.keys(local).length > 0) {
+      setFields(local);
+      return;
+    }
+
     setPending(true);
     setError(null);
     setFields({});
