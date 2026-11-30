@@ -130,3 +130,39 @@ export async function uploadImageFile(
 
   return path;
 }
+
+/**
+ * 首頁輪播圖專用：與 uploadImageFile 同一套壓縮／直傳／錯誤映射，
+ * 差別只有路徑前綴固定 `home/`（migration-home-slides.sql 的
+ * home_slides_path_fmt 約束要求 path 以 home/ 開頭）。
+ *
+ * 2026-12-01 D-05：原本 SlidesManager 自己抄了一份，行為必須等價——
+ * 這裡刻意保留原本的錯誤文案（不套 mapStorageError 的「圖片上傳失敗：xxx」），
+ * 以免後台使用者看到的句子改變。
+ */
+export async function uploadSlideImage(file: File): Promise<string> {
+  const supabase = createClient();
+  if (!supabase) throw new ImgError("尚未連接 Supabase，請稍後再試。");
+
+  const blob = await compressImage(file);
+  const ext = extFromMime(blob.type || "image/jpeg");
+  const path = `home/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+
+  const { error } = await supabase.storage
+    .from("site-assets")
+    .upload(path, blob, {
+      upsert: false,
+      cacheControl: "31536000",
+      contentType: blob.type || "image/jpeg",
+    });
+
+  if (error) {
+    const msg = (error.message ?? "").toLowerCase();
+    if (/row-level security|permission|not authorized/i.test(msg)) {
+      throw new ImgError("沒有上傳權限，請重新登入後再試。");
+    }
+    throw new ImgError("圖片上傳失敗，請稍後再試。");
+  }
+
+  return path;
+}

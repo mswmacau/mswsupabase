@@ -19,7 +19,7 @@
  * home/ 前綴；但 migration-home-slides.sql 的 home_slides_path_fmt 約束要求
  * path 必須以 home/ 開頭。本次交付範圍不含 upload.ts，所以在本檔自建一個
  * 只做「壓縮 → 直傳 site-assets 的 home/ 前綴」的小函式，
- * 壓縮（compressImage）與錯誤文案沿用同一套。
+ * 壓縮與錯誤文案沿用 src/lib/upload.ts 的 uploadSlideImage（D-05 合併）。
  * 待辦：若日後允許改 upload.ts，應把 "home" 併回 UploadKind 並刪掉這裡的重複。
  *
  * 邊界（三項都必須有）：載入中（3 秒後補文字）、空清單（文案）、失敗（可重讀／重試）。
@@ -42,10 +42,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { pickImagePair, publicAssetUrl } from "@/lib/assets";
-import { createClient } from "@/lib/supabase/client";
-import { compressImage, extFromMime, ImgError } from "@/lib/image-compress";
 import { FetchError, requestJson } from "@/lib/fetch-json";
 import type { HomeSlide } from "@/lib/home-slides";
+import { uploadSlideImage } from "@/lib/upload";
 import {
   ImageCropDialog,
   type CropOutput,
@@ -66,37 +65,6 @@ import {
 const MAX_SLIDES = 30;
 /** 一次最多選幾張，避免一次拉太久 */
 const MAX_FILES_PER_BATCH = 20;
-const SLIDE_BUCKET = "site-assets";
-
-/* =============================================================
- * 上傳：壓縮 → 直傳 site-assets/home/
- * ============================================================= */
-async function uploadSlideImage(file: File): Promise<string> {
-  const supabase = createClient();
-  if (!supabase) throw new ImgError("尚未連接 Supabase，請稍後再試。");
-
-  const blob = await compressImage(file);
-  const ext = extFromMime(blob.type || "image/jpeg");
-  const path = `home/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-
-  const { error } = await supabase.storage
-    .from(SLIDE_BUCKET)
-    .upload(path, blob, {
-      upsert: false,
-      cacheControl: "31536000",
-      contentType: blob.type || "image/jpeg",
-    });
-
-  if (error) {
-    const msg = (error.message ?? "").toLowerCase();
-    if (/row-level security|permission|not authorized/i.test(msg)) {
-      throw new ImgError("沒有上傳權限，請重新登入後再試。");
-    }
-    throw new ImgError("圖片上傳失敗，請稍後再試。");
-  }
-
-  return path;
-}
 
 /** 把檔名去掉副檔名，當作 alt 的預設值（使用者一定要能改） */
 function altFromFile(file: File): string {
