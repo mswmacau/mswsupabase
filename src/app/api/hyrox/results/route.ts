@@ -146,6 +146,13 @@ export async function POST(request: Request) {
     /* --- 本地形狀狀驗證（欄位級錯誤一次收集，表單一次過顯示、滾到第一個錯）--- */
     const fields: Record<string, string> = {};
 
+    /*
+     * 哪些「後加的選填欄位」最後沒有寫進 DB（migration 未貼／欄位不存在）。
+     * 回應會帶 dropped: [...]，讓前端能分辨「已存」與「被剝掉」——
+     * 否則會員以為填了，其實靜默丟失（slides 的 mobile_saved 就是同一個教訓）。
+     */
+    const dropped: string[] = [];
+
     // division_code
     const divisionCode =
       typeof body.division_code === "string" ? body.division_code.trim() : "";
@@ -321,6 +328,7 @@ export async function POST(request: Request) {
         console.warn(
           "[api/hyrox/results] hyrox_races 不存在（migration 未貼），本次以自由文字賽事名提交。"
         );
+        dropped.push("race_id");
         raceId = null;
         if (!raceName) return jsonValidation({ race_name: "請填寫賽事名稱。" });
       } else {
@@ -336,6 +344,7 @@ export async function POST(request: Request) {
             "[api/hyrox/results] 讀取賽事主檔失敗（改以自由文字賽事名提交）：",
             raceErr.message
           );
+          dropped.push("race_id");
           raceId = null;
           if (!raceName) return jsonValidation({ race_name: "請填寫賽事名稱。" });
         } else if (!race || race.status !== "active") {
@@ -390,6 +399,7 @@ export async function POST(request: Request) {
       if (await hasHyroxStationSplits()) {
         insertRow.station_splits = stationSplits;
       } else {
+        dropped.push("station_splits");
         console.warn(
           "[api/hyrox/results] station_splits 欄位不存在（migration 未貼），本次提交不含項目時間。"
         );
@@ -408,6 +418,8 @@ export async function POST(request: Request) {
         if (avgRunSeconds !== null) insertRow.avg_run_seconds = avgRunSeconds;
         if (runSplits) insertRow.run_splits = runSplits;
       } else {
+        if (runSplits) dropped.push("run_splits");
+        if (avgRunSeconds !== null) dropped.push("avg_run_seconds");
         console.warn(
           "[api/hyrox/results] run_splits／avg_run_seconds 欄位不存在（migration 未貼），本次提交不含跑步分段。"
         );
@@ -442,7 +454,10 @@ export async function POST(request: Request) {
         console.warn(
           `[api/hyrox/results] 欄位不存在（${stripped.join("、")}），剝掉後重試一次。`
         );
-        for (const k of stripped) delete insertRow[k];
+        for (const k of stripped) {
+          delete insertRow[k];
+          dropped.push(k);
+        }
         const retry = await supabase.from("hyrox_results").insert(insertRow);
         insertError = retry.error;
       }
@@ -466,7 +481,11 @@ export async function POST(request: Request) {
     revalidatePath("/hyrox/results");
     revalidatePath("/hyrox");
 
-    return jsonOk({ message: "已提交，等待後台確認。" });
+    return jsonOk({
+      message: "已提交，等待後台確認。",
+      // 有值＝這些欄位這次沒有寫進 DB（欄位尚未建立）。空陣列時不帶這個 key。
+      ...(dropped.length > 0 ? { dropped: Array.from(new Set(dropped)) } : {}),
+    });
   } catch (err) {
     return jsonInternal("POST /api/hyrox/results", err);
   }

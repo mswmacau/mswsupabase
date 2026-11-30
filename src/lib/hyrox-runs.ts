@@ -30,6 +30,24 @@ export const RUN_SPLIT_CODES: readonly string[] = [
 export const RUN_MIN_SECONDS = 30;
 export const RUN_MAX_SECONDS = 3600;
 
+/**
+ * 8 段跑步的顯示標籤（en 主標、zh 小字），與 RUN_SPLIT_CODES 同一個順序。
+ *
+ * 為什麼放在這裡而不是元件裡：表單、管理端、OCR 面板都要顯示「Run 1–8」，
+ * 各寫一份就會出現「表單寫 Run 1、後台寫 第1段」這種漂移；而且日後若改成
+ * 「Run 1（第 1 公里）」只要改這一處。
+ */
+export const RUN_SPLIT_LABELS: Record<string, { en: string; zh: string }> = {
+  run1: { en: "Run 1", zh: "跑步 1" },
+  run2: { en: "Run 2", zh: "跑步 2" },
+  run3: { en: "Run 3", zh: "跑步 3" },
+  run4: { en: "Run 4", zh: "跑步 4" },
+  run5: { en: "Run 5", zh: "跑步 5" },
+  run6: { en: "Run 6", zh: "跑步 6" },
+  run7: { en: "Run 7", zh: "跑步 7" },
+  run8: { en: "Run 8", zh: "跑步 8" },
+};
+
 /** Avg Run 的合理範圍（與 DB CHECK 同值） */
 export const AVG_RUN_MIN_SECONDS = 30;
 export const AVG_RUN_MAX_SECONDS = 3600;
