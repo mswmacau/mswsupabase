@@ -34,6 +34,7 @@ import {
 import { RULES } from "@/lib/config";
 import { todayISO } from "@/lib/utils";
 import { uploadImageFile } from "@/lib/upload";
+import { createClient } from "@/lib/supabase/client";
 import { FetchError, postJson, requestJson } from "@/lib/fetch-json";
 import {
   HYROX_STATIONS,
@@ -100,6 +101,33 @@ const FIELD_ORDER: FieldKey[] = [
 ];
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
+
+/**
+ * 刪掉「本次剛上傳、但沒入庫」的截圖（2026-12-01）。
+ *
+ * 成因：流程是「先直傳 Storage → 再 POST」。POST 被擋（最常見是 409 重複提交）
+ * 時這張圖就永遠留在桶裡，成為抓不到引用的孤兒檔。
+ *
+ * 安全邊界（刻意寫死，不要放寬）：
+ *   · 只刪呼叫端傳進來的那一個 key（`${uid}/${ts}-${rand}.ext`），
+ *   · 不 list、不按目錄批量刪、不碰使用者之前上傳的檔；
+ *   · 刪除失敗只 console.warn，不影響原本要顯示的錯誤訊息。
+ * RLS 已限「第一層資料夾 = auth.uid()」，所以就算 path 被篡改也刪不到別人的。
+ */
+async function discardUploadedShot(path: string): Promise<void> {
+  try {
+    const supabase = createClient();
+    if (!supabase) return;
+    const { error } = await supabase.storage
+      .from("run-screenshots")
+      .remove([path]);
+    if (error) {
+      console.warn("[hyrox/results] 未入庫截圖刪除失敗：", error.message);
+    }
+  } catch (e) {
+    console.warn("[hyrox/results] 未入庫截圖刪除例外：", e);
+  }
+}
 
 /** 完賽時間邊界（與 API／DB check 同口徑：60–86399 秒） */
 const MIN_SECONDS = 60;
@@ -369,9 +397,14 @@ export function ResultSubmitForm({
     setPending(true);
     setSlow(false);
     setStage("upload");
+    /** 本次請求剛上傳的 key；沒有上傳成功就維持 null */
+    let uploadedPath: string | null = null;
+    /** POST 是否已成功（成功就絕不刪檔） */
+    let committed = false;
     try {
       // 1) 壓縮 → 直傳 Storage，回傳 image_path（同 RunUploadForm）
       const imagePath = await uploadImageFile(selectedFile!, "payment");
+      uploadedPath = imagePath;
 
       // 2) 只把資料以 JSON 送 API（契約 §1.5-① 欄位名逐字）
       setStage("submit");
@@ -389,12 +422,24 @@ export function ResultSubmitForm({
         // 8 站分段（選填）：全空送 null，API 存 NULL；未貼 migration 時 API 會剝掉
         station_splits: stationSplitsValue(),
       });
+      committed = true;
 
       // 凍結文案 §5-5：完成訊息
       setSuccess("已提交，等待後台確認。");
       resetForm();
       router.refresh();
     } catch (err) {
+      /*
+       * 沒入庫就把剛上傳的圖刪掉（409／400／401／422／5xx 都是）。
+       * 唯一不刪的情況是「網路中斷」——那時無法判斷伺服器是否其實已寫入，
+       * 刪了可能讓一筆存在的成績變成破圖；寧可留一張孤兒，也不要弄壞真資料。
+       */
+      const networkFailure =
+        err instanceof FetchError && /網路中斷/.test(err.message);
+      if (uploadedPath && !committed && !networkFailure) {
+        void discardUploadedShot(uploadedPath);
+      }
+
       if (err instanceof FetchError) {
         // 欄位級錯誤（API 錯誤信封 fields）→ 顯示到欄位下並滾到第一個
         if (err.fields && Object.keys(err.fields).length > 0) {
