@@ -226,6 +226,12 @@ export function ResultSubmitForm({
   const [preview, setPreview] = useState<string | null>(null);
   const [fileName, setFileName] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+
+  /* 第二張圖：項目時間截圖（選填，2026-12-01 A2）——與完賽證明同一個上傳器 */
+  const [splitFile, setSplitFile] = useState<File | null>(null);
+  const [splitPreview, setSplitPreview] = useState<string | null>(null);
+  const [splitFileName, setSplitFileName] = useState("");
+  const splitRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const dateInputRef = useRef<HTMLInputElement>(null);
 
@@ -479,12 +485,20 @@ export function ResultSubmitForm({
     setStage("upload");
     /** 本次請求剛上傳的 key；沒有上傳成功就維持 null */
     let uploadedPath: string | null = null;
+    let uploadedSplitPath: string | null = null;
     /** POST 是否已成功（成功就絕不刪檔） */
     let committed = false;
     try {
       // 1) 壓縮 → 直傳 Storage，回傳 image_path（同 RunUploadForm）
       const imagePath = await uploadImageFile(selectedFile!, "payment");
       uploadedPath = imagePath;
+
+      // 第二張（選填）：同一套壓縮＋同一個桶，路徑同樣是 {uid}/…
+      let splitPath: string | null = null;
+      if (splitFile) {
+        splitPath = await uploadImageFile(splitFile, "payment");
+        uploadedSplitPath = splitPath;
+      }
 
       // 2) 只把資料以 JSON 送 API（契約 §1.5-① 欄位名逐字）
       setStage("submit");
@@ -505,6 +519,7 @@ export function ResultSubmitForm({
         note: note.trim() === "" ? null : note.trim(),
         // 8 站分段（選填）：全空送 null，API 存 NULL；未貼 migration 時 API 會剝掉
         station_splits: stationSplitsValue(),
+        split_image_path: splitPath,
         /*
          * 05 跑步分段（選填，2026-12-01）：允許「部分填寫」——只中 3 段就送 3 段，
          * 後端只驗每段 30–3600 與合計 < 完賽時間。Avg Run 為 null 時不送值。
@@ -553,6 +568,9 @@ export function ResultSubmitForm({
         err instanceof FetchError && /網路中斷/.test(err.message);
       if (uploadedPath && !committed && !networkFailure) {
         void discardUploadedShot(uploadedPath);
+      }
+      if (uploadedSplitPath && !committed && !networkFailure) {
+        void discardUploadedShot(uploadedSplitPath);
       }
 
       if (err instanceof FetchError) {
@@ -632,7 +650,7 @@ export function ResultSubmitForm({
         setOcrPhase("fail");
         return;
       }
-      const result = await mod.runOcr(selectedFile);
+      const result = await mod.runOcr(selectedFile, splitFile);
       if (result.status === "failed") {
         setOcrPhase("fail");
         setOcr(result);
@@ -671,7 +689,11 @@ export function ResultSubmitForm({
     setPreview(null);
     setFileName("");
     setSelectedFile(null);
+    setSplitFile(null);
+    setSplitPreview(null);
+    setSplitFileName("");
     if (fileRef.current) fileRef.current.value = "";
+    if (splitRef.current) splitRef.current.value = "";
   }
 
   const soloDivisions = divisions.filter((d) => d.team_size === 1);
@@ -1490,6 +1512,74 @@ export function ResultSubmitForm({
             )}
           </div>
         )}
+
+
+        {/* 第二張圖：項目時間截圖（選填，2026-12-01 A2）
+            與完賽證明同一個上傳器、同一個私有桶；用途是讓管理員核對分段原圖，
+            同時餵 OCR 的 Pass B（表格）。按鈕文字直接沿用已批准的標籤，
+            不另外造新句。 */}
+        <div id={anchorId("image_path")} className="mt-4">
+          <label className={LABEL_CLASS} htmlFor="result-split-screenshot">
+            <span className="min-w-0 break-words">項目時間截圖（選填）</span>
+          </label>
+
+          <input
+            ref={splitRef}
+            id="result-split-screenshot"
+            name="result-split-screenshot"
+            type="file"
+            accept={RULES.ALLOWED_IMAGE_TYPES.filter((t) => t !== "image/heic").join(",")}
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (!f) {
+                setSplitFile(null);
+                setSplitPreview(null);
+                setSplitFileName("");
+                return;
+              }
+              setSplitFile(f);
+              setSplitFileName(f.name);
+              setSplitPreview(URL.createObjectURL(f));
+            }}
+          />
+
+          {splitPreview ? (
+            <div className="slab mt-2 overflow-hidden border border-[var(--line-fine)] bg-black/30">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={splitPreview}
+                alt="項目時間截圖預覽"
+                className="max-h-64 w-full object-contain"
+              />
+              <div className="flex items-center justify-between gap-3 border-t border-[var(--line-fine)] px-3 py-2">
+                <span className="min-w-0 truncate text-xs text-white/70">{splitFileName}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSplitPreview(null);
+                    setSplitFile(null);
+                    setSplitFileName("");
+                    if (splitRef.current) splitRef.current.value = "";
+                  }}
+                  className="clip-slab inline-flex min-h-11 flex-none items-center gap-1 border border-cobalt/40 bg-white/5 px-3 text-xs text-white/80 transition hover:border-cobalt hover:bg-white/10"
+                  aria-label="移除圖片"
+                >
+                  <X size={14} /> 移除
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => splitRef.current?.click()}
+              className="slab mt-2 flex w-full flex-col items-center gap-2 border border-dashed border-white/25 bg-black/20 px-4 py-6 text-center transition hover:border-cobalt-bright hover:bg-black/40"
+            >
+              <ImagePlus size={22} className="text-white/70" />
+              <span className="text-sm font-semibold text-white/75">項目時間截圖（選填）</span>
+            </button>
+          )}
+        </div>
 
         {/* 備註（選填） */}
         <div>

@@ -463,7 +463,10 @@ function sampleTokens(rows: Row[]): string[] {
  * 主入口：全文 OCR → 就近指派 → 逐行重試 → 交叉驗證。
  * 不 throw（除 worker 載入失敗）；辨識不到一律 status:"failed"。
  */
-export async function runOcr(file: Blob): Promise<OcrOutcome> {
+export async function runOcr(
+  file: Blob,
+  tableFile?: Blob | null
+): Promise<OcrOutcome> {
   const empty: OcrOutcome = {
     finish: null,
     finishSeconds: null,
@@ -486,19 +489,31 @@ export async function runOcr(file: Blob): Promise<OcrOutcome> {
 
   if (!supportsWasmSimd()) return { ...empty, reason: "no-simd" };
 
-  const canvas = await toCanvas(file);
+  const canvas = await toCanvas(tableFile ?? file);
   const worker = await getWorker();
 
   await worker.setParameters({ tessedit_char_whitelist: "" });
-  const res = await worker.recognize(file, {}, { text: true, tsv: true });
-  const rows = rowsFromTsv(res.data.tsv);
+  /*
+   * 兩張圖分工（2026-12-01 A2）：
+   *   第 1 張（完賽證明）→ 完賽時間 + RUNNING/FUNCTIONAL/ROXZONE
+   *   第 2 張（項目時間截圖）→ Splits 表格
+   * 只有一張時：同一張同時當兩者（表格頁也能單獨用）。
+   */
+  const primaryRes = await worker.recognize(file, {}, { text: true, tsv: true });
+  const rows = rowsFromTsv(primaryRes.data.tsv);
 
-  let finishSeconds = pickFinish(rows);
+  let tableRows = rows;
+  if (tableFile) {
+    const tableRes = await worker.recognize(tableFile, {}, { text: true, tsv: true });
+    tableRows = rowsFromTsv(tableRes.data.tsv);
+  }
+
+  let finishSeconds = pickFinish(rows) ?? pickFinish(tableRows);
   /*
    * 完賽時間與表格分屬兩張圖（完賽頁 / Splits 頁），所以這裡不再「沒 finish 就整張失敗」：
    * 只有表格時仍回分段，status 一律 needs-confirm（沒有完賽時間無法驗算，不自動套用）。
    */
-  const timeRowCountEarly = rows.filter((r) => r.seconds !== null).length;
+  const timeRowCountEarly = tableRows.filter((r) => r.seconds !== null).length;
   const tableLikely = timeRowCountEarly >= 12;
   if (finishSeconds === null && !tableLikely) {
     return { ...empty, tokens: sampleTokens(rows), reason: "no-finish" };
@@ -510,7 +525,7 @@ export async function runOcr(file: Blob): Promise<OcrOutcome> {
    */
   let finishSuspect = false;
   if (finishSeconds !== null && finishSeconds < 600) {
-    const rxSum = pickRelaySum(rows);
+    const rxSum = pickRelaySum(rows) ?? pickRelaySum(tableRows);
     if (rxSum !== null && rxSum > finishSeconds + 120) {
       finishSeconds = rxSum;
       finishSuspect = true;
@@ -518,7 +533,7 @@ export async function runOcr(file: Blob): Promise<OcrOutcome> {
   }
 
   // 行距：用有時間的行的中位數間距；估不到就用 50px
-  const ys = rows.filter((r) => r.seconds !== null).map((r) => r.y);
+  const ys = tableRows.filter((r) => r.seconds !== null).map((r) => r.y);
   const gaps: number[] = [];
   for (let i = 1; i < ys.length; i++) {
     const d = ys[i] - ys[i - 1];
@@ -527,7 +542,7 @@ export async function runOcr(file: Blob): Promise<OcrOutcome> {
   gaps.sort((a, b) => a - b);
   const step = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 50;
 
-  const { slots, expectY, anchors } = assignByProximity(rows, step);
+  const { slots, expectY, anchors } = assignByProximity(tableRows, step);
 
   /*
    * 表格存在性判斷：只有完賽頁（沒有 Splits 表）時，整頁只有狀態列時鐘、
@@ -539,7 +554,7 @@ export async function runOcr(file: Blob): Promise<OcrOutcome> {
    * 完賽頁最多 8 行有時間（時鐘、三段、finish、Avg Pace…），Splits 頁 16–19 行，
    * 所以門檻取 12。
    */
-  const timeRowCount = rows.filter((r) => r.seconds !== null).length;
+  const timeRowCount = tableRows.filter((r) => r.seconds !== null).length;
   const tablePresent = timeRowCount >= 12;
 
   // 逐行重試：只補「留空」的行，上限 MAX_ROW_RETRY
@@ -599,7 +614,7 @@ export async function runOcr(file: Blob): Promise<OcrOutcome> {
    * RUNNING / FUNCTIONAL / ROXZONE 三個分項各自比對，這樣「跑段全中、站缺 1」
    * 仍然可以讓跑段那組通過，只把站那組標需確認並寫出差額。
    */
-  const triple = pickTriple(rows);
+  const triple = pickTriple(rows) ?? pickTriple(tableRows);
   const runsSum = runs.reduce((a, b) => a + b, 0);
   const stationsSum = Object.values(stations).reduce((a, b) => a + b, 0);
 
