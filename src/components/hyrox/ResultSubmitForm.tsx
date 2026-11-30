@@ -38,6 +38,15 @@ import { createClient } from "@/lib/supabase/client";
 import type { OcrOutcome } from "@/lib/hyrox/ocr";
 import { FetchError, postJson, requestJson } from "@/lib/fetch-json";
 import {
+  RUN_SPLIT_CODES,
+  RUN_SPLIT_LABELS,
+  RUN_MIN_SECONDS,
+  RUN_MAX_SECONDS,
+  normalizeAvgRun,
+  normalizeRunSplits,
+  formatRunTime,
+} from "@/lib/hyrox-runs";
+import {
   HYROX_STATIONS,
   STATION_MAX_SECONDS,
   STATION_MIN_SECONDS,
@@ -86,6 +95,7 @@ type FieldKey =
   | "race_name"
   | "race_date"
   | "station_splits"
+  | "run_splits"
   | "team_name"
   | "teammates"
   | "image_path";
@@ -96,6 +106,7 @@ const FIELD_ORDER: FieldKey[] = [
   "race_name",
   "race_date",
   "station_splits",
+  "run_splits",
   "team_name",
   "teammates",
   "image_path",
@@ -187,6 +198,13 @@ export function ResultSubmitForm({
   const [stationOpen, setStationOpen] = useState(false);
   const [stationInput, setStationInput] = useState<Record<string, string>>({});
 
+  /* 05 跑步分段（選填，2026-12-01）：Avg Run + Run 1–8，摺疊預設收起 */
+  const [runOpen, setRunOpen] = useState(false);
+  const [runInput, setRunInput] = useState<Record<string, string>>({});
+  const [avgRunInput, setAvgRunInput] = useState("");
+  /** 後端回報「因 DB 沒有欄位而被剝掉」時顯示（文案待批准，見檔尾常數） */
+  const [droppedRuns, setDroppedRuns] = useState(false);
+
   const [pending, setPending] = useState(false);
   const [stage, setStage] = useState<Stage>("idle");
   const [slow, setSlow] = useState(false);
@@ -203,6 +221,7 @@ export function ResultSubmitForm({
   const [ocr, setOcr] = useState<OcrOutcome | null>(null);
   const [ocrUseFinish, setOcrUseFinish] = useState(true);
   const [ocrUseStations, setOcrUseStations] = useState(true);
+  const [ocrUseRuns, setOcrUseRuns] = useState(true);
 
   const [preview, setPreview] = useState<string | null>(null);
   const [fileName, setFileName] = useState("");
@@ -281,12 +300,47 @@ export function ResultSubmitForm({
     return normalized.ok ? normalized.value : null;
   }
 
+  /** 8 段跑步的即時解析（給摺疊列「已填 N/8」與最快段用） */
+  const runState = useMemo(() => {
+    const secs: Record<string, number> = {};
+    let invalid = false;
+    for (const code of RUN_SPLIT_CODES) {
+      const parsed = parseStationTime(runInput[code] ?? "");
+      if (parsed.state === "ok") {
+        if (parsed.seconds >= RUN_MIN_SECONDS && parsed.seconds <= RUN_MAX_SECONDS) {
+          secs[code] = parsed.seconds;
+        } else {
+          invalid = true;
+        }
+      } else if (parsed.state === "invalid") {
+        invalid = true;
+      }
+    }
+    const count = Object.keys(secs).length;
+    // 最快段只在 8/8 齊全時才有意義（只填 3 段說「最快」會誤導）
+    let fastest: { code: string; seconds: number } | null = null;
+    if (count === RUN_SPLIT_CODES.length) {
+      for (const [code, seconds] of Object.entries(secs)) {
+        if (!fastest || seconds < fastest.seconds) fastest = { code, seconds };
+      }
+    }
+    return { secs, invalid, count, fastest };
+  }, [runInput]);
+
   /** 失焦正規化：`261` → `4:21`（工單 §四-1）；不合法就原樣留著，提交時報錯 */
   function normalizeStationField(code: string) {
     const parsed = parseStationTime(stationInput[code] ?? "");
     if (parsed.state !== "ok") return;
     if (parsed.seconds < STATION_MIN_SECONDS || parsed.seconds > STATION_MAX_SECONDS) return;
     setStationInput((prev) => ({ ...prev, [code]: formatStationTime(parsed.seconds) }));
+  }
+
+  /** 跑步分段輸入的失焦正規化（`255` → `4:15`） */
+  function normalizeRunField(code: string) {
+    const parsed = parseStationTime(runInput[code] ?? "");
+    if (parsed.state !== "ok") return;
+    if (parsed.seconds < RUN_MIN_SECONDS || parsed.seconds > RUN_MAX_SECONDS) return;
+    setRunInput((prev) => ({ ...prev, [code]: formatStationTime(parsed.seconds) }));
   }
 
   // 釋放 preview 的 object URL（記憶體）
@@ -379,6 +433,21 @@ export function ResultSubmitForm({
       if (!normalized.ok) errs.station_splits = normalized.error;
     }
 
+    // 05 跑步分段（選填）：有填才驗；錯誤用 normalize 回的中文句子
+    if (runState.count > 0) {
+      const n = normalizeRunSplits(runState.secs, timeOk ? seconds : null);
+      if (!n.ok) errs.run_splits = n.error;
+    }
+    if (avgRunInput.trim() !== "") {
+      const parsedAvg = parseStationTime(avgRunInput);
+      if (parsedAvg.state !== "ok") {
+        errs.run_splits = "平均跑段格式錯誤：請填 4:15 或 255。";
+      } else {
+        const a = normalizeAvgRun(parsedAvg.seconds);
+        if (!a.ok) errs.run_splits = a.error;
+      }
+    }
+
     if (division && division.team_size > 1) {
       if (teamName.trim().length < 1) errs.team_name = "這個類別需要填寫隊伍名稱。";
       const need = division.team_size - 1;
@@ -419,7 +488,11 @@ export function ResultSubmitForm({
 
       // 2) 只把資料以 JSON 送 API（契約 §1.5-① 欄位名逐字）
       setStage("submit");
-      await postJson<{ ok: true; message?: string }>("/api/hyrox/results", {
+      const res = await postJson<{
+        ok: true;
+        message?: string;
+        dropped?: string[];
+      }>("/api/hyrox/results", {
         division_code: division!.code,
         finish_time: `${pad2(hh)}:${pad2(mm)}:${pad2(ss)}`,
         race_name: raceName.trim(),
@@ -432,8 +505,39 @@ export function ResultSubmitForm({
         note: note.trim() === "" ? null : note.trim(),
         // 8 站分段（選填）：全空送 null，API 存 NULL；未貼 migration 時 API 會剝掉
         station_splits: stationSplitsValue(),
+        /*
+         * 05 跑步分段（選填，2026-12-01）：允許「部分填寫」——只中 3 段就送 3 段，
+         * 後端只驗每段 30–3600 與合計 < 完賽時間。Avg Run 為 null 時不送值。
+         */
+        run_splits:
+          runState.count > 0
+            ? (() => {
+                const n = normalizeRunSplits(
+                  runState.secs,
+                  hh * 3600 + mm * 60 + ss
+                );
+                return n.ok ? n.value : null;
+              })()
+            : null,
+        avg_run_seconds:
+          avgRunInput.trim() === ""
+            ? null
+            : (() => {
+                const parsed = parseStationTime(avgRunInput);
+                if (parsed.state !== "ok") return null;
+                const a = normalizeAvgRun(parsed.seconds);
+                return a.ok ? a.value : null;
+              })(),
       });
       committed = true;
+      /*
+       * 後端「因 DB 沒有欄位而剝掉」時回 dropped（有值才出現這個 key）。
+       * 跑步兩欄被剝掉就在 05 區塊下方提示；文案是常數（待批准）。
+       */
+      setDroppedRuns(
+        Array.isArray(res.dropped) &&
+          res.dropped.some((d) => d === "run_splits" || d === "avg_run_seconds")
+      );
 
       // 凍結文案 §5-5：完成訊息
       setSuccess("已提交，等待後台確認。");
@@ -478,13 +582,31 @@ export function ResultSubmitForm({
   }
 
   /** 把辨識到的值寫進表單（只寫不送出；使用者仍要自己按提交） */
-  function applyOcrValues(useFinish: boolean, useStations: boolean) {
+  function applyOcrValues(
+    useFinish: boolean,
+    useStations: boolean,
+    useRuns: boolean = true
+  ) {
     if (!ocr) return;
     if (useFinish && ocr.finishSeconds !== null) {
       setHh(Math.floor(ocr.finishSeconds / 3600));
       setMm(Math.floor((ocr.finishSeconds % 3600) / 60));
       setSs(ocr.finishSeconds % 60);
       setFieldErrors((prev) => ({ ...prev, finish_time: undefined }));
+    }
+    if (useRuns && ocr.runs.length > 0) {
+      // 允許部分填寫：有幾段填幾段（後端只驗每段範圍與合計）
+      setRunInput((prev) => {
+        const next = { ...prev };
+        ocr.runs.forEach((secs, idx) => {
+          const code = RUN_SPLIT_CODES[idx];
+          if (code) next[code] = formatStationTime(secs);
+        });
+        return next;
+      });
+      if (ocr.avgRun !== null) setAvgRunInput(formatStationTime(ocr.avgRun));
+      setRunOpen(true);
+      setFieldErrors((prev) => ({ ...prev, run_splits: undefined }));
     }
     if (useStations && Object.keys(ocr.stations).length > 0) {
       setStationInput((prev) => {
@@ -519,10 +641,11 @@ export function ResultSubmitForm({
       setOcr(result);
       setOcrUseFinish(result.finishSeconds !== null);
       setOcrUseStations(Object.keys(result.stations).length > 0);
+      setOcrUseRuns(result.runs.length > 0);
       setOcrPhase(result.status === "ok" ? "done" : "confirm");
       // 交叉驗證通過就即時填入；needs-confirm 只填完賽時間，分段留給人工
-      if (result.status === "ok") applyOcrValues(true, true);
-      else if (result.finishSeconds !== null) applyOcrValues(true, false);
+      if (result.status === "ok") applyOcrValues(true, true, true);
+      else if (result.finishSeconds !== null) applyOcrValues(true, false, false);
     } catch (e) {
       console.warn("[ocr] 失敗", e);
       setOcrPhase("fail");
@@ -542,6 +665,9 @@ export function ResultSubmitForm({
     setNote("");
     setStationInput({});
     setStationOpen(false);
+    setRunInput({});
+    setAvgRunInput("");
+    setRunOpen(false);
     setPreview(null);
     setFileName("");
     setSelectedFile(null);
@@ -960,13 +1086,141 @@ export function ResultSubmitForm({
         </div>
       )}
 
+
+      {/* ===== 05 跑步分段（選填，2026-12-01）：Avg Run ＋ Run 1–8 =====
+          與 04 8 站同一套摺疊樣式與解析（parseStationTime / formatStationTime），
+          桌面兩欄、手機單欄；未填完全不影響提交。 */}
+      <div id={anchorId("run_splits")} className={BLOCK_CLASS}>
+        <button
+          type="button"
+          onClick={() => setRunOpen((v) => !v)}
+          aria-expanded={runOpen}
+          aria-controls="run-splits-panel"
+          className="flex w-full min-h-11 items-center justify-between gap-3 text-left transition hover:opacity-90"
+        >
+          <span className="flex min-w-0 items-start gap-2">
+            <StepNo n="05" />
+            <span className="min-w-0">
+              <span className="block break-words text-sm font-bold text-white/85">
+                {runState.count > 0
+                  ? `跑步分段：已填 ${runState.count} / 8`
+                  : "跑步分段（選填）"}
+              </span>
+              {runState.count === 0 && (
+                <span className="mt-0.5 block break-words text-xs text-white/50">
+                  未填（可留空，管理員可補）
+                </span>
+              )}
+            </span>
+          </span>
+          <ChevronDown
+            size={18}
+            aria-hidden
+            className={`flex-none text-white/50 transition-transform ${runOpen ? "rotate-180" : ""}`}
+          />
+        </button>
+
+        {runOpen && (
+          <div id="run-splits-panel" className="mt-3 grid gap-2 sm:grid-cols-2">
+            {/* Avg Run：跨兩欄，放在 8 段之前 */}
+            <div className="flex min-w-0 items-center gap-2 border border-[var(--line-fine)] bg-black/20 px-2 py-1.5 sm:col-span-2">
+              <span aria-hidden className="tnum w-5 flex-none text-[11px] font-bold text-white/35">
+                00
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block break-words text-[13px] font-semibold leading-snug text-white/85">
+                  Avg Run
+                </span>
+                <span className="block break-words text-[11px] leading-snug text-white/45">
+                  平均跑段
+                </span>
+              </span>
+              <label className="sr-only" htmlFor="avg-run">
+                Avg Run（平均跑段）時間
+              </label>
+              <input
+                id="avg-run"
+                name="avg-run"
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
+                value={avgRunInput}
+                onChange={(e) => setAvgRunInput(e.target.value)}
+                onBlur={() => {
+                  const parsed = parseStationTime(avgRunInput);
+                  if (parsed.state !== "ok") return;
+                  if (parsed.seconds < RUN_MIN_SECONDS || parsed.seconds > RUN_MAX_SECONDS) return;
+                  setAvgRunInput(formatStationTime(parsed.seconds));
+                }}
+                placeholder="4:15/255"
+                className="field tnum h-11 w-[86px] flex-none px-2 text-center text-sm"
+              />
+            </div>
+
+            {RUN_SPLIT_CODES.map((code, i) => {
+              const label = RUN_SPLIT_LABELS[code];
+              return (
+                <div
+                  key={code}
+                  className="flex min-w-0 items-center gap-2 border border-[var(--line-fine)] bg-black/20 px-2 py-1.5"
+                >
+                  <span aria-hidden className="tnum w-5 flex-none text-[11px] font-bold text-white/35">
+                    {String(i + 1).padStart(2, "0")}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block break-words text-[13px] font-semibold leading-snug text-white/85">
+                      {label?.en ?? code}
+                    </span>
+                    <span className="block break-words text-[11px] leading-snug text-white/45">
+                      {label?.zh ?? ""}
+                    </span>
+                  </span>
+                  <label className="sr-only" htmlFor={`run-${code}`}>
+                    {label?.en ?? code} 時間
+                  </label>
+                  <input
+                    id={`run-${code}`}
+                    name={`run-${code}`}
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={runInput[code] ?? ""}
+                    onChange={(e) =>
+                      setRunInput((prev) => ({ ...prev, [code]: e.target.value }))
+                    }
+                    onBlur={() => normalizeRunField(code)}
+                    placeholder="4:15/255"
+                    className="field tnum h-11 w-[86px] flex-none px-2 text-center text-sm"
+                  />
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* 最快：只在 8/8 齊全時顯示（只填 3 段說「最快」會誤導） */}
+        {runState.count === RUN_SPLIT_CODES.length && runState.fastest && (
+          <p className="mt-2 text-xs text-white/60">
+            最快：{RUN_SPLIT_LABELS[runState.fastest.code]?.en ?? runState.fastest.code}
+            （{formatRunTime(runState.fastest.seconds)}）
+          </p>
+        )}
+
+        <FieldError message={fieldErrors.run_splits} id="err-run_splits" />
+
+        {/* 後端回報「DB 還沒有跑步欄位」時提示（文案常數，待批准） */}
+        {droppedRuns && (
+          <p className="mt-1.5 text-xs text-amber-300/80">{DROPPED_RUNS_HINT}</p>
+        )}
+      </div>
+
       {/* ===== 06 截圖＋備註（同 /run 的選圖 → 預覽 → 壓縮上傳） =====
           編號跟著「實際渲染的區塊」走：單人組沒有隊伍區塊，截圖就是 05，
           否則畫面會出現 01／02／03／04／06 跳號，看起來像漏了一個必填區塊。 */}
       <div className={`${BLOCK_CLASS} space-y-5`}>
         <div id={anchorId("image_path")}>
           <label className={LABEL_CLASS} htmlFor="result-screenshot">
-            <StepNo n={isTeam ? "06" : "05"} />
+            <StepNo n={isTeam ? "07" : "06"} />
             <span className="min-w-0 break-words">完賽證明截圖</span>
           </label>
 
@@ -1160,7 +1414,32 @@ export function ResultSubmitForm({
                       8 段跑步＝
                       {ocr.runs.length === 0
                         ? "—"
-                        : ocr.runs.map((v, i) => `Run ${i + 1} ${formatStationTime(v)}`).join("・")}
+                        : ocr.runs
+                            .map(
+                              (v, i) =>
+                                `${RUN_SPLIT_LABELS[RUN_SPLIT_CODES[i]]?.en ?? `Run ${i + 1}`} ${formatRunTime(v)}`
+                            )
+                            .join("・")}
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setOcrUseRuns((v) => !v)}
+                        aria-pressed={ocrUseRuns}
+                        className={`clip-slab min-h-9 border px-2.5 text-[11px] ${ocrUseRuns ? "border-cobalt bg-cobalt/20 text-white" : "border-white/20 text-white/60"}`}
+                      >
+                        採用
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRunOpen(true);
+                          document.getElementById("run-splits-panel")?.scrollIntoView({ block: "center" });
+                        }}
+                        className="clip-slab min-h-9 border border-white/20 px-2.5 text-[11px] text-white/70"
+                      >
+                        修改
+                      </button>
                     </span>
                   </li>
                 </ul>
@@ -1168,7 +1447,7 @@ export function ResultSubmitForm({
                 <div className="mt-3 flex flex-wrap gap-2">
                   <button
                     type="button"
-                    onClick={() => applyOcrValues(ocrUseFinish, ocrUseStations)}
+                    onClick={() => applyOcrValues(ocrUseFinish, ocrUseStations, ocrUseRuns)}
                     className="clip-slab inline-flex min-h-10 items-center border border-cobalt/55 bg-cobalt/15 px-3 text-xs font-semibold text-white/85"
                   >
                     套用
@@ -1339,3 +1618,9 @@ function FieldError({ message, id }: { message?: string; id: string }) {
     </p>
   );
 }
+
+/**
+ * 05 區塊的「後端把跑步欄位剝掉」提示。
+ * 文案由 team-lead 指定方向、尚未逐字批准，先做成常數方便一次改。
+ */
+const DROPPED_RUNS_HINT = "跑步分段暫未開放儲存（資料庫尚未更新）";

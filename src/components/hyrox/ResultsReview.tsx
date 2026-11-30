@@ -35,6 +35,14 @@ import { AdminError, AdminModal, AdminNotice } from "@/components/admin/ui";
 import { patchHyrox, postHyrox, type HyroxApiResult } from "@/components/hyrox/api";
 import { formatDate } from "@/lib/utils";
 import {
+  RUN_SPLIT_CODES,
+  RUN_SPLIT_LABELS,
+  countFilledRuns,
+  formatRunTime,
+  normalizeAvgRun,
+  normalizeRunSplits,
+} from "@/lib/hyrox-runs";
+import {
   HYROX_STATIONS,
   countFilledStations,
   formatStationTime,
@@ -61,6 +69,10 @@ export interface AdminResultRow {
   proof_url: string;
   /** 8 站分段（選填）：{ code: seconds }；未填或 migration 未貼時為 null */
   station_splits?: Record<string, number> | null;
+  /** 8 段跑步（選填）：{ run1…run8: 秒 }；未填或欄位未建時為 null */
+  run_splits?: Record<string, number> | null;
+  /** Avg Run（秒） */
+  avg_run_seconds?: number | null;
 }
 
 type StatusFilter = "pending" | "approved" | "rejected";
@@ -158,6 +170,13 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
   const [stationSaving, setStationSaving] = useState(false);
   const [stationError, setStationError] = useState<string | null>(null);
 
+  /* 05 跑步分段（2026-12-01）：與 8 站同一套展開式編輯，一次只開一列 */
+  const [runOpenId, setRunOpenId] = useState<string | null>(null);
+  const [runDraft, setRunDraft] = useState<Record<string, string>>({});
+  const [avgDraft, setAvgDraft] = useState("");
+  const [runSaving, setRunSaving] = useState(false);
+  const [runError, setRunError] = useState<string | null>(null);
+
   /** 展開某一列的分段輸入（把已存的秒數轉成 4:21 回填） */
   function openStation(row: AdminResultRow) {
     const draft: Record<string, string> = {};
@@ -210,6 +229,88 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
       prev.map((r) => (r.id === row.id ? { ...r, station_splits: res.station_splits ?? null } : r))
     );
     setStationOpenId(null);
+    setNotice(res.message ?? "已儲存。");
+  }
+
+  /** 展開某一列的跑步分段（秒數 → 4:15） */
+  function openRun(row: AdminResultRow) {
+    const draft: Record<string, string> = {};
+    for (const code of RUN_SPLIT_CODES) {
+      const secs = row.run_splits?.[code];
+      draft[code] = typeof secs === "number" ? formatRunTime(secs) : "";
+    }
+    setRunDraft(draft);
+    setAvgDraft(
+      typeof row.avg_run_seconds === "number" ? formatRunTime(row.avg_run_seconds) : ""
+    );
+    setRunError(null);
+    setRunOpenId(row.id);
+  }
+
+  /** 存檔：PATCH /api/admin/hyrox/results（run_splits + avg_run_seconds） */
+  async function saveRun(row: AdminResultRow) {
+    const secs: Record<string, number> = {};
+    for (const code of RUN_SPLIT_CODES) {
+      const parsed = parseStationTime(runDraft[code] ?? "");
+      if (parsed.state === "ok") secs[code] = parsed.seconds;
+      else if (parsed.state === "invalid") {
+        setRunError("跑步段必須是整數秒（例：4:15 或 255）。");
+        return;
+      }
+    }
+    const splits = normalizeRunSplits(
+      Object.keys(secs).length > 0 ? secs : null,
+      row.finish_seconds
+    );
+    if (!splits.ok) {
+      setRunError(splits.error);
+      return;
+    }
+    let avg: number | null = null;
+    if (avgDraft.trim() !== "") {
+      const parsedAvg = parseStationTime(avgDraft);
+      if (parsedAvg.state !== "ok") {
+        setRunError("平均跑段格式錯誤：請填 4:15 或 255。");
+        return;
+      }
+      const a = normalizeAvgRun(parsedAvg.seconds);
+      if (!a.ok) {
+        setRunError(a.error);
+        return;
+      }
+      avg = a.value;
+    }
+
+    setRunSaving(true);
+    setRunError(null);
+    const res = await patchHyrox<{
+      message?: string;
+      run_splits?: Record<string, number> | null;
+      avg_run_seconds?: number | null;
+      dropped?: string[];
+    }>("/api/admin/hyrox/results", {
+      id: row.id,
+      run_splits: splits.value,
+      avg_run_seconds: avg,
+    });
+    setRunSaving(false);
+    if (!res.ok) {
+      setRunError(res.error);
+      return;
+    }
+    setRows((prev) =>
+      prev.map((r) =>
+        r.id === row.id
+          ? {
+              ...r,
+              run_splits: res.run_splits ?? splits.value,
+              avg_run_seconds:
+                res.avg_run_seconds !== undefined ? res.avg_run_seconds : avg,
+            }
+          : r
+      )
+    );
+    setRunOpenId(null);
     setNotice(res.message ?? "已儲存。");
   }
 
@@ -453,6 +554,8 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
             const near = i > 0 && isNear(rows[i - 1], row);
             const stationCount = countFilledStations(row.station_splits);
             const stationEditing = stationOpenId === row.id;
+            const runCount = countFilledRuns(row.run_splits);
+            const runEditing = runOpenId === row.id;
             return (
               <li key={row.id} className="card-dark p-4">
                 <div className="flex flex-col gap-4 md:flex-row">
@@ -629,6 +732,153 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
                       </p>
                     )}
                   </div>
+
+                    {/* 05 跑步分段：顯示「跑步分段 N / 8」與最快段，點開可補填／修正 */}
+                    <div className="mt-1 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => (runEditing ? setRunOpenId(null) : openRun(row))}
+                        aria-expanded={runEditing}
+                        className="inline-flex min-h-11 items-center gap-1.5 text-xs font-semibold text-white/70 transition hover:text-white"
+                      >
+                        <ChevronDown
+                          size={14}
+                          aria-hidden
+                          className={`transition-transform ${runEditing ? "rotate-180" : ""}`}
+                        />
+                        {runCount > 0 ? `跑步分段 ${runCount} / 8` : "跑步分段未填"}
+                      </button>
+
+                      {!runEditing && runCount > 0 && (
+                        <ul className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] leading-relaxed text-white/55">
+                          {RUN_SPLIT_CODES.filter((c) => row.run_splits?.[c]).map((c) => (
+                            <li key={c} className="min-w-0">
+                              <span className="text-white/40">
+                                {RUN_SPLIT_LABELS[c]?.en ?? c}
+                              </span>{" "}
+                              <span className="tnum font-bold text-white/80">
+                                {formatRunTime(row.run_splits?.[c] ?? 0)}
+                              </span>
+                            </li>
+                          ))}
+                          {typeof row.avg_run_seconds === "number" && (
+                            <li className="min-w-0">
+                              <span className="text-white/40">Avg Run</span>{" "}
+                              <span className="tnum font-bold text-white/80">
+                                {formatRunTime(row.avg_run_seconds)}
+                              </span>
+                            </li>
+                          )}
+                        </ul>
+                      )}
+
+                      {runEditing && (
+                        <div className="mt-2 space-y-2 border border-[var(--line-fine)] bg-black/20 p-2.5">
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            <div className="flex min-w-0 items-center gap-2 sm:col-span-2">
+                              <span className="min-w-0 flex-1">
+                                <span className="block break-words text-[12px] font-semibold leading-snug text-white/85">
+                                  Avg Run
+                                </span>
+                                <span className="block break-words text-[10px] leading-snug text-white/45">
+                                  平均跑段
+                                </span>
+                              </span>
+                              <label className="sr-only" htmlFor={`admin-avgrun-${row.id}`}>
+                                Avg Run 時間
+                              </label>
+                              <input
+                                id={`admin-avgrun-${row.id}`}
+                                type="text"
+                                inputMode="numeric"
+                                autoComplete="off"
+                                value={avgDraft}
+                                onChange={(e) => setAvgDraft(e.target.value)}
+                                onBlur={() => {
+                                  const parsed = parseStationTime(avgDraft);
+                                  if (parsed.state === "ok") {
+                                    setAvgDraft(formatRunTime(parsed.seconds));
+                                  }
+                                }}
+                                className="field tnum h-9 w-[86px] flex-none px-2 text-center text-xs"
+                              />
+                            </div>
+
+                            {RUN_SPLIT_CODES.map((code) => (
+                              <div key={code} className="flex min-w-0 items-center gap-2">
+                                <span className="min-w-0 flex-1">
+                                  <span className="block break-words text-[12px] font-semibold leading-snug text-white/85">
+                                    {RUN_SPLIT_LABELS[code]?.en ?? code}
+                                  </span>
+                                  <span className="block break-words text-[10px] leading-snug text-white/45">
+                                    {RUN_SPLIT_LABELS[code]?.zh ?? ""}
+                                  </span>
+                                </span>
+                                <label className="sr-only" htmlFor={`admin-run-${row.id}-${code}`}>
+                                  {RUN_SPLIT_LABELS[code]?.en ?? code} 時間
+                                </label>
+                                <input
+                                  id={`admin-run-${row.id}-${code}`}
+                                  type="text"
+                                  inputMode="numeric"
+                                  autoComplete="off"
+                                  value={runDraft[code] ?? ""}
+                                  onChange={(e) =>
+                                    setRunDraft((prev) => ({ ...prev, [code]: e.target.value }))
+                                  }
+                                  onBlur={() => {
+                                    const parsed = parseStationTime(runDraft[code] ?? "");
+                                    if (parsed.state === "ok") {
+                                      setRunDraft((prev) => ({
+                                        ...prev,
+                                        [code]: formatRunTime(parsed.seconds),
+                                      }));
+                                    }
+                                  }}
+                                  className="field tnum h-9 w-[86px] flex-none px-2 text-center text-xs"
+                                />
+                              </div>
+                            ))}
+                          </div>
+
+                          {runCount === RUN_SPLIT_CODES.length && (() => {
+                            const entries = RUN_SPLIT_CODES
+                              .map((c) => ({ c, v: row.run_splits?.[c] }))
+                              .filter((x): x is { c: string; v: number } => typeof x.v === "number");
+                            if (entries.length !== RUN_SPLIT_CODES.length) return null;
+                            const fastest = entries.reduce((a, b) => (b.v < a.v ? b : a));
+                            return (
+                              <p className="text-[11px] text-white/55">
+                                最快：{RUN_SPLIT_LABELS[fastest.c]?.en ?? fastest.c}
+                                （{formatRunTime(fastest.v)}）
+                              </p>
+                            );
+                          })()}
+
+                          {runError && <AdminError message={runError} />}
+
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void saveRun(row)}
+                              disabled={runSaving}
+                              className="btn-base btn-cobalt min-h-9 px-3 text-xs disabled:opacity-60"
+                            >
+                              {runSaving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+                              儲存變更
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setRunOpenId(null)}
+                              disabled={runSaving}
+                              className="btn-base btn-ghost min-h-9 px-3 text-xs disabled:opacity-60"
+                            >
+                              取消
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
 
                   {/* 動作：核可／拒絕只對 pending；刪除對任何狀態都可（誤提交要清得掉） */}
                   <div className="flex flex-none flex-wrap items-center gap-2 md:flex-col md:items-stretch">
