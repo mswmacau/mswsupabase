@@ -125,19 +125,7 @@ async function fetchList(
  * src/app/admin/review/tabs/hyrox-results.tsx 有明確傳
  * `access.review === "full"`。
  */
-export function ResultsReview({
-  canExport = false,
-  /**
-   * 能不能刪除成績（2026-12-01）。
-   * 預設 **true**：只有 /admin/review?tab=hyrox-results 會明確傳
-   * `access.review === "full"`；其他呼叫端不受影響。
-   * false 時整顆按鈕不渲染（不是 disabled），對話框也沒有入口。
-   */
-  canDelete = true,
-}: {
-  canExport?: boolean;
-  canDelete?: boolean;
-}) {
+export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
   const router = useRouter();
 
   const [status, setStatus] = useState<StatusFilter>("pending");
@@ -673,19 +661,17 @@ export function ResultsReview({
                       </button>
                       </>
                     )}
-                    {canDelete && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDeleteTarget(row);
-                          setDeleteError(null);
-                        }}
-                        disabled={busyId === row.id || deleteUnavailable}
-                        className="btn-base btn-ghost min-h-11 flex-1 px-4 py-2 text-sm text-vital disabled:opacity-60"
-                      >
-                        <Trash2 size={15} /> 刪除
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeleteTarget(row);
+                        setDeleteError(null);
+                      }}
+                      disabled={busyId === row.id || deleteUnavailable}
+                      className="btn-base btn-ghost min-h-11 flex-1 px-4 py-2 text-sm text-vital disabled:opacity-60"
+                    >
+                      <Trash2 size={15} /> 刪除
+                    </button>
                   </div>
                 </div>
               </li>
@@ -727,7 +713,7 @@ export function ResultsReview({
 
       {/* 拒絕原因（§5-11 凍結文案欄位名） */}
       {/* 刪除確認（凍結文案；未按「確認刪除」前不會發出任何請求） */}
-      {canDelete && deleteTarget && (
+      {deleteTarget && (
         <AdminModal
           title="刪除此筆成績？"
           description="刪除後無法復原；截圖若沒有其他紀錄引用，會一併移除。"
