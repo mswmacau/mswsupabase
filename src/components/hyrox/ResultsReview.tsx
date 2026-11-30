@@ -67,6 +67,8 @@ export interface AdminResultRow {
   admin_note: string | null;
   created_at: string;
   proof_url: string;
+  /** 第二張圖（項目時間證明）的 signed URL；DB 未貼欄位時為 undefined */
+  split_proof_url?: string | null;
   /** 8 站分段（選填）：{ code: seconds }；未填或 migration 未貼時為 null */
   station_splits?: Record<string, number> | null;
   /** 8 段跑步（選填）：{ run1…run8: 秒 }；未填或欄位未建時為 null */
@@ -576,6 +578,29 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
                       className="h-24 w-full object-contain md:h-20"
                     />
                   </button>
+
+                  {/* 第二張圖：項目時間證明（有才顯示，不放假圖） */}
+                  {row.split_proof_url && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setLightbox({
+                          url: row.split_proof_url as string,
+                          label: `${row.display_name ?? "會員"} 的項目時間截圖`,
+                        })
+                      }
+                      className="slab group relative min-h-11 w-full flex-none overflow-hidden border border-white/15 bg-black/40 md:w-32"
+                      aria-label="查看項目時間截圖大圖"
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={row.split_proof_url}
+                        alt={`${row.display_name ?? "會員"}的項目時間截圖`}
+                        loading="lazy"
+                        className="h-24 w-full object-contain md:h-20"
+                      />
+                    </button>
+                  )}
 
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
