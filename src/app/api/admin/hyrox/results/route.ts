@@ -27,12 +27,22 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { authorizeModule } from "@/lib/admin-guard";
 import { writeAuditLog } from "@/lib/audit";
 import { HYROX_RESULTS_TAG } from "@/lib/queries";
-import { hasHyroxRaces, hasHyroxStationSplits } from "@/lib/schema-probe";
+import {
+  hasHyroxRaces,
+  hasHyroxRunSplits,
+  hasHyroxStationSplits,
+} from "@/lib/schema-probe";
 import {
   countFilledStations,
   normalizeStationSplits,
   stationByCode,
 } from "@/lib/hyrox-stations";
+import {
+  countFilledRuns,
+  normalizeAvgRun,
+  normalizeRunSplits,
+  RUN_SPLIT_CODES,
+} from "@/lib/hyrox-runs";
 import {
   isUuid,
   jsonBadJson,
@@ -84,6 +94,9 @@ type RawRow = {
   station_splits?: unknown;
   /** 賽事主檔參照（migration-20261129-races.sql 未貼時不存在 → undefined） */
   race_id?: string | null;
+  /** 跑步分段（migration-20261130-run-splits.sql 未貼時不存在 → undefined） */
+  run_splits?: unknown;
+  avg_run_seconds?: number | null;
   profile: { display_name: string | null } | null;
   division: { label: string } | null;
 };
@@ -94,7 +107,18 @@ type RawRow = {
  * finish_seconds 走不了（改了要重算合計），把可寫欄位收斂成一個，
  * 就不會出現「多帶一個 status 就自己核可自己」的越權面。
  */
-const PATCHABLE = ["station_splits"] as const;
+const PATCHABLE = ["station_splits", "run_splits", "avg_run_seconds"] as const;
+
+/** 跑步分段：把 DB 的 jsonb 收斂成 { run1: seconds, … } | null（形狀異常一律當未填） */
+function readRuns(raw: unknown): Record<string, number> | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const out: Record<string, number> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!RUN_SPLIT_CODES.includes(key)) continue;
+    if (typeof value === "number" && Number.isFinite(value)) out[key] = value;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
 
 /** 把 DB 的 jsonb 收斂成 { code: seconds } | null（形狀異常一律當未填） */
 function readSplits(raw: unknown): Record<string, number> | null {
@@ -340,6 +364,8 @@ export async function GET(request: Request) {
     const supportsSplits = await hasHyroxStationSplits();
     // 賽事參照：races 表不存在時不要選 race_id（PostgREST 會整支 42703）
     const supportsRace = await hasHyroxRaces();
+    // 跑步分段：沒有公開檢視可當代理，用管理員自己的 client 探（見 schema-probe 說明）
+    const supportsRuns = await hasHyroxRunSplits(supabase);
 
     let columns =
       "id,division_code,race_name,race_date,finish_seconds,team_name," +
@@ -348,6 +374,7 @@ export async function GET(request: Request) {
       "division:hyrox_divisions(label)";
     if (supportsSplits) columns += ",station_splits";
     if (supportsRace) columns += ",race_id";
+    if (supportsRuns) columns += ",run_splits,avg_run_seconds";
 
     let query = supabase
       .from("hyrox_results")
@@ -413,6 +440,12 @@ export async function GET(request: Request) {
       created_at: r.created_at,
       // 未貼 migration 時恆為 null（前台一律顯示「未關聯」，不會出現 undefined）
       race_id: r.race_id ?? null,
+      // 未貼 migration 時恆為 null（前台顯示「未填」）
+      run_splits: supportsRuns ? readRuns(r.run_splits) : null,
+      avg_run_seconds:
+        supportsRuns && typeof r.avg_run_seconds === "number"
+          ? Number(r.avg_run_seconds)
+          : null,
       // 未貼 migration 時恆為 null（前台一律顯示「未填」，不會出現 undefined）
       station_splits: readSplits(r.station_splits),
       proof_url: r.image_path ? (urlMap.get(r.image_path) ?? null) : null,
@@ -444,7 +477,7 @@ export async function PATCH(request: Request) {
     const body = await readJson(request);
     if (!body) return jsonBadJson();
 
-    // 白名單先過：body 內只准 id 與 station_splits
+    // 白名單先過：body 內只准 id 與這三個分段欄位
     for (const key of Object.keys(body)) {
       if (key === "id") continue;
       if (!(PATCHABLE as readonly string[]).includes(key)) {
@@ -456,13 +489,27 @@ export async function PATCH(request: Request) {
     if (!id) return jsonValidation({ id: "缺少提交編號。" });
     if (!isUuid(id)) return jsonValidation({ id: "編號格式錯誤。" });
 
-    if (!("station_splits" in body)) {
-      return jsonValidation({ station_splits: "沒有要修改的內容。" });
+    const hasStation = "station_splits" in body;
+    const hasRuns = "run_splits" in body;
+    const hasAvg = "avg_run_seconds" in body;
+
+    if (!hasStation && !hasRuns && !hasAvg) {
+      return jsonValidation(
+        {},
+        "沒有要修改的內容（可改 station_splits、run_splits 或 avg_run_seconds）。"
+      );
     }
 
-    // 欄位還沒建：明確告知，不要讓管理員以為存進去了
-    if (!(await hasHyroxStationSplits())) {
+    /* --- 欄位存在性：未貼 migration 時明確告知，不要讓管理員以為存進去了 --- */
+    if (hasStation && !(await hasHyroxStationSplits())) {
       return jsonErr("8 站分段尚未開放，請稍後再試。", "SCHEMA_OUTDATED", 400);
+    }
+    if ((hasRuns || hasAvg) && !(await hasHyroxRunSplits(supabase))) {
+      return jsonErr(
+        "跑步分段尚未開放，請先執行 supabase/migration-20261130-run-splits.sql。",
+        "SCHEMA_OUTDATED",
+        400
+      );
     }
 
     /* --- 讀現況（合計上限要用真的 finish_seconds；稽核摘要要姓名／類別）--- */
@@ -492,21 +539,55 @@ export async function PATCH(request: Request) {
     };
 
     const finishSeconds = Number(current.finish_seconds ?? 0);
-    const splits = normalizeStationSplits(body.station_splits, finishSeconds);
-    if (!splits.ok) {
-      return jsonValidation({ station_splits: splits.error });
+
+    const patch: Record<string, unknown> = {};
+    const auditParts: string[] = [];
+    let stationFilled = 0;
+    let runsFilled = 0;
+
+    if (hasStation) {
+      const splits = normalizeStationSplits(body.station_splits, finishSeconds);
+      if (!splits.ok) {
+        return jsonValidation({ station_splits: splits.error });
+      }
+      patch.station_splits = splits.value;
+      stationFilled = countFilledStations(splits.value);
+      auditParts.push(`項目時間（${stationFilled}/8 站）`);
+    }
+
+    if (hasRuns) {
+      const runs = normalizeRunSplits(body.run_splits, finishSeconds);
+      if (!runs.ok) {
+        return jsonValidation({ run_splits: runs.error });
+      }
+      patch.run_splits = runs.value;
+      runsFilled = countFilledRuns(runs.value);
+      auditParts.push(`跑步分段（${runsFilled}/8）`);
+    }
+
+    if (hasAvg) {
+      const avg = normalizeAvgRun(body.avg_run_seconds);
+      if (!avg.ok) {
+        return jsonValidation({ avg_run_seconds: avg.error });
+      }
+      patch.avg_run_seconds = avg.value;
+      auditParts.push("平均跑段");
     }
 
     /* --- 寫入（RLS：results_admin_update 只放行管理員）--- */
     const { error: updateErr } = await supabase
       .from("hyrox_results")
-      .update({ station_splits: splits.value })
+      .update(patch)
       .eq("id", id);
 
     if (updateErr) {
       // 觸發器的 P0001（合計／白名單）是可讀的業務錯誤，原樣回 400
       if (updateErr.code === "P0001") {
-        return jsonErr(String(updateErr.message ?? "項目時間格式錯誤。"), "VALIDATION", 400);
+        return jsonErr(
+          String(updateErr.message ?? "分段格式錯誤。"),
+          "VALIDATION",
+          400
+        );
       }
       if (isSchemaMissing(updateErr)) return schemaOutdated();
       return jsonInternal("PATCH /api/admin/hyrox/results update", updateErr);
@@ -515,14 +596,13 @@ export async function PATCH(request: Request) {
     /* --- 稽核（best-effort；action 沿用既有的 'update'）--- */
     const displayName = current.profile?.display_name ?? "未取得";
     const divisionLabel = current.division?.label ?? current.division_code;
-    const filled = countFilledStations(splits.value);
 
     await writeAuditLog(
       supabase,
       actorId,
       "hyrox_results",
       "update",
-      `修改項目時間（${filled}/8 站）：${displayName} ${divisionLabel} ` +
+      `修改${auditParts.join("、")}：${displayName} ${divisionLabel} ` +
         `${finishLabel(finishSeconds)}（${current.race_name}）`
     );
 
@@ -533,7 +613,9 @@ export async function PATCH(request: Request) {
 
     return jsonOk({
       message: "已儲存。",
-      station_splits: splits.value,
+      ...(hasStation ? { station_splits: patch.station_splits } : {}),
+      ...(hasRuns ? { run_splits: patch.run_splits } : {}),
+      ...(hasAvg ? { avg_run_seconds: patch.avg_run_seconds } : {}),
     });
   } catch (err) {
     return jsonInternal("PATCH /api/admin/hyrox/results", err);

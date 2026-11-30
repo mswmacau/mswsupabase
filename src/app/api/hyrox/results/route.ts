@@ -29,8 +29,9 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { todayISO } from "@/lib/utils";
-import { hasHyroxRaces, hasHyroxStationSplits } from "@/lib/schema-probe";
+import { hasHyroxRaces, hasHyroxRunSplits, hasHyroxStationSplits } from "@/lib/schema-probe";
 import { normalizeStationSplits } from "@/lib/hyrox-stations";
+import { normalizeAvgRun, normalizeRunSplits } from "@/lib/hyrox-runs";
 import {
   isUuid,
   jsonBadJson,
@@ -232,6 +233,31 @@ export async function POST(request: Request) {
       }
     }
 
+    /*
+     * 跑步分段（OCR 預填用；2026-11-30 工單）
+     *   · avg_run_seconds：30–3600 整數，或 null
+     *   · run_splits：只收 run1…run8、整數 30–3600、合計 < 完賽時間
+     *   · 未知 key 明確回 400 並指出 key（不靜默丟棄）
+     *   · 兩個欄位都由 migration-20261130-run-splits.sql 建立；
+     *     未貼時下方寫入階段會整組剝掉（不影響提交）
+     */
+    let avgRunSeconds: number | null = null;
+    if (body.avg_run_seconds !== undefined && body.avg_run_seconds !== null) {
+      const avg = normalizeAvgRun(body.avg_run_seconds);
+      if (avg.ok) avgRunSeconds = avg.value;
+      else fields.avg_run_seconds = avg.error;
+    }
+
+    let runSplits: Record<string, number> | null = null;
+    if (body.run_splits !== undefined && body.run_splits !== null) {
+      const runs = normalizeRunSplits(
+        body.run_splits,
+        fields.finish_time ? null : finishSeconds
+      );
+      if (runs.ok) runSplits = runs.value;
+      else fields.run_splits = runs.error;
+    }
+
     // teammates：先驗形狀（陣列、每項都是 1–40 字的字串）；
     // 人數是否＝team_size−1 要等查到類別才能對
     let teammates: string[] = [];
@@ -371,6 +397,24 @@ export async function POST(request: Request) {
     }
 
     /*
+     * 跑步分段／平均跑段（migration-20261130-run-splits.sql）
+     * 探測方式與 station_splits 不同：跑步沒有對應的公開檢視可當代理，
+     * 而 anon 對底表沒有 SELECT（欄位存在時只會拿到 42501），所以改用
+     * 「呼叫者自己的 client + select(...).limit(0)」問真正的答案。
+     * 未貼時整組剝掉，會員照樣能提交（OCR 只是預填，少了它不影響成績）。
+     */
+    if (avgRunSeconds !== null || runSplits) {
+      if (await hasHyroxRunSplits(supabase)) {
+        if (avgRunSeconds !== null) insertRow.avg_run_seconds = avgRunSeconds;
+        if (runSplits) insertRow.run_splits = runSplits;
+      } else {
+        console.warn(
+          "[api/hyrox/results] run_splits／avg_run_seconds 欄位不存在（migration 未貼），本次提交不含跑步分段。"
+        );
+      }
+    }
+
+    /*
      * 賽事參照：race_id 欄位由 migration-20261129-races.sql 建立。
      * 上面已用 hasHyroxRaces() 確認「表在」，正常情況下欄位一定也在；
      * 但若 migration 中途失敗（表建了、欄位沒加），insert 會回 42703，
@@ -380,17 +424,28 @@ export async function POST(request: Request) {
 
     let { error: insertError } = await supabase.from("hyrox_results").insert(insertRow);
 
-    if (
-      insertError &&
-      String((insertError as { code?: unknown }).code ?? "") === "42703" &&
-      "race_id" in insertRow
-    ) {
-      console.warn(
-        "[api/hyrox/results] hyrox_results.race_id 欄位不存在，去掉 race_id 重試（賽事名仍保留自由文字）。"
-      );
-      delete insertRow.race_id;
-      const retry = await supabase.from("hyrox_results").insert(insertRow);
-      insertError = retry.error;
+    /*
+     * 42703 = 欄位不存在。探測是 best-effort（有快取、也可能與 DDL 有時序差），
+     * 這裡是最後一道保險：把所有「後加的選填欄位」剝掉重試一次。
+     * 只剝選填欄位，必填欄位（user_id／division_code／finish_seconds…）不動，
+     * 所以重試不可能掩蓋真正的資料錯誤。
+     */
+    if (insertError && String((insertError as { code?: unknown }).code ?? "") === "42703") {
+      const OPTIONAL_COLUMNS = [
+        "race_id",
+        "station_splits",
+        "run_splits",
+        "avg_run_seconds",
+      ];
+      const stripped = OPTIONAL_COLUMNS.filter((k) => k in insertRow);
+      if (stripped.length > 0) {
+        console.warn(
+          `[api/hyrox/results] 欄位不存在（${stripped.join("、")}），剝掉後重試一次。`
+        );
+        for (const k of stripped) delete insertRow[k];
+        const retry = await supabase.from("hyrox_results").insert(insertRow);
+        insertError = retry.error;
+      }
     }
 
     if (insertError) {
