@@ -997,7 +997,7 @@ export function ResultSubmitForm({
               </span>
               {stationState.count === 0 && (
                 <span className="mt-0.5 block break-words text-xs text-white/50">
-                  未填（可留空，管理員可補）
+                  未填（可留空）
                 </span>
               )}
             </span>
@@ -1047,12 +1047,18 @@ export function ResultSubmitForm({
                     setStationInput((prev) => ({ ...prev, [s.code]: e.target.value }))
                   }
                   onBlur={() => normalizeStationField(s.code)}
-                  placeholder="4:21/261"
+                  placeholder="4:21"
                   className="field tnum h-11 w-[86px] flex-none px-2 text-center text-sm"
                 />
               </div>
             ))}
           </div>
+        )}
+
+        {stationOpen && (
+          <p className="mt-2 text-xs leading-relaxed text-white/55">
+            格式：分:秒；也可直接填秒數（例：4:21 或 261）。
+          </p>
         )}
 
         <FieldError message={fieldErrors.station_splits} id="err-station_splits" />
@@ -1140,7 +1146,7 @@ export function ResultSubmitForm({
               </span>
               {runState.count === 0 && (
                 <span className="mt-0.5 block break-words text-xs text-white/50">
-                  未填（可留空，管理員可補）
+                  未填（可留空）
                 </span>
               )}
             </span>
@@ -1184,7 +1190,7 @@ export function ResultSubmitForm({
                   if (parsed.seconds < RUN_MIN_SECONDS || parsed.seconds > RUN_MAX_SECONDS) return;
                   setAvgRunInput(formatStationTime(parsed.seconds));
                 }}
-                placeholder="4:15/255"
+                placeholder="4:15"
                 className="field tnum h-11 w-[86px] flex-none px-2 text-center text-sm"
               />
             </div>
@@ -1221,13 +1227,19 @@ export function ResultSubmitForm({
                       setRunInput((prev) => ({ ...prev, [code]: e.target.value }))
                     }
                     onBlur={() => normalizeRunField(code)}
-                    placeholder="4:15/255"
+                    placeholder="4:15"
                     className="field tnum h-11 w-[86px] flex-none px-2 text-center text-sm"
                   />
                 </div>
               );
             })}
           </div>
+        )}
+
+        {runOpen && (
+          <p className="mt-2 text-xs leading-relaxed text-white/55">
+            格式：分:秒；也可直接填秒數（例：4:15 或 255）。
+          </p>
         )}
 
         {/* 最快：只在 8/8 齊全時顯示（只填 3 段說「最快」會誤導） */}
