@@ -61,7 +61,15 @@ export async function GET(request: NextRequest) {
   // 不可因為一次查詢錯誤把人卡在補填頁轉圈（同 src/proxy.ts 的既有取捨）。
   if (profileError) return redirectTo(next);
 
-  if (needsCompletion(profile as CompletionFields | null)) {
+  /*
+   * 忘記密碼（recovery）不要被「補填資料」攔走。
+   * 流程是：重設信 → /auth/callback?next=/auth/reset → 這裡換 session →
+   * 直接進重設頁。若中途因為 profile 不齊被轉去 /complete-profile，
+   * 使用者就永遠到不了輸入新密碼那一步（而且他還沒有新密碼可用）。
+   * 因此 next 指到 /auth/reset 時跳過補填判斷。
+   */
+  const isPasswordReset = next.startsWith("/auth/reset");
+  if (!isPasswordReset && needsCompletion(profile as CompletionFields | null)) {
     return redirectTo(
       `/complete-profile?next=${encodeURIComponent(next)}`
     );
