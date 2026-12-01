@@ -386,6 +386,7 @@ export function ResultSubmitForm({
   function pickRace(id: string) {
     setRaceId(id);
     const picked = races?.find((r) => r.id === id) ?? null;
+    // 「其他（自行輸入）」→ 清空交給使用者打；此時 race_id 不送
     setRaceName(picked ? picked.name : "");
     if (picked?.held_on) setRaceDate(picked.held_on);
     setFieldErrors((prev) => ({ ...prev, race_name: undefined }));
@@ -504,7 +505,7 @@ export function ResultSubmitForm({
         finish_time: `${pad2(hh)}:${pad2(mm)}:${pad2(ss)}`,
         race_name: raceName.trim(),
         // 有選賽事才會帶；舊後端忽略未知欄位，仍以 race_name 為準
-        race_id: raceId === "" ? null : raceId,
+        race_id: raceId === "" || raceId === "__manual__" ? null : raceId,
         race_date: raceDate,
         team_name: isTeam ? teamName.trim() : null,
         teammates: isTeam ? teammates.map((t) => t.trim()) : [],
@@ -935,7 +936,30 @@ export function ResultSubmitForm({
                       {r.name}
                     </option>
                   ))}
+                  {/* D：名單沒有這場賽事時可自行輸入（此時不送 race_id） */}
+                  <option value="__manual__">其他（自行輸入）</option>
                 </select>
+
+                {raceId === "__manual__" && (
+                  <>
+                    <label className="label mt-2" htmlFor="race_name_manual">
+                      自行輸入賽事名稱
+                    </label>
+                    <input
+                      id="race_name_manual"
+                      name="race_name_manual"
+                      type="text"
+                      value={raceName}
+                      onChange={(e) => setRaceName(e.target.value)}
+                      maxLength={80}
+                      required
+                      placeholder="例：2026 HYROX 廣州站"
+                      aria-invalid={!!fieldErrors.race_name}
+                      aria-describedby={fieldErrors.race_name ? "err-race_name" : undefined}
+                      className={`field min-h-11 ${fieldErrors.race_name ? "border-vital" : ""}`}
+                    />
+                  </>
+                )}
                 <p className="mt-1.5 text-xs text-white/60">
                   找不到你的賽事？請聯絡管理員
                 </p>
