@@ -454,13 +454,6 @@ export function ResultSubmitForm({
       }
     }
 
-    if (division && division.team_size > 1) {
-      if (teamName.trim().length < 1) errs.team_name = "這個類別需要填寫隊伍名稱。";
-      const need = division.team_size - 1;
-      const filled = teammates.filter((t) => t.trim().length >= 1 && t.trim().length <= 40);
-      if (filled.length !== need) errs.teammates = "隊友人數與所選類別不符，請檢查。";
-    }
-
     if (!selectedFile) errs.image_path = "請重新上傳完賽證明截圖。";
 
     return errs;
@@ -1061,67 +1054,6 @@ export function ResultSubmitForm({
         <FieldError message={fieldErrors.station_splits} id="err-station_splits" />
       </div>
 
-      {/* ===== 05 隊伍＋隊友：team_size>1 才渲染（§1.6 動態，條件不動） ===== */}
-      {isTeam && (
-        <div className={`${BLOCK_CLASS} space-y-5`}>
-          <div id={anchorId("team_name")}>
-            <label className={LABEL_CLASS} htmlFor="team_name">
-              <StepNo n="05" />
-              <span className="min-w-0 break-words">隊伍名稱</span>
-            </label>
-            <input
-              id="team_name"
-              name="team_name"
-              type="text"
-              value={teamName}
-              onChange={(e) => setTeamName(e.target.value)}
-              maxLength={60}
-              required
-              placeholder="例：MSW A 隊"
-              aria-invalid={!!fieldErrors.team_name}
-              aria-describedby={fieldErrors.team_name ? "err-team_name" : undefined}
-              className={`field min-h-11 ${fieldErrors.team_name ? "border-vital" : ""}`}
-            />
-            <FieldError message={fieldErrors.team_name} id="err-team_name" />
-          </div>
-
-          <div id={anchorId("teammates")}>
-            <p className={LABEL_CLASS} id="teammates-label">
-              <span className="min-w-0 break-words">隊友姓名</span>
-            </p>
-            <div role="group" aria-labelledby="teammates-label" className="mt-2 space-y-3">
-              {teammates.map((name, i) => (
-                <div key={`teammate-${i}`}>
-                  <label className="sr-only" htmlFor={`teammate-${i}`}>
-                    隊友 {i + 1}
-                  </label>
-                  <input
-                    id={`teammate-${i}`}
-                    name={`teammate-${i}`}
-                    type="text"
-                    value={name}
-                    onChange={(e) => {
-                      const next = [...teammates];
-                      next[i] = e.target.value;
-                      setTeammates(next);
-                    }}
-                    maxLength={40}
-                    placeholder={`隊友 ${i + 1} 姓名`}
-                    aria-invalid={!!fieldErrors.teammates}
-                    className={`field min-h-11 ${fieldErrors.teammates ? "border-vital" : ""}`}
-                  />
-                </div>
-              ))}
-            </div>
-            <FieldError message={fieldErrors.teammates} id="err-teammates" />
-            <p className="mt-1.5 text-xs text-white/60">
-              {division?.label}為 {teamSize} 人組別，請填 {teamSize - 1} 位隊友姓名。
-            </p>
-          </div>
-        </div>
-      )}
-
-
       {/* ===== 05 跑步分段（選填，2026-12-01）：Avg Run ＋ Run 1–8 =====
           與 04 8 站同一套摺疊樣式與解析（parseStationTime / formatStationTime），
           桌面兩欄、手機單欄；未填完全不影響提交。 */}
@@ -1620,6 +1552,62 @@ export function ResultSubmitForm({
             </button>
           )}
         </div>
+
+      {/* 隊伍＋隊友（team_size>1 才渲染）：站主指定搬到 06 截圖區塊內、
+          項目時間截圖之下；所有欄位一律選填，不再擋提交。 */}
+      {isTeam && (
+        <div className="mt-5 space-y-5 border-t border-[var(--line-fine)] pt-5">
+          <div id={anchorId("team_name")}>
+            <label className={LABEL_CLASS} htmlFor="team_name">
+              <span className="min-w-0 break-words">隊伍名稱</span>
+            </label>
+            <input
+              id="team_name"
+              name="team_name"
+              type="text"
+              value={teamName}
+              onChange={(e) => setTeamName(e.target.value)}
+              maxLength={60}
+              placeholder="例：MSW A 隊"
+              aria-invalid={!!fieldErrors.team_name}
+              aria-describedby={fieldErrors.team_name ? "err-team_name" : undefined}
+              className={`field min-h-11 ${fieldErrors.team_name ? "border-vital" : ""}`}
+            />
+            <FieldError message={fieldErrors.team_name} id="err-team_name" />
+          </div>
+
+          <div id={anchorId("teammates")}>
+            <p className={LABEL_CLASS} id="teammates-label">
+              <span className="min-w-0 break-words">隊友姓名</span>
+            </p>
+            <div role="group" aria-labelledby="teammates-label" className="mt-2 space-y-3">
+              {teammates.map((name, i) => (
+                <div key={`teammate-${i}`}>
+                  <label className="sr-only" htmlFor={`teammate-${i}`}>
+                    隊友 {i + 1}
+                  </label>
+                  <input
+                    id={`teammate-${i}`}
+                    name={`teammate-${i}`}
+                    type="text"
+                    value={name}
+                    onChange={(e) => {
+                      const next = [...teammates];
+                      next[i] = e.target.value;
+                      setTeammates(next);
+                    }}
+                    maxLength={40}
+                    placeholder={`隊友 ${i + 1} 姓名`}
+                    aria-invalid={!!fieldErrors.teammates}
+                    className={`field min-h-11 ${fieldErrors.teammates ? "border-vital" : ""}`}
+                  />
+                </div>
+              ))}
+            </div>
+            <FieldError message={fieldErrors.teammates} id="err-teammates" />
+          </div>
+        </div>
+      )}
 
       </div>
 
