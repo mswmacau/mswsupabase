@@ -232,7 +232,7 @@ export function AdminNav({
   access = FULL_ACCESS,
 }: {
   /**
-   * 「待審核」的總待處理數（四類相加）。
+   * 「待審核」的總待處理數（五類相加：跑步／簽到／兌換／賽事付款／HYROX 成績）。
    * null = 任一分項查詢失敗或未連接 DB → 顯示「—」。
    */
   pendingTotal?: number | null;

@@ -51,8 +51,13 @@ where id = (select id from auth.users where email = 'you@example.com');`}
    *
    * 為什麼在 layout 取：側欄每一頁都在，數字必須跨頁一致；若各自在頁面取，
    * 換頁時會出現「側欄 3、頁面 0」的錯位。
-   * 為什麼任一項是 null 就整體顯示「—」：四類相加只有在四類都確定時才有意義，
-   * 用已知的三項相加會少報（管理員會漏按）。null 的顯示規則見 AdminNav。
+   * 為什麼任一項是 null 就整體顯示「—」：五類相加只有在五類都確定時才有意義，
+   * 用已知的幾項相加會少報（管理員會漏按）。null 的顯示規則見 AdminNav。
+   *
+   * 【ISSUE-89】這裡原本只加四類，漏了「HYROX 完賽成績」，
+   * 但 /admin/review 的「共 N 件待處理」是五類相加 —— 兩處數字因此對不上。
+   * 側欄必須與審核中心用同一組來源、同一組類別，否則管理員會以為有件事不見了。
+   * （getAdminTodoCounts() 本身就是五類的唯一來源，這裡只是把它加總。）
    */
   /* 兩級管理員：13 模組權限（第二級會收窄；migration 未跑 → 全 full） */
   const access = await getAdminAccess();
@@ -63,6 +68,7 @@ where id = (select id from auth.users where email = 'you@example.com');`}
     todos.pendingCheckins,
     todos.pendingRedemptions,
     todos.pendingHyroxPayments,
+    todos.pendingHyroxResults,
   ];
   const pendingTotal = todoValues.every((v) => v !== null)
     ? (todoValues as number[]).reduce((sum, v) => sum + v, 0)
