@@ -36,6 +36,7 @@ import { todayISO } from "@/lib/utils";
 import { UPLOAD_LIMIT_HINT, uploadImageFile } from "@/lib/upload";
 import { ImgError } from "@/lib/image-compress";
 import { divisionEn } from "@/lib/hyrox-division-en";
+import { normalizeAgeGroup } from "@/lib/hyrox-age-group";
 import { createClient } from "@/lib/supabase/client";
 import type { OcrOutcome } from "@/lib/hyrox/ocr";
 import { FetchError, postJson, requestJson } from "@/lib/fetch-json";
@@ -96,6 +97,7 @@ type FieldKey =
   | "finish_time"
   | "race_name"
   | "race_date"
+  | "age_group"
   | "station_splits"
   | "run_splits"
   | "team_name"
@@ -107,6 +109,7 @@ const FIELD_ORDER: FieldKey[] = [
   "finish_time",
   "race_name",
   "race_date",
+  "age_group",
   "station_splits",
   "run_splits",
   "team_name",
@@ -182,6 +185,8 @@ export function ResultSubmitForm({
   const [ss, setSs] = useState(0);
   const [raceName, setRaceName] = useState("");
   const [raceDate, setRaceDate] = useState("");
+  /** 年齡組別（選填）：OCR 也會預填；格式 NN-NN，驗證走白客的 normalizeAgeGroup */
+  const [ageGroup, setAgeGroup] = useState("");
   /**
    * 賽事下拉（需求 2）。
    *  · `races === null` → 載入中（下拉 disabled）
@@ -456,6 +461,11 @@ export function ResultSubmitForm({
       }
     }
 
+    if (ageGroup.trim() !== "") {
+      const a = normalizeAgeGroup(ageGroup.trim());
+      if (!a.ok) errs.age_group = a.error;
+    }
+
     if (!selectedFile) errs.image_path = "請重新上傳完賽證明截圖。";
 
     return errs;
@@ -508,6 +518,7 @@ export function ResultSubmitForm({
         // 有選賽事才會帶；舊後端忽略未知欄位，仍以 race_name 為準
         race_id: raceId === "" || raceId === "__manual__" ? null : raceId,
         race_date: raceDate,
+        age_group: ageGroup.trim() === "" ? null : ageGroup.trim(),
         team_name: isTeam ? teamName.trim() : null,
         teammates: isTeam ? teammates.map((t) => t.trim()) : [],
         image_path: imagePath,
@@ -683,6 +694,7 @@ export function ResultSubmitForm({
     setSs(0);
     setRaceName("");
     setRaceDate("");
+    setAgeGroup("");
     setRaceId("");
     setTeamName("");
     setTeammates([]);
@@ -989,6 +1001,28 @@ export function ResultSubmitForm({
               className={`field min-h-11 ${fieldErrors.race_date ? "border-vital" : ""}`}
             />
             <FieldError message={fieldErrors.race_date} id="err-race_date" />
+          </div>
+
+          {/* 年齡組別（選填）：站主 2026-12-02 指定，格式 NN-NN */}
+          <div id={anchorId("age_group")}>
+            <label className={LABEL_CLASS} htmlFor="age_group">
+              <span className="min-w-0 break-words">年齡組別（選填）</span>
+            </label>
+            <input
+              id="age_group"
+              name="age_group"
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
+              value={ageGroup}
+              onChange={(e) => setAgeGroup(e.target.value)}
+              maxLength={5}
+              placeholder="35-39"
+              aria-invalid={!!fieldErrors.age_group}
+              aria-describedby={fieldErrors.age_group ? "err-age_group" : undefined}
+              className={`field min-h-11 ${fieldErrors.age_group ? "border-vital" : ""}`}
+            />
+            <FieldError message={fieldErrors.age_group} id="err-age_group" />
           </div>
         </div>
       </div>
