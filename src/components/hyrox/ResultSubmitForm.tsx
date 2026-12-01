@@ -547,9 +547,12 @@ export function ResultSubmitForm({
           res.dropped.some((d) => d === "run_splits" || d === "avg_run_seconds")
       );
 
-      // 凍結文案 §5-5：完成訊息
-      setSuccess("已提交，等待後台確認。");
+      /*
+       * 2026-12-02：提交表單已搬到 /hyrox/submit，成功後導回排行榜並帶 ?ok=1，
+       * 由排行榜頁顯示既有那句「已提交，等待後台確認。」（不在此頁新增文案）。
+       */
       resetForm();
+      router.push("/hyrox/results?ok=1");
       router.refresh();
     } catch (err) {
       /*

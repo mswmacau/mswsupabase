@@ -21,21 +21,15 @@
 
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ArrowRight, Clock3, LogIn, Medal, Trophy } from "lucide-react";
+import { Clock3, LogIn, Medal, Trophy } from "lucide-react";
 import { getCurrentProfile } from "@/lib/supabase/server";
 import {
   getHyroxDivisions,
   getHyroxResultsBoard,
   getHyroxStationLeaderboard,
-  getMyHyroxResults,
 } from "@/lib/queries";
-import { ResultSubmitForm } from "@/components/hyrox/ResultSubmitForm";
 import { StationBoard } from "@/components/hyrox/StationBoard";
 import { ChipScroller } from "@/components/hyrox/ChipScroller";
-import {
-  MyHyroxResults,
-  type MyResultRow,
-} from "@/components/hyrox/MyHyroxResults";
 // 純格式化函式：必須來自非 "use client" 模組，否則 server 呼叫會拋錯
 import { formatFinish } from "@/lib/hyrox-format";
 import { HYROX_STATIONS } from "@/lib/hyrox-stations";
@@ -53,11 +47,12 @@ export const metadata: Metadata = {
 export default async function HyroxResultsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ d?: string | string[]; s?: string | string[] }>;
+  searchParams: Promise<{ d?: string | string[]; s?: string | string[]; ok?: string | string[] }>;
 }) {
   const params = await searchParams;
   const dParam = Array.isArray(params.d) ? params.d[0] : params.d;
   const sParam = Array.isArray(params.s) ? params.s[0] : params.s;
+  const okParam = Array.isArray(params.ok) ? params.ok[0] : params.ok;
 
   const divisions = await getHyroxDivisions();
 
@@ -152,10 +147,6 @@ export default async function HyroxResultsPage({
     return d ? `/hyrox/results?d=${d}&s=${code}` : `/hyrox/results?s=${code}`;
   };
 
-  const mine: MyResultRow[] = profile
-    ? await getMyHyroxResults(profile.id)
-    : [];
-
   const podium = board.slice(0, 3);
   const rest = board.slice(3);
 
@@ -183,8 +174,31 @@ export default async function HyroxResultsPage({
           <p className="mt-5 max-w-xl break-words text-sm leading-relaxed text-white/65 md:text-base">
             同類別內時間最快者在前；成績經後台核對截圖後才會上榜。
           </p>
+
+          {/* 主 CTA（2026-12-02 拆頁）：放首屏，390 也要看得到；桌機靠左同一顆 */}
+          <div className="mt-6">
+            <Link
+              href={profile ? "/hyrox/submit" : "/login?next=/hyrox/submit"}
+              className="btn-base btn-vital btn-slab inline-flex min-h-12 w-full items-center justify-center gap-2 sm:w-auto sm:px-6"
+            >
+              {profile ? <Clock3 size={16} /> : <LogIn size={16} />}
+              {profile ? "提交完賽成績" : "登入後提交"}
+            </Link>
+          </div>
         </div>
       </section>
+
+      {/* 提交成功後的既有提示（?ok=1 → 表單已導回本頁） */}
+      {okParam === "1" && (
+        <div className="pub-pad container-msw pt-6">
+          <div
+            role="status"
+            className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200"
+          >
+            已提交，等待後台確認。
+          </div>
+        </div>
+      )}
 
       {/* ===== 類別 chips（橫向滑動；無 JS 也可切換的 ?d= 連結） ===== */}
       <section className="container-msw">
@@ -274,10 +288,10 @@ export default async function HyroxResultsPage({
         </ChipScroller>
       </section>
 
-      <div className="container-msw mt-8 grid gap-8 lg:grid-cols-3 lg:gap-10">
+      <div className="container-msw mt-8">
         {/* ===== 榜體（左 2/3） =====
             選了站別 → 站榜；否則 → 完賽榜（原本的內容一行不動） */}
-        <section className="min-w-0 lg:col-span-2">
+        <section className="min-w-0">
           {activeStation ? (
             <StationBoard
               station={activeStation}
@@ -390,70 +404,8 @@ export default async function HyroxResultsPage({
           )}
         </section>
 
-        {/* ===== 右 1/3：粘性卡（我的提交＋提交 CTA）；390 時順序堆疊 =====
-            已登入時這裡**不再重複列出提交清單**——清單已經在下方表單旁的粘性欄
-            （見 #submit 區的 lg:col-span-4）。同一頁出現兩份完全相同的清單是雜訊，
-            也讓「我的完賽提交」這個標題在同一頁出現兩次。這裡只留跳轉 CTA。 */}
-        <aside className="min-w-0 lg:sticky lg:top-24 lg:col-span-1 lg:self-start">
-          {profile ? (
-            <div className="card-dark p-6">
-              {/* §5-7 凍結文案（兩條皆為既有字串） */}
-              <h2 className="text-lg font-black tracking-tight">提交完賽成績</h2>
-              <a
-                href="#submit"
-                className="btn-base btn-vital btn-slab mt-5 min-h-11 w-full"
-              >
-                <Clock3 size={16} /> 提交我的完賽成績 <ArrowRight size={15} />
-              </a>
-            </div>
-          ) : (
-            <div className="card-dark p-6">
-              <h2 className="text-lg font-black tracking-tight">提交完賽成績</h2>
-              <p className="mt-2 break-words text-sm leading-relaxed text-white/65">
-                會員提交完賽截圖與成績，經後台確認後就會上榜。
-              </p>
-              <Link
-                href="/login?next=/hyrox/results"
-                className="btn-base btn-vital btn-slab mt-5 min-h-11 w-full"
-              >
-                <LogIn size={16} /> 登入後提交
-              </Link>
-            </div>
-          )}
-        </aside>
       </div>
 
-      {/* ===== 提交表提交表單（頁尾全寬；已登入才渲染） ===== */}
-      {profile && (
-        <section id="submit" className="pub-pad container-msw scroll-mt-24">
-          <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--line-hairline-strong)] pb-4">
-            <h2 className="text-2xl font-black tracking-tight md:text-3xl">
-              提交完賽成績
-            </h2>
-            <p className="text-xs text-white/50">
-              上傳完賽證明截圖，經後台核對後上榜
-            </p>
-          </div>
-          {/* 桌面 8／4：左表單、右「我的完賽提交」摘要（粘性）。
-              上方三欄 grid 維持 §1.6 決策不動；頁首那張 aside 已不列清單，
-              因此全頁只有這裡一份「我的完賽提交」——沒有重複內容，也沒有
-              重複的 DOM id（MyHyroxResults 本身不輸出任何 id）。 */}
-          <div className="mt-6 lg:grid lg:grid-cols-12 lg:gap-8">
-            <div className="min-w-0 lg:col-span-8">
-              <ResultSubmitForm divisions={divisions} />
-            </div>
-            <div className="mt-8 min-w-0 lg:col-span-4 lg:mt-0 lg:sticky lg:top-24 lg:self-start">
-              <div className="card-dark p-6">
-                {/* §5-7 凍結文案 */}
-                <h2 className="text-lg font-black tracking-tight">我的完賽提交</h2>
-                <div className="mt-4">
-                  <MyHyroxResults rows={mine} />
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-      )}
     </div>
   );
 }
