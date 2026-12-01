@@ -38,7 +38,8 @@ export default function ForgotPasswordPage() {
     setError(null);
     try {
       const { error: err } = await supabase.auth.resetPasswordForEmail(target, {
-        redirectTo: `${window.location.origin}/auth/reset`,
+        // 必須走 /auth/callback：PKCE 的 ?code= 要在 server route 換 session 並寫 cookie
+        redirectTo: `${window.location.origin}/auth/callback?next=/auth/reset`,
       });
       if (err) {
         setError(err.message || "寄送失敗，請稍後再試。");
@@ -78,7 +79,7 @@ export default function ForgotPasswordPage() {
           <div className="mt-6 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-4 text-sm text-emerald-200">
             <p className="flex items-start gap-2">
               <CheckCircle2 size={17} className="mt-0.5 shrink-0" />
-              <span className="min-w-0 flex-1">若此電郵已註冊，重設連結已寄出。</span>
+              <span className="min-w-0 flex-1">若這個電郵已註冊，我們已寄出重設信。</span>
             </p>
             <p className="mt-3 text-xs leading-relaxed text-emerald-200/70">
               沒收到？請檢查垃圾郵件，或稍後再試一次。

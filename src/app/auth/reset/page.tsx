@@ -160,12 +160,26 @@ export default function ResetPasswordPage() {
     try {
       const { error: updateError } = await supabase.auth.updateUser({ password });
       if (updateError) {
-        setFormError(
-          updateError.message?.trim() ||
-            "更新密碼失敗，連結可能已過期，請重新申請一次重設密碼。"
-        );
+        /*
+         * 常見失敗碼轉人話（其餘沿用 Supabase 原文或既有句子）：
+         *   same_password  新密碼與舊密碼相同
+         *   weak_password  太短／太簡單（Supabase 的密碼政策擋下）
+         */
+        const code = (updateError as { code?: string }).code ?? "";
+        if (code === "same_password") {
+          setFormError("新密碼不可與舊密碼相同。");
+        } else if (code === "weak_password") {
+          setFormError("新密碼太短或太簡單，請換一組至少 8 個字元的密碼。");
+        } else {
+          setFormError(
+            updateError.message?.trim() ||
+              "更新密碼失敗，連結可能已過期，請重新申請一次重設密碼。"
+          );
+        }
         return;
       }
+      // 撤銷其他裝置的登入（只保留目前這個 session）
+      await supabase.auth.signOut({ scope: "others" }).catch(() => {});
       setPassword("");
       setConfirm("");
       setPhase("success");
