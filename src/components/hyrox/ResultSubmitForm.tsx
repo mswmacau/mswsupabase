@@ -228,6 +228,13 @@ export function ResultSubmitForm({
   const [ocrUseFinish, setOcrUseFinish] = useState(true);
   const [ocrUseStations, setOcrUseStations] = useState(true);
   const [ocrUseRuns, setOcrUseRuns] = useState(true);
+  /** 頁首四欄的採用開關（站主 2026-12-02 批准的四列預填） */
+  const [ocrUseHeader, setOcrUseHeader] = useState({
+    place: true,
+    division: true,
+    age: true,
+    date: true,
+  });
 
   const [preview, setPreview] = useState<string | null>(null);
   const [fileName, setFileName] = useState("");
@@ -629,6 +636,27 @@ export function ResultSubmitForm({
       setSs(ocr.finishSeconds % 60);
       setFieldErrors((prev) => ({ ...prev, finish_time: undefined }));
     }
+    // 頁首四欄：只在使用者勾「採用」時寫入對應欄位
+    const h = ocr.header;
+    if (h) {
+      if (ocrUseHeader.place && h.place) {
+        const matched = (races ?? []).find((r) => r.name === h.place);
+        if (matched) {
+          pickRace(matched.id);
+        } else {
+          // 沒有對應賽事 → 走「其他（自行輸入）」，race_id 不送
+          setRaceId("__manual__");
+          setRaceName(h.place);
+        }
+      }
+      if (ocrUseHeader.division && h.divisionCode) {
+        const dv = divisions.find((d) => d.code === h.divisionCode);
+        if (dv) setDivision(dv);
+      }
+      if (ocrUseHeader.age && h.ageGroup) setAgeGroup(h.ageGroup);
+      if (ocrUseHeader.date && h.dateISO) setRaceDate(h.dateISO);
+    }
+
     if (useRuns && ocr.runs.length > 0) {
       // 允許部分填寫：有幾段填幾段（後端只驗每段範圍與合計）
       setRunInput((prev) => {
@@ -667,7 +695,14 @@ export function ResultSubmitForm({
         setOcrPhase("fail");
         return;
       }
-      const result = await mod.runOcr(selectedFile, splitFile);
+      let result = await mod.runOcr(selectedFile, splitFile);
+      /*
+       * worker 偶發失敗（實測 20 張裡有 1 張）→ 只重試一次；仍失敗就維持手動填。
+       * 不做無限重試，避免使用者卡在「辨識中」。
+       */
+      if (result.status === "failed" && result.reason !== "no-simd") {
+        result = await mod.runOcr(selectedFile, splitFile);
+      }
       if (result.status === "failed") {
         setOcrPhase("fail");
         setOcr(result);
@@ -1476,6 +1511,109 @@ export function ResultSubmitForm({
                       )}
                     </span>
                   </li>
+                  )}
+
+                  {/* 頁首四欄預填（站主 2026-12-02 批准）：只預填＋需按套用 */}
+                  {ocr.header?.place && (
+                    <li className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
+                      <span className="min-w-0 break-words text-xs text-white/70">
+                        賽事名稱＝{ocr.header.place}
+                      </span>
+                      <span className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setOcrUseHeader((v) => ({ ...v, place: !v.place }))}
+                          aria-pressed={ocrUseHeader.place}
+                          className={`clip-slab min-h-9 border px-2.5 text-[11px] ${ocrUseHeader.place ? "border-cobalt bg-cobalt/20 text-white" : "border-white/20 text-white/60"}`}
+                        >
+                          採用
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => document.getElementById("race_name")?.focus()}
+                          className="clip-slab min-h-9 border border-white/20 px-2.5 text-[11px] text-white/70"
+                        >
+                          修改
+                        </button>
+                      </span>
+                    </li>
+                  )}
+
+                  {ocr.header?.divisionText && (
+                    <li className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
+                      <span className="min-w-0 break-words text-xs text-white/70">
+                        比賽類別＝{ocr.header.divisionText}
+                        {ocr.header.divisionCode ? "" : "（需確認）"}
+                      </span>
+                      <span className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setOcrUseHeader((v) => ({ ...v, division: !v.division }))}
+                          aria-pressed={ocrUseHeader.division}
+                          disabled={!ocr.header.divisionCode}
+                          className={`clip-slab min-h-9 border px-2.5 text-[11px] disabled:opacity-40 ${ocrUseHeader.division ? "border-cobalt bg-cobalt/20 text-white" : "border-white/20 text-white/60"}`}
+                        >
+                          採用
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => document.getElementById("division-" + (ocr.header?.divisionCode ?? ""))?.focus()}
+                          className="clip-slab min-h-9 border border-white/20 px-2.5 text-[11px] text-white/70"
+                        >
+                          修改
+                        </button>
+                      </span>
+                    </li>
+                  )}
+
+                  {ocr.header?.ageGroup && (
+                    <li className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
+                      <span className="min-w-0 break-words text-xs text-white/70">
+                        年齡組別＝{ocr.header.ageGroup}
+                      </span>
+                      <span className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setOcrUseHeader((v) => ({ ...v, age: !v.age }))}
+                          aria-pressed={ocrUseHeader.age}
+                          className={`clip-slab min-h-9 border px-2.5 text-[11px] ${ocrUseHeader.age ? "border-cobalt bg-cobalt/20 text-white" : "border-white/20 text-white/60"}`}
+                        >
+                          採用
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => document.getElementById("age_group")?.focus()}
+                          className="clip-slab min-h-9 border border-white/20 px-2.5 text-[11px] text-white/70"
+                        >
+                          修改
+                        </button>
+                      </span>
+                    </li>
+                  )}
+
+                  {ocr.header?.dateISO && (
+                    <li className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
+                      <span className="min-w-0 break-words text-xs text-white/70">
+                        比賽日期＝{ocr.header.dateISO}
+                      </span>
+                      <span className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setOcrUseHeader((v) => ({ ...v, date: !v.date }))}
+                          aria-pressed={ocrUseHeader.date}
+                          className={`clip-slab min-h-9 border px-2.5 text-[11px] ${ocrUseHeader.date ? "border-cobalt bg-cobalt/20 text-white" : "border-white/20 text-white/60"}`}
+                        >
+                          採用
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => document.getElementById("race_date")?.focus()}
+                          className="clip-slab min-h-9 border border-white/20 px-2.5 text-[11px] text-white/70"
+                        >
+                          修改
+                        </button>
+                      </span>
+                    </li>
                   )}
 
                   {/* 8 段跑步（只有偵測到才顯示） */}

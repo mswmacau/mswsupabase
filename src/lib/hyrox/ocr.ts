@@ -602,7 +602,7 @@ export async function runOcr(
   /** Race result 頁首（地點／類別／年齡組／日期）：任何分支都要帶出去 */
   const header = parseHeader(primaryRes.data.text ?? "");
   // eslint-disable-next-line no-console
-  console.log("[ocr] header", header);
+  console.log("[ocr] header " + JSON.stringify(header));
 
   let tableRows = rows;
   if (tableFile) {
@@ -833,6 +833,21 @@ export async function runOcr(
     : complete &&
       finishSeconds !== null &&
       Math.abs(sum - finishSeconds) <= 3;
+
+  // 除錯用（一行 JSON，確保每張都有；站主回報時可直接貼）
+  // eslint-disable-next-line no-console
+  console.log(
+    "[ocr] outcome " +
+      JSON.stringify({
+        timeRows: timeRowCount,
+        tablePresent,
+        anchors,
+        stations: Object.keys(stations).length,
+        runs: runs.length,
+        filled: slots.map((v) => (v === null ? "0" : "1")).join(""),
+        finish: finishSeconds,
+      })
+  );
 
   return {
     finish: finishSeconds !== null ? secondsToHms(finishSeconds) : null,
