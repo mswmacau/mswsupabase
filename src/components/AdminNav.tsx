@@ -23,6 +23,7 @@ import {
   Users,
   X,
   type LucideIcon,
+  ListOrdered,
 } from "lucide-react";
 import { useOverlay } from "@/app/admin/members/useOverlay";
 
@@ -115,6 +116,13 @@ const GROUPS: NavGroup[] = [
       // 活動分兩個分頁（一般活動 / HYROX），吸收 HYROX 場次
       { href: "/admin/events", label: "活動", icon: CalendarDays },
       { href: "/admin/races", label: "賽事名單", icon: Trophy },
+    ],
+  },
+  {
+    // 完賽榜類別管理：先只有 HYROX 一項，之後可能再加（例如跑步榜類別）
+    title: "完賽榜類別管理",
+    items: [
+      { href: "/admin/hyrox-divisions", label: "HYROX 完賽榜", icon: ListOrdered },
     ],
   },
   {

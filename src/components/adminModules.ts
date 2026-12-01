@@ -82,6 +82,8 @@ export const PATH_MODULE: Record<string, AdminModule> = {
   // 兩者都是「活動」的子集，另開模組會多一個站主永遠不會單獨設定的權限格。
   "/admin/races": "events",
   "/admin/hyrox": "events",
+  // 完賽榜類別管理（12 個比賽類別）：與 HYROX 同屬活動模組
+  "/admin/hyrox-divisions": "events",
   "/admin/members": "members",
   "/admin/review": "review",
   "/admin/points": "points",
