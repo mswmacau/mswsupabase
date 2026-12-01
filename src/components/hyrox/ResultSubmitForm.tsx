@@ -235,6 +235,8 @@ export function ResultSubmitForm({
   const [ocrUseStations, setOcrUseStations] = useState(true);
   const [ocrUseRuns, setOcrUseRuns] = useState(true);
   /** 頁首四欄的採用開關（站主 2026-12-02 批准的四列預填） */
+  /** OCR 地點模糊比對到的賽事（ISSUE-80）；null = 沒對到，走手動值 */
+  const [raceMatch, setRaceMatch] = useState<{ id: string; name: string } | null>(null);
   const [ocrUseHeader, setOcrUseHeader] = useState({
     place: true,
     division: true,
@@ -656,7 +658,9 @@ export function ResultSubmitForm({
     const h = ocr.header;
     if (h) {
       if (ocrUseHeader.place && h.place) {
-        const matched = (races ?? []).find((r) => r.name === h.place);
+        const matched = raceMatch
+          ? (races ?? []).find((r) => r.id === raceMatch.id) ?? null
+          : (races ?? []).find((r) => r.name === h.place);
         if (matched) {
           pickRace(matched.id);
         } else {
@@ -700,6 +704,52 @@ export function ResultSubmitForm({
     }
   }
 
+  /**
+   * 地點字串 → 現有賽事（ISSUE-80）：去空白／標點、大小寫不敏感、雙向包含。
+   * 例如 OCR 的 `Guangzhou` 要對到「2026 HYROX 廣州站」——
+   * 中文名不含英文，所以另外比對「賽事名含常見譯名」不現實，改為比對
+   * 賽事名的英文別名欄位不存在時，退而用「地點與賽事名任一方包含對方」。
+   */
+  /*
+   * OCR 抽到的是英文城市（Guangzhou），後台賽事名多半是中文（2026 HYROX 廣州站），
+   * 正規化比對永遠對不上。所以先做一層常見城市對照，再走包含比對。
+   */
+  const CITY_ALIAS: Record<string, string[]> = {
+    guangzhou: ["廣州", "广州"],
+    shenzhen: ["深圳"],
+    hongkong: ["香港"],
+    macau: ["澳門", "澳门"],
+    zhuhai: ["珠海"],
+    bangkok: ["曼谷"],
+    singapore: ["新加坡"],
+    taipei: ["台北"],
+    shanghai: ["上海"],
+    beijing: ["北京"],
+  };
+
+  function matchRaceByPlace(place: string | null, list: RaceOption[] | null) {
+    if (!place || !list || list.length === 0) return null;
+    const norm = (v: string) => v.toLowerCase().replace(/[\s·•‧・.,，\-—_/()（）]/g, "");
+    const p = norm(place);
+    if (p.length < 3) return null;
+
+    // 先試城市別名：賽事名含中文城市名即視為同一個地點
+    const aliases = CITY_ALIAS[p] ?? [];
+    if (aliases.length > 0) {
+      const byCity = list.filter((r) => aliases.some((a) => r.name.includes(a)));
+      if (byCity.length > 0) return byCity.sort((a, b) => b.name.length - a.name.length)[0];
+    }
+    // 先找完全相同的正規化名稱，再找包含關係（取最長匹配）
+    const exact = list.find((r) => norm(r.name) === p);
+    if (exact) return exact;
+    const hits = list.filter((r) => {
+      const n = norm(r.name);
+      return n.includes(p) || p.includes(n);
+    });
+    if (hits.length === 0) return null;
+    return hits.sort((a, b) => b.name.length - a.name.length)[0];
+  }
+
   /** 按「自動辨識」：動態載入 tesseract（首次才下載約 6MB 資產） */
   async function runOcrNow() {
     if (!selectedFile || ocrPhase === "running") return;
@@ -725,6 +775,17 @@ export function ResultSubmitForm({
         return;
       }
       setOcr(result);
+      /*
+       * ISSUE-80：先拿地點去對後台賽事名單。命中就直接選該賽事（含 race_id），
+       * 面板顯示「已對應賽事：…」；沒命中才留給使用者手動輸入。
+       */
+      const hit = matchRaceByPlace(result.header?.place ?? null, races);
+      setRaceMatch(hit ? { id: hit.id, name: hit.name } : null);
+      if (hit) {
+        setRaceId(hit.id);
+        setRaceName(hit.name);
+        if (hit.held_on && raceDate.trim() === "") setRaceDate(hit.held_on);
+      }
       setOcrUseFinish(result.finishSeconds !== null);
       setOcrUseStations(Object.keys(result.stations).length > 0);
       setOcrUseRuns(result.runs.length > 0);
@@ -1573,7 +1634,7 @@ export function ResultSubmitForm({
                   {ocr.header?.place && (
                     <li className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
                       <span className="min-w-0 break-words text-xs text-white/70">
-                        賽事名稱＝{ocr.header.place}
+                        {raceMatch ? `已對應賽事：${raceMatch.name}` : `賽事名稱＝${ocr.header.place}`}
                       </span>
                       <span className="flex items-center gap-1.5">
                         <button
