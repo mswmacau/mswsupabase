@@ -315,7 +315,7 @@ insert into public.app_settings (key, value, updated_at) values
   ('streak_days',          '7'::jsonb,    now()),
   ('checkin_bonus',        '20'::jsonb,   now()),
   ('checkin_weekly_cap',   '5'::jsonb,    now()),
-  ('monthly_points_bonus', '1000'::jsonb, now()),
+  ('monthly_points_bonus', '200'::jsonb,  now()),
   -- 止血開關：false = 入口隱藏、兌換 API 回 FEATURE_OFF；已發出的券仍可核銷
   ('rewards_enabled', 'false'::jsonb, now())
 on conflict (key) do update
@@ -458,7 +458,7 @@ do $$ begin raise notice 'STEP 10 OK — guard_profile_sensitive_fields 已更�
 --    and tablename in ('merchants', 'rewards', 'reward_redemptions')
 --  order by tablename, policyname;
 --
--- ⑤ 11 個積分 key 都在（→ 11 列，monthly_points_bonus = 1000）
+-- ⑤ 11 個積分 key 都在（→ 11 列，monthly_points_bonus = 200）
 -- select key, value from public.app_settings
 --  where key in ('signup_bonus','daily_login_points','event_bonus','referral_bonus',
 --                'referral_monthly_cap','birthday_bonus','streak_bonus','streak_days',
