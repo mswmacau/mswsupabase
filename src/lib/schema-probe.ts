@@ -296,6 +296,11 @@ export function hasHyroxSplitImage(supabase: SupabaseClient): Promise<boolean> {
   return hasHyroxResultColumn(supabase, "split_image_path");
 }
 
+/** 年齡組別（migration-20261201-age-group.sql） */
+export function hasHyroxAgeGroup(supabase: SupabaseClient): Promise<boolean> {
+  return hasHyroxResultColumn(supabase, "age_group");
+}
+
 /**
  * 清空探測快取。**只給測試用**（例如測試要在同一個 process 內
  * 模擬「migration 前 / migration 後」兩種狀態）。

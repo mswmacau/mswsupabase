@@ -30,6 +30,7 @@ import { createClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { todayISO } from "@/lib/utils";
 import {
+  hasHyroxAgeGroup,
   hasHyroxRaces,
   hasHyroxRunSplits,
   hasHyroxSplitImage,
@@ -37,6 +38,7 @@ import {
 } from "@/lib/schema-probe";
 import { normalizeStationSplits } from "@/lib/hyrox-stations";
 import { normalizeAvgRun, normalizeRunSplits } from "@/lib/hyrox-runs";
+import { normalizeAgeGroup } from "@/lib/hyrox-age-group";
 import {
   isUuid,
   jsonBadJson,
@@ -241,6 +243,14 @@ export async function POST(request: Request) {
       } else {
         splitImagePath = p;
       }
+    }
+
+    // 年齡組別（選填；OCR 預填後由會員確認）：只收 NN-NN
+    let ageGroup: string | null = null;
+    if (body.age_group !== undefined && body.age_group !== null) {
+      const parsedAge = normalizeAgeGroup(body.age_group);
+      if (parsedAge.ok) ageGroup = parsedAge.value;
+      else fields.age_group = parsedAge.error;
     }
 
     // note：選填，≤200 字（超長截斷而不是拒絕——備註不是關鍵欄位）
@@ -472,6 +482,20 @@ export async function POST(request: Request) {
     }
 
     /*
+     * 年齡組別（migration-20261201-age-group.sql）：同樣「先問再寫」。
+     */
+    if (ageGroup) {
+      if (await hasHyroxAgeGroup(supabase)) {
+        insertRow.age_group = ageGroup;
+      } else {
+        dropped.push("age_group");
+        console.warn(
+          "[api/hyrox/results] age_group 欄位不存在（migration 未貼），本次提交不含年齡組別。"
+        );
+      }
+    }
+
+    /*
      * 賽事參照：race_id 欄位由 migration-20261129-races.sql 建立。
      * 上面已用 hasHyroxRaces() 確認「表在」，正常情況下欄位一定也在；
      * 但若 migration 中途失敗（表建了、欄位沒加），insert 會回 42703，
@@ -494,6 +518,7 @@ export async function POST(request: Request) {
         "run_splits",
         "avg_run_seconds",
         "split_image_path",
+        "age_group",
       ];
       const stripped = OPTIONAL_COLUMNS.filter((k) => k in insertRow);
       if (stripped.length > 0) {

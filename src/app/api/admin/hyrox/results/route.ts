@@ -28,6 +28,7 @@ import { authorizeModule } from "@/lib/admin-guard";
 import { writeAuditLog } from "@/lib/audit";
 import { HYROX_RESULTS_TAG } from "@/lib/queries";
 import {
+  hasHyroxAgeGroup,
   hasHyroxRaces,
   hasHyroxRunSplits,
   hasHyroxSplitImage,
@@ -44,6 +45,7 @@ import {
   normalizeRunSplits,
   RUN_SPLIT_CODES,
 } from "@/lib/hyrox-runs";
+import { normalizeAgeGroup } from "@/lib/hyrox-age-group";
 import {
   isUuid,
   jsonBadJson,
@@ -95,6 +97,8 @@ type RawRow = {
   station_splits?: unknown;
   /** 賽事主檔參照（migration-20261129-races.sql 未貼時不存在 → undefined） */
   race_id?: string | null;
+  /** 年齡組別（migration-20261201-age-group.sql 未貼時不存在 → undefined） */
+  age_group?: string | null;
   /** 第二張截圖（migration-20261201-split-image.sql 未貼時不存在 → undefined） */
   split_image_path?: string | null;
   /** 跑步分段（migration-20261130-run-splits.sql 未貼時不存在 → undefined） */
@@ -110,7 +114,12 @@ type RawRow = {
  * finish_seconds 走不了（改了要重算合計），把可寫欄位收斂成一個，
  * 就不會出現「多帶一個 status 就自己核可自己」的越權面。
  */
-const PATCHABLE = ["station_splits", "run_splits", "avg_run_seconds"] as const;
+const PATCHABLE = [
+  "station_splits",
+  "run_splits",
+  "avg_run_seconds",
+  "age_group",
+] as const;
 
 /** 跑步分段：把 DB 的 jsonb 收斂成 { run1: seconds, … } | null（形狀異常一律當未填） */
 function readRuns(raw: unknown): Record<string, number> | null {
@@ -368,6 +377,8 @@ export async function GET(request: Request) {
     const supportsRuns = await hasHyroxRunSplits(supabase);
     // 第二張截圖（migration-20261201-split-image.sql）
     const supportsSplitImage = await hasHyroxSplitImage(supabase);
+    // 年齡組別（migration-20261201-age-group.sql）
+    const supportsAgeGroup = await hasHyroxAgeGroup(supabase);
 
     let columns =
       "id,division_code,race_name,race_date,finish_seconds,team_name," +
@@ -378,6 +389,7 @@ export async function GET(request: Request) {
     if (supportsRace) columns += ",race_id";
     if (supportsRuns) columns += ",run_splits,avg_run_seconds";
     if (supportsSplitImage) columns += ",split_image_path";
+    if (supportsAgeGroup) columns += ",age_group";
 
     let query = supabase
       .from("hyrox_results")
@@ -459,6 +471,8 @@ export async function GET(request: Request) {
       station_splits: readSplits(r.station_splits),
       proof_url: r.image_path ? (urlMap.get(r.image_path) ?? null) : null,
       // 未貼 migration 時恆為 null（前台顯示「未附」）
+      // 未貼 migration 時恆為 null（後台顯示「未填」）
+      age_group: supportsAgeGroup ? (r.age_group ?? null) : null,
       split_proof_url:
         typeof r.split_image_path === "string" && r.split_image_path
           ? (urlMap.get(r.split_image_path) ?? null)
@@ -506,8 +520,9 @@ export async function PATCH(request: Request) {
     const hasStation = "station_splits" in body;
     const hasRuns = "run_splits" in body;
     const hasAvg = "avg_run_seconds" in body;
+    const hasAge = "age_group" in body;
 
-    if (!hasStation && !hasRuns && !hasAvg) {
+    if (!hasStation && !hasRuns && !hasAvg && !hasAge) {
       return jsonValidation(
         {},
         "沒有要修改的內容（可改 station_splits、run_splits 或 avg_run_seconds）。"
@@ -517,6 +532,13 @@ export async function PATCH(request: Request) {
     /* --- 欄位存在性：未貼 migration 時明確告知，不要讓管理員以為存進去了 --- */
     if (hasStation && !(await hasHyroxStationSplits())) {
       return jsonErr("8 站分段尚未開放，請稍後再試。", "SCHEMA_OUTDATED", 400);
+    }
+    if (hasAge && !(await hasHyroxAgeGroup(supabase))) {
+      return jsonErr(
+        "年齡組別尚未開放，請先執行 supabase/migration-20261201-age-group.sql。",
+        "SCHEMA_OUTDATED",
+        400
+      );
     }
     if ((hasRuns || hasAvg) && !(await hasHyroxRunSplits(supabase))) {
       return jsonErr(
@@ -588,6 +610,15 @@ export async function PATCH(request: Request) {
       auditParts.push("平均跑段");
     }
 
+    if (hasAge) {
+      const age = normalizeAgeGroup(body.age_group);
+      if (!age.ok) {
+        return jsonValidation({ age_group: age.error });
+      }
+      patch.age_group = age.value;
+      auditParts.push(age.value ? `年齡組別=${age.value}` : "年齡組別（清空）");
+    }
+
     /* --- 寫入（RLS：results_admin_update 只放行管理員）--- */
     const { error: updateErr } = await supabase
       .from("hyrox_results")
@@ -630,6 +661,7 @@ export async function PATCH(request: Request) {
       ...(hasStation ? { station_splits: patch.station_splits } : {}),
       ...(hasRuns ? { run_splits: patch.run_splits } : {}),
       ...(hasAvg ? { avg_run_seconds: patch.avg_run_seconds } : {}),
+      ...(hasAge ? { age_group: patch.age_group } : {}),
     });
   } catch (err) {
     return jsonInternal("PATCH /api/admin/hyrox/results", err);
