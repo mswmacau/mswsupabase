@@ -8,7 +8,15 @@
  * 集中在 components 底下，避免新頁面互相 import 對方 app 目錄的檔案。
  */
 
-import { useId, useRef, useState, type ReactNode } from "react";
+import {
+  cloneElement,
+  isValidElement,
+  useId,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { AlertCircle, CheckCircle2, Loader2, X } from "lucide-react";
 import { useOverlay } from "@/app/admin/members/useOverlay";
 
@@ -167,19 +175,41 @@ export function Field({
   const hintId = useId();
   const errId = useId();
 
+  /*
+   * a11y（2026-12-01）：這兩個 id 以前算了卻沒用——讀屏只知道「表單有錯」，
+   * 不知道哪一欄、錯什麼。現在把 hint／error 串成 aria-describedby 注入到單一子元素，
+   * 並在有錯時標 aria-invalid。若子元素自己已設了 aria-invalid（truthy），不覆蓋。
+   */
+  const describedBy =
+    [hint ? hintId : null, error ? errId : null].filter(Boolean).join(" ") || undefined;
+
+  const childProps = isValidElement(children)
+    ? (children.props as Record<string, unknown>)
+    : null;
+
+  const child = isValidElement(children)
+    ? cloneElement(children as ReactElement<Record<string, unknown>>, {
+        // 子元素若已有 aria-describedby，接在後面而不是蓋掉
+        "aria-describedby": [childProps?.["aria-describedby"], describedBy]
+          .filter(Boolean)
+          .join(" ") || undefined,
+        ...(error && !childProps?.["aria-invalid"] ? { "aria-invalid": true } : {}),
+      })
+    : children;
+
   return (
     <div className={className}>
       <label className="label" htmlFor={htmlFor}>
         {label}
       </label>
-      {children}
+      {child}
       {hint && (
         <p id={hintId} className="mt-1 text-xs leading-relaxed text-white/55">
           {hint}
         </p>
       )}
       {error && (
-        <p id={errId} className="mt-1 text-xs text-red-300">
+        <p id={errId} role="alert" className="mt-1 text-xs text-red-300">
           {error}
         </p>
       )}
