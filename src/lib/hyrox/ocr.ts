@@ -277,10 +277,20 @@ export function secondsToHms(sec: number): string {
  */
 export function mapDivisionText(text: string): string | null {
   const t = text.toLowerCase();
-  if (/relay/.test(t)) return /mixed/.test(t) ? "mixed_relay" : null; // 男／女接力不存在
+  // 2026-12-03：DB 已補 4 類（白客 SQL），接力與 Pro 雙人現在可以對上
+  if (/relay/.test(t)) {
+    if (/mixed/.test(t)) return "mixed_relay";
+    if (/women/.test(t)) return "women_relay";
+    if (/men/.test(t)) return "men_relay";
+    return null;
+  }
   if (/double/.test(t)) {
-    if (/pro/.test(t)) return null; // Pro Doubles 不存在
     if (/mixed/.test(t)) return "mixed_double";
+    if (/pro/.test(t)) {
+      if (/women/.test(t)) return "women_double_pro";
+      if (/men/.test(t)) return "men_double_pro";
+      return null;
+    }
     if (/women/.test(t)) return "women_double";
     if (/men/.test(t)) return "men_double";
     return null;
