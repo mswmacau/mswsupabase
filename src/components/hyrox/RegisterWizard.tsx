@@ -297,7 +297,7 @@ export function RegisterWizard({ event, qrUrl, profile }: RegisterWizardProps) {
         <section className="card-dark p-6 md:p-8">
           <h2 className="text-lg font-black tracking-tight">確認你的資料</h2>
           <p className="mt-1.5 break-words text-xs leading-relaxed text-white/55">
-            這些資料會用於活動報名與保險登記。之後可以在「我的帳戶」修改。
+            這些資料會用於活動報名與保險登記。之後可以在「我的帳戶 → 個人資料」修改。
           </p>
 
           {hasMissing && (

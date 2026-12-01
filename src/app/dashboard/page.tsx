@@ -165,6 +165,13 @@ export default async function DashboardPage() {
                 {profile.display_name ?? "會員"}
               </span>
             </h1>
+            {/* ISSUE-77：個人資料入口（顯示名稱／電話／密碼） */}
+            <Link
+              href="/dashboard/profile"
+              className="mt-4 inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-white/70 underline-offset-4 transition hover:text-white hover:underline"
+            >
+              個人資料 <ArrowRight size={15} aria-hidden />
+            </Link>
           </div>
         </div>
 
