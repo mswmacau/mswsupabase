@@ -94,6 +94,7 @@ const STAGE_TEXT: Record<Exclude<Stage, "idle">, { step: string; title: string }
 /** 欄位級錯誤的鍵（也決定「滾到第一個錯誤」的順序，與頁面欄位順序一致） */
 type FieldKey =
   | "division_code"
+  | "athlete_name"
   | "finish_time"
   | "race_name"
   | "race_date"
@@ -106,6 +107,7 @@ type FieldKey =
 
 const FIELD_ORDER: FieldKey[] = [
   "division_code",
+  "athlete_name",
   "finish_time",
   "race_name",
   "race_date",
@@ -197,7 +199,11 @@ export function ResultSubmitForm({
   const [racesUnavailable, setRacesUnavailable] = useState(false);
   const [raceId, setRaceId] = useState("");
   const [teamName, setTeamName] = useState("");
-  const [teammates, setTeammates] = useState<string[]>([]);
+  /**
+   * 運動員姓名（ISSUE-85）：長度跟隨所選類別的 team_size。
+   * 單人 = [運動員姓名]；雙人 = [1, 2]；接力 = [1..4]。切換類別時重設。
+   */
+  const [athleteNames, setAthleteNames] = useState<string[]>([""]);
 
   /* 8 站分段（選填）：輸入框存「使用者打的字」（4:21 或 261），送出前才解析成秒數；
      摺疊預設收起（工單 §四-1），不展開完全不影響提交 */
@@ -383,12 +389,9 @@ export function ResultSubmitForm({
   /** 選類別：隊伍欄位依 team_size 重建；單人把殘留值清掉 */
   function pickDivision(d: ResultDivisionOption) {
     setDivision(d);
-    if (d.team_size > 1) {
-      setTeammates(Array.from({ length: d.team_size - 1 }, () => ""));
-    } else {
-      setTeamName("");
-      setTeammates([]);
-    }
+    // 運動員姓名一律依新類別重建（題目要求：切換類別時清空不適用的欄位）
+    setAthleteNames(Array.from({ length: d.team_size }, () => ""));
+    if (d.team_size === 1) setTeamName("");
     setFieldErrors((prev) => ({ ...prev, division_code: undefined }));
   }
 
@@ -468,6 +471,13 @@ export function ResultSubmitForm({
       }
     }
 
+    // 運動員姓名：單人 1 個、雙人 2 個、接力 4 個，全部必填
+    const needAthletes = division?.team_size ?? 1;
+    const athleteFilled = athleteNames.slice(0, needAthletes).filter((n) => n.trim() !== "");
+    if (athleteFilled.length !== needAthletes) {
+      errs.athlete_name = "請填寫運動員姓名。";
+    }
+
     if (ageGroup.trim() !== "") {
       const a = normalizeAgeGroup(ageGroup.trim());
       if (!a.ok) errs.age_group = a.error;
@@ -526,8 +536,10 @@ export function ResultSubmitForm({
         race_id: raceId === "" || raceId === "__manual__" ? null : raceId,
         race_date: raceDate,
         age_group: ageGroup.trim() === "" ? null : ageGroup.trim(),
+        athlete_name: athleteNames[0]?.trim() || null,
         team_name: isTeam ? teamName.trim() : null,
-        teammates: isTeam ? teammates.map((t) => t.trim()) : [],
+        // 隊友沿用既有 teammates 欄位，但內容改由運動員 2..N 帶入（ISSUE-85）
+        teammates: isTeam ? athleteNames.slice(1).map((n) => n.trim()).filter(Boolean) : [],
         image_path: imagePath,
         // 8 站分段（選填）：全空送 null，API 存 NULL；未貼 migration 時 API 會剝掉
         station_splits: stationSplitsValue(),
@@ -732,7 +744,7 @@ export function ResultSubmitForm({
     setAgeGroup("");
     setRaceId("");
     setTeamName("");
-    setTeammates([]);
+    setAthleteNames([""]);
     setStationInput({});
     setStationOpen(false);
     setRunInput({});
@@ -881,6 +893,46 @@ export function ResultSubmitForm({
           )}
         </div>
         <FieldError message={fieldErrors.division_code} id="err-division_code" />
+      </div>
+
+      {/* ===== 01.5 運動員姓名（ISSUE-85） =====
+          位置：01 項目之後、02 完賽時間之前。
+          欄數跟隨 team_size（1／2／4），切換類別時由 pickDivision 重設。 */}
+      <div id={anchorId("athlete_name")} className={BLOCK_CLASS}>
+        <label className={LABEL_CLASS} htmlFor="athlete-0">
+          <span className="min-w-0 break-words">
+            {athleteNames.length > 1 ? "運動員 1 姓名" : "運動員姓名"}
+          </span>
+        </label>
+        <div className="mt-2 space-y-2">
+          {athleteNames.map((name, i) => (
+            <div key={`athlete-${i}`}>
+              {(athleteNames.length > 1 || i > 0) && (
+                <label className="sr-only" htmlFor={`athlete-${i}`}>
+                  {`運動員 ${i + 1} 姓名`}
+                </label>
+              )}
+              <input
+                id={`athlete-${i}`}
+                name={`athlete-${i}`}
+                type="text"
+                value={name}
+                onChange={(e) => {
+                  const next = [...athleteNames];
+                  next[i] = e.target.value;
+                  setAthleteNames(next);
+                }}
+                maxLength={40}
+                required
+                placeholder={athleteNames.length > 1 ? `運動員 ${i + 1} 姓名` : ""}
+                aria-invalid={!!fieldErrors.athlete_name}
+                aria-describedby={fieldErrors.athlete_name ? "err-athlete_name" : undefined}
+                className={`field min-h-11 ${fieldErrors.athlete_name ? "border-vital" : ""}`}
+              />
+            </div>
+          ))}
+        </div>
+        <FieldError message={fieldErrors.athlete_name} id="err-athlete_name" />
       </div>
 
       {/* ===== 02 完賽時間：HH：MM：SS 三個獨立數字欄（各自 stepper＋鍵盤） =====
@@ -1776,36 +1828,6 @@ export function ResultSubmitForm({
             <FieldError message={fieldErrors.team_name} id="err-team_name" />
           </div>
 
-          <div id={anchorId("teammates")}>
-            <p className={LABEL_CLASS} id="teammates-label">
-              <span className="min-w-0 break-words">隊友姓名</span>
-            </p>
-            <div role="group" aria-labelledby="teammates-label" className="mt-2 space-y-3">
-              {teammates.map((name, i) => (
-                <div key={`teammate-${i}`}>
-                  <label className="sr-only" htmlFor={`teammate-${i}`}>
-                    隊友 {i + 1}
-                  </label>
-                  <input
-                    id={`teammate-${i}`}
-                    name={`teammate-${i}`}
-                    type="text"
-                    value={name}
-                    onChange={(e) => {
-                      const next = [...teammates];
-                      next[i] = e.target.value;
-                      setTeammates(next);
-                    }}
-                    maxLength={40}
-                    placeholder={`隊友 ${i + 1} 姓名`}
-                    aria-invalid={!!fieldErrors.teammates}
-                    className={`field min-h-11 ${fieldErrors.teammates ? "border-vital" : ""}`}
-                  />
-                </div>
-              ))}
-            </div>
-            <FieldError message={fieldErrors.teammates} id="err-teammates" />
-          </div>
         </div>
       )}
 
