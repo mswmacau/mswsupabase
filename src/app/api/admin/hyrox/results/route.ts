@@ -30,6 +30,7 @@ import { HYROX_RESULTS_TAG } from "@/lib/queries";
 import {
   hasHyroxAgeGroup,
   hasHyroxAthleteName,
+  hasHyroxExtraMetrics,
   hasHyroxRaces,
   hasHyroxRunSplits,
   hasHyroxSplitImage,
@@ -48,6 +49,11 @@ import {
 } from "@/lib/hyrox-runs";
 import { normalizeAgeGroup } from "@/lib/hyrox-age-group";
 import { normalizeAthleteName } from "@/lib/hyrox-athlete-name";
+import {
+  countFilledMetrics,
+  EXTRA_METRIC_KEYS,
+  normalizeExtraMetrics,
+} from "@/lib/hyrox-extra-metrics";
 import {
   isUuid,
   jsonBadJson,
@@ -99,6 +105,8 @@ type RawRow = {
   station_splits?: unknown;
   /** 賽事主檔參照（migration-20261129-races.sql 未貼時不存在 → undefined） */
   race_id?: string | null;
+  /** 完賽數據（migration-20261202-extra-metrics.sql 未貼時不存在 → undefined） */
+  extra_metrics?: unknown;
   /** 運動員姓名（migration-20261202-athlete-name.sql 未貼時不存在 → undefined） */
   athlete_name?: string | null;
   /** 年齡組別（migration-20261201-age-group.sql 未貼時不存在 → undefined） */
@@ -124,7 +132,19 @@ const PATCHABLE = [
   "avg_run_seconds",
   "age_group",
   "athlete_name",
+  "extra_metrics",
 ] as const;
+
+/** 完賽數據：把 DB 的 jsonb 收斂成只含白名單 key 的物件（形狀異常一律當未填） */
+function readMetrics(raw: unknown): Record<string, number> | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const out: Record<string, number> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!(EXTRA_METRIC_KEYS as readonly string[]).includes(key)) continue;
+    if (typeof value === "number" && Number.isFinite(value)) out[key] = value;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
 
 /** 跑步分段：把 DB 的 jsonb 收斂成 { run1: seconds, … } | null（形狀異常一律當未填） */
 function readRuns(raw: unknown): Record<string, number> | null {
@@ -386,6 +406,8 @@ export async function GET(request: Request) {
     const supportsAgeGroup = await hasHyroxAgeGroup(supabase);
     // 運動員姓名（migration-20261202-athlete-name.sql）
     const supportsAthleteName = await hasHyroxAthleteName(supabase);
+    // 完賽數據（migration-20261202-extra-metrics.sql）
+    const supportsExtraMetrics = await hasHyroxExtraMetrics(supabase);
 
     let columns =
       "id,division_code,race_name,race_date,finish_seconds,team_name," +
@@ -398,6 +420,7 @@ export async function GET(request: Request) {
     if (supportsSplitImage) columns += ",split_image_path";
     if (supportsAgeGroup) columns += ",age_group";
     if (supportsAthleteName) columns += ",athlete_name";
+    if (supportsExtraMetrics) columns += ",extra_metrics";
 
     let query = supabase
       .from("hyrox_results")
@@ -482,6 +505,7 @@ export async function GET(request: Request) {
       // 未貼 migration 時恆為 null（後台顯示「未填」）
       age_group: supportsAgeGroup ? (r.age_group ?? null) : null,
       athlete_name: supportsAthleteName ? (r.athlete_name ?? null) : null,
+      extra_metrics: supportsExtraMetrics ? readMetrics(r.extra_metrics) : null,
       split_proof_url:
         typeof r.split_image_path === "string" && r.split_image_path
           ? (urlMap.get(r.split_image_path) ?? null)
@@ -531,8 +555,9 @@ export async function PATCH(request: Request) {
     const hasAvg = "avg_run_seconds" in body;
     const hasAge = "age_group" in body;
     const hasAthlete = "athlete_name" in body;
+    const hasMetrics = "extra_metrics" in body;
 
-    if (!hasStation && !hasRuns && !hasAvg && !hasAge && !hasAthlete) {
+    if (!hasStation && !hasRuns && !hasAvg && !hasAge && !hasAthlete && !hasMetrics) {
       return jsonValidation(
         {},
         "沒有要修改的內容（可改 station_splits、run_splits 或 avg_run_seconds）。"
@@ -542,6 +567,13 @@ export async function PATCH(request: Request) {
     /* --- 欄位存在性：未貼 migration 時明確告知，不要讓管理員以為存進去了 --- */
     if (hasStation && !(await hasHyroxStationSplits())) {
       return jsonErr("8 站分段尚未開放，請稍後再試。", "SCHEMA_OUTDATED", 400);
+    }
+    if (hasMetrics && !(await hasHyroxExtraMetrics(supabase))) {
+      return jsonErr(
+        "完賽數據尚未開放，請先執行 supabase/migration-20261202-extra-metrics.sql。",
+        "SCHEMA_OUTDATED",
+        400
+      );
     }
     if (hasAthlete && !(await hasHyroxAthleteName(supabase))) {
       return jsonErr(
@@ -645,6 +677,18 @@ export async function PATCH(request: Request) {
       auditParts.push(name.value ? `運動員姓名=${name.value}` : "運動員姓名（清空）");
     }
 
+    if (hasMetrics) {
+      const metrics = normalizeExtraMetrics(body.extra_metrics);
+      if (!metrics.ok) {
+        return jsonValidation({ extra_metrics: metrics.error });
+      }
+      patch.extra_metrics = metrics.value;
+      const filled = countFilledMetrics(metrics.value);
+      auditParts.push(
+        filled > 0 ? `完賽數據（${filled}/6 項）` : "完賽數據（清空）"
+      );
+    }
+
     /* --- 寫入（RLS：results_admin_update 只放行管理員）--- */
     const { error: updateErr } = await supabase
       .from("hyrox_results")
@@ -659,6 +703,22 @@ export async function PATCH(request: Request) {
           "VALIDATION",
           400
         );
+      }
+      // 23514 = CHECK 約束（例如 DB 的年齡組別格式還沒放寬）：回 400，不要 500
+      if (updateErr.code === "23514") {
+        const detail = `${updateErr.message ?? ""} ${updateErr.details ?? ""}`;
+        if (/age_group/.test(detail)) {
+          return jsonValidation({
+            age_group: "年齡組別格式錯誤（可用 35-39、U40 或 40+）。",
+          });
+        }
+        if (/extra_metrics/.test(detail)) {
+          return jsonValidation({ extra_metrics: "完賽數據格式錯誤，請檢查。" });
+        }
+        if (/athlete_name/.test(detail)) {
+          return jsonValidation({ athlete_name: "運動員姓名格式錯誤（1–40 字）。" });
+        }
+        return jsonValidation({}, "資料格式不符合規定，請檢查後再試。");
       }
       if (isSchemaMissing(updateErr)) return schemaOutdated();
       return jsonInternal("PATCH /api/admin/hyrox/results update", updateErr);
@@ -689,6 +749,7 @@ export async function PATCH(request: Request) {
       ...(hasAvg ? { avg_run_seconds: patch.avg_run_seconds } : {}),
       ...(hasAge ? { age_group: patch.age_group } : {}),
       ...(hasAthlete ? { athlete_name: patch.athlete_name } : {}),
+      ...(hasMetrics ? { extra_metrics: patch.extra_metrics } : {}),
     });
   } catch (err) {
     return jsonInternal("PATCH /api/admin/hyrox/results", err);

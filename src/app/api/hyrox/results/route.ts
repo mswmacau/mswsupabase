@@ -32,6 +32,7 @@ import { todayISO } from "@/lib/utils";
 import {
   hasHyroxAgeGroup,
   hasHyroxAthleteName,
+  hasHyroxExtraMetrics,
   hasHyroxRaces,
   hasHyroxRunSplits,
   hasHyroxSplitImage,
@@ -41,6 +42,7 @@ import { normalizeStationSplits } from "@/lib/hyrox-stations";
 import { normalizeAvgRun, normalizeRunSplits } from "@/lib/hyrox-runs";
 import { normalizeAgeGroup } from "@/lib/hyrox-age-group";
 import { normalizeAthleteName } from "@/lib/hyrox-athlete-name";
+import { normalizeExtraMetrics } from "@/lib/hyrox-extra-metrics";
 import {
   isUuid,
   jsonBadJson,
@@ -255,7 +257,15 @@ export async function POST(request: Request) {
       else fields.athlete_name = parsedName.error;
     }
 
-    // 年齡組別（選填；OCR 預填後由會員確認）：只收 NN-NN
+    // 完賽數據（選填；ISSUE-86）：名次／分段構成／配速，一個 jsonb
+    let extraMetrics: Record<string, number> | null = null;
+    if (body.extra_metrics !== undefined && body.extra_metrics !== null) {
+      const metrics = normalizeExtraMetrics(body.extra_metrics);
+      if (metrics.ok) extraMetrics = metrics.value;
+      else fields.extra_metrics = metrics.error;
+    }
+
+    // 年齡組別（選填；OCR 預填後由會員確認）：NN-NN／U40／40+
     let ageGroup: string | null = null;
     if (body.age_group !== undefined && body.age_group !== null) {
       const parsedAge = normalizeAgeGroup(body.age_group);
@@ -411,17 +421,33 @@ export async function POST(request: Request) {
       return jsonValidation({ image_path: "請重新上傳完賽證明截圖。" });
     }
 
-    /* --- 重複提交先查（給友好訊息）；unique 23505 是最終防線（並發雙擊）--- */
-    const { data: existing, error: existingErr } = await supabase
+    /*
+     * 重複提交先查（給友好訊息）；unique 是最終防線（並發雙擊）。
+     *
+     * 【ISSUE-87】判重鍵加入「賽事」維度：
+     *   舊邏輯只看人＋類別＋日期，所以同一天兩場不同賽事、或同一場賽事的
+     *   兩個項目，第二筆會被誤擋成 409。現在的規則：
+     *     · 有 race_id → 用 race_id 認賽事
+     *     · 沒有 race_id → 用賽事名稱正規化（trim＋小寫＋壓縮空白）比對
+     *   同賽事同類別同一天仍然擋（防手滑重複提交）。
+     */
+    const { data: sameDay, error: existingErr } = await supabase
       .from("hyrox_results")
-      .select("id")
+      .select("id,race_id,race_name")
       .eq("user_id", user.id)
       .eq("division_code", divisionCode)
-      .eq("race_date", raceDate)
-      .maybeSingle();
+      .eq("race_date", raceDate);
 
     if (existingErr) return dbFail("POST /api/hyrox/results read existing", existingErr);
-    if (existing) return jsonConflict("你已在這個類別提交過這一天的成績。");
+
+    const incomingName = normRaceName(raceName);
+    const isDuplicate = ((sameDay as { id: string; race_id: string | null; race_name: string }[] | null) ?? [])
+      .some((r) => {
+        if (raceId && r.race_id && r.race_id === raceId) return true;
+        return normRaceName(r.race_name) === incomingName;
+      });
+
+    if (isDuplicate) return jsonConflict("你已在這個類別提交過這一天的成績。");
 
     /* --- 寫入（status 明確送 'pending'，與 RLS with check 同值）--- */
     const insertRow: Record<string, unknown> = {
@@ -492,6 +518,20 @@ export async function POST(request: Request) {
     }
 
     /*
+     * 完賽數據（migration-20261202-extra-metrics.sql）：同樣「先問再寫」。
+     */
+    if (extraMetrics) {
+      if (await hasHyroxExtraMetrics(supabase)) {
+        insertRow.extra_metrics = extraMetrics;
+      } else {
+        dropped.push("extra_metrics");
+        console.warn(
+          "[api/hyrox/results] extra_metrics 欄位不存在（migration 未貼），本次提交不含完賽數據。"
+        );
+      }
+    }
+
+    /*
      * 運動員姓名（migration-20261202-athlete-name.sql）：同樣「先問再寫」。
      */
     if (athleteName) {
@@ -544,6 +584,7 @@ export async function POST(request: Request) {
         "split_image_path",
         "age_group",
         "athlete_name",
+        "extra_metrics",
       ];
       const stripped = OPTIONAL_COLUMNS.filter((k) => k in insertRow);
       if (stripped.length > 0) {
@@ -562,6 +603,33 @@ export async function POST(request: Request) {
     if (insertError) {
       if (insertError.code === "23505") {
         return jsonConflict("你已在這個類別提交過這一天的成績。");
+      }
+      /*
+       * 23514 = CHECK 約束。最常見的情況是「程式已支援新格式、DB 的舊約束還沒換」
+       * （例如年齡組別 U40 已通過 API 驗證，但 DB 仍是 ^[0-9]{2}-[0-9]{2}$）。
+       * 這種情況回 500 會讓會員以為系統壞了，實際上是站方還沒貼 migration；
+       * 依約束名給對應欄位的可讀訊息，其餘一律 400 通用文案（不回 Postgres 原文）。
+       */
+      if (insertError.code === "23514") {
+        const detail = `${insertError.message ?? ""} ${insertError.details ?? ""}`;
+        if (/age_group/.test(detail)) {
+          return jsonValidation({
+            age_group: "年齡組別格式錯誤（可用 35-39、U40 或 40+）。",
+          });
+        }
+        if (/run_splits/.test(detail)) {
+          return jsonValidation({ run_splits: "跑步分段格式錯誤，請檢查。" });
+        }
+        if (/extra_metrics/.test(detail)) {
+          return jsonValidation({ extra_metrics: "完賽數據格式錯誤，請檢查。" });
+        }
+        if (/athlete_name/.test(detail)) {
+          return jsonValidation({ athlete_name: "運動員姓名格式錯誤（1–40 字）。" });
+        }
+        if (/station_splits/.test(detail)) {
+          return jsonValidation({ station_splits: "項目時間格式錯誤，請檢查。" });
+        }
+        return jsonValidation({}, "資料格式不符合規定，請檢查後再試。");
       }
       // 23503 = FK：可能是 division_code（不存在），也可能是 race_id（賽事被同時封存／刪除）
       if (insertError.code === "23503") {
@@ -648,6 +716,18 @@ export async function DELETE(request: Request) {
 /* =============================================================
  * 內部工具
  * ============================================================= */
+
+/**
+ * 賽事名稱正規化（判重用）：trim、轉小寫、連續空白壓成一個。
+ * 為什麼不能直接在 SQL 比：沒有 race_id 的舊資料可能是「HYROX Macau 2026」
+ * 與「hyrox macau  2026」這種寫法差異，DB 的 lower(btrim()) 抓不到中間空白。
+ */
+function normRaceName(name: unknown): string {
+  return String(name ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+}
 
 /** YYYY-MM-DD 是否為真實存在的日期（擋 2026-02-30；不靠 Date 自動進位） */
 function isRealDate(s: string): boolean {

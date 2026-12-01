@@ -306,6 +306,11 @@ export function hasHyroxAthleteName(supabase: SupabaseClient): Promise<boolean> 
   return hasHyroxResultColumn(supabase, "athlete_name");
 }
 
+/** 完賽數據 jsonb（migration-20261202-extra-metrics.sql） */
+export function hasHyroxExtraMetrics(supabase: SupabaseClient): Promise<boolean> {
+  return hasHyroxResultColumn(supabase, "extra_metrics");
+}
+
 /**
  * 清空探測快取。**只給測試用**（例如測試要在同一個 process 內
  * 模擬「migration 前 / migration 後」兩種狀態）。
