@@ -762,7 +762,16 @@ export async function runOcr(
     await worker.setParameters({ tessedit_char_whitelist: "" });
   }
 
-  const at = (key: SplitKey) => (tablePresent ? slots[SPLIT_ROWS.indexOf(key)] : null);
+  /*
+   * 站主要求「看不清就留空，不要猜」：表格若只對到零星幾格（例如完賽頁底部剛好露出的
+   * 一兩行），寧可整組當作沒有，也不要填 2 段跑步讓使用者誤以為抓到了。
+   * 門檻 6 格＝至少要有「Avg＋Run1＋兩站」這種規模才值得顯示。
+   */
+  const filledCount = slots.filter((v) => v !== null).length;
+  const effectivelyPresent = tablePresent && filledCount >= 6;
+
+  const at = (key: SplitKey) =>
+    effectivelyPresent ? slots[SPLIT_ROWS.indexOf(key)] : null;
   const stations: Record<string, number> = {};
   for (const code of STATION_CODES) {
     const v = at(code as SplitKey);
