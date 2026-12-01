@@ -233,7 +233,7 @@ export function HyroxEventForm({
               onChange={(e) => setEventDate(e.target.value)}
             />
           </Field>
-          <Field label="開始時間" htmlFor="hx-start" hint="例如 09:00">
+          <Field label="開始時間" htmlFor="hx-start" hint="例如 09:00" error={fieldErrors.start_time}>
             <input
               id="hx-start"
               className="field"
@@ -243,7 +243,7 @@ export function HyroxEventForm({
               placeholder="09:00"
             />
           </Field>
-          <Field label="結束時間" htmlFor="hx-end" hint="例如 11:30">
+          <Field label="結束時間" htmlFor="hx-end" hint="例如 11:30" error={fieldErrors.end_time}>
             <input
               id="hx-end"
               className="field"
@@ -256,7 +256,7 @@ export function HyroxEventForm({
         </div>
 
         <div className="grid gap-4 sm:grid-cols-3">
-          <Field label="地點" htmlFor="hx-loc" className="sm:col-span-2">
+          <Field label="地點" htmlFor="hx-loc" className="sm:col-span-2" error={fieldErrors.location}>
             <input
               id="hx-loc"
               className="field"
