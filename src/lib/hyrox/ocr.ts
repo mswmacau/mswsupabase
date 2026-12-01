@@ -516,8 +516,16 @@ export async function runOcr(
    * 不針對特定檔案放寬門檻，只是多跑一次。
    */
   const timeRowsOf = (rs: Row[]) => rs.filter((r) => r.seconds !== null).length;
-  /** 用過右欄裁切 → y 是裁切座標，不能再拿去整張圖逐行重試 */
+  /** 用過裁切 → y 是裁切座標，不能再拿去整張圖逐行重試 */
   let usedCropFallback = false;
+
+  /*
+   * 表格重試（2026-12-02）：手機截圖被壓到 720 寬時，全文與「右欄裁切」都可能只抓到
+   * 幾個時間 → 使用者看到「只有完賽時間、8 站空白」。這裡依序試三種策略，取抓到最多的：
+   *   1) 全文（上面已跑）
+   *   2) 右欄裁切（原圖座標）
+   *   3) 右欄裁切 → 放大 2 倍 → 反相＋threshold 160（低解析度截圖靠這步救）
+   */
   if (timeRowsOf(tableRows) < 12 && !tableFile) {
     const rect = {
       left: Math.round(canvas.width * 0.55),
@@ -537,7 +545,25 @@ export async function runOcr(
         usedCropFallback = true;
       }
     } catch {
-      /* 裁切重試失敗就沿原本結果 */
+      /* 策略 2 失敗就往下 */
+    }
+
+    if (timeRowsOf(tableRows) < 12) {
+      try {
+        const upscaled = crop(
+          canvas,
+          { x: rect.left, y: rect.top, w: rect.width, h: rect.height },
+          2
+        );
+        const rr2 = await worker.recognize(upscaled, {}, { text: true, tsv: true });
+        const rows2 = rowsFromTsv(rr2.data.tsv);
+        if (timeRowsOf(rows2) > timeRowsOf(tableRows)) {
+          tableRows = rows2;
+          usedCropFallback = true;
+        }
+      } catch {
+        /* 策略 3 失敗就沿原結果 */
+      }
     }
   }
 
