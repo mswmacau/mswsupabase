@@ -31,6 +31,7 @@ import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { todayISO } from "@/lib/utils";
 import {
   hasHyroxAgeGroup,
+  hasHyroxAthleteName,
   hasHyroxRaces,
   hasHyroxRunSplits,
   hasHyroxSplitImage,
@@ -39,6 +40,7 @@ import {
 import { normalizeStationSplits } from "@/lib/hyrox-stations";
 import { normalizeAvgRun, normalizeRunSplits } from "@/lib/hyrox-runs";
 import { normalizeAgeGroup } from "@/lib/hyrox-age-group";
+import { normalizeAthleteName } from "@/lib/hyrox-athlete-name";
 import {
   isUuid,
   jsonBadJson,
@@ -243,6 +245,14 @@ export async function POST(request: Request) {
       } else {
         splitImagePath = p;
       }
+    }
+
+    // 運動員姓名（選填；ISSUE-85）：成績截圖上的名字，可與帳號暱稱不同
+    let athleteName: string | null = null;
+    if (body.athlete_name !== undefined && body.athlete_name !== null) {
+      const parsedName = normalizeAthleteName(body.athlete_name);
+      if (parsedName.ok) athleteName = parsedName.value;
+      else fields.athlete_name = parsedName.error;
     }
 
     // 年齡組別（選填；OCR 預填後由會員確認）：只收 NN-NN
@@ -482,6 +492,20 @@ export async function POST(request: Request) {
     }
 
     /*
+     * 運動員姓名（migration-20261202-athlete-name.sql）：同樣「先問再寫」。
+     */
+    if (athleteName) {
+      if (await hasHyroxAthleteName(supabase)) {
+        insertRow.athlete_name = athleteName;
+      } else {
+        dropped.push("athlete_name");
+        console.warn(
+          "[api/hyrox/results] athlete_name 欄位不存在（migration 未貼），本次提交不含運動員姓名。"
+        );
+      }
+    }
+
+    /*
      * 年齡組別（migration-20261201-age-group.sql）：同樣「先問再寫」。
      */
     if (ageGroup) {
@@ -519,6 +543,7 @@ export async function POST(request: Request) {
         "avg_run_seconds",
         "split_image_path",
         "age_group",
+        "athlete_name",
       ];
       const stripped = OPTIONAL_COLUMNS.filter((k) => k in insertRow);
       if (stripped.length > 0) {

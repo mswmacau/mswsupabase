@@ -29,6 +29,7 @@ import { writeAuditLog } from "@/lib/audit";
 import { HYROX_RESULTS_TAG } from "@/lib/queries";
 import {
   hasHyroxAgeGroup,
+  hasHyroxAthleteName,
   hasHyroxRaces,
   hasHyroxRunSplits,
   hasHyroxSplitImage,
@@ -46,6 +47,7 @@ import {
   RUN_SPLIT_CODES,
 } from "@/lib/hyrox-runs";
 import { normalizeAgeGroup } from "@/lib/hyrox-age-group";
+import { normalizeAthleteName } from "@/lib/hyrox-athlete-name";
 import {
   isUuid,
   jsonBadJson,
@@ -97,6 +99,8 @@ type RawRow = {
   station_splits?: unknown;
   /** 賽事主檔參照（migration-20261129-races.sql 未貼時不存在 → undefined） */
   race_id?: string | null;
+  /** 運動員姓名（migration-20261202-athlete-name.sql 未貼時不存在 → undefined） */
+  athlete_name?: string | null;
   /** 年齡組別（migration-20261201-age-group.sql 未貼時不存在 → undefined） */
   age_group?: string | null;
   /** 第二張截圖（migration-20261201-split-image.sql 未貼時不存在 → undefined） */
@@ -119,6 +123,7 @@ const PATCHABLE = [
   "run_splits",
   "avg_run_seconds",
   "age_group",
+  "athlete_name",
 ] as const;
 
 /** 跑步分段：把 DB 的 jsonb 收斂成 { run1: seconds, … } | null（形狀異常一律當未填） */
@@ -379,6 +384,8 @@ export async function GET(request: Request) {
     const supportsSplitImage = await hasHyroxSplitImage(supabase);
     // 年齡組別（migration-20261201-age-group.sql）
     const supportsAgeGroup = await hasHyroxAgeGroup(supabase);
+    // 運動員姓名（migration-20261202-athlete-name.sql）
+    const supportsAthleteName = await hasHyroxAthleteName(supabase);
 
     let columns =
       "id,division_code,race_name,race_date,finish_seconds,team_name," +
@@ -390,6 +397,7 @@ export async function GET(request: Request) {
     if (supportsRuns) columns += ",run_splits,avg_run_seconds";
     if (supportsSplitImage) columns += ",split_image_path";
     if (supportsAgeGroup) columns += ",age_group";
+    if (supportsAthleteName) columns += ",athlete_name";
 
     let query = supabase
       .from("hyrox_results")
@@ -473,6 +481,7 @@ export async function GET(request: Request) {
       // 未貼 migration 時恆為 null（前台顯示「未附」）
       // 未貼 migration 時恆為 null（後台顯示「未填」）
       age_group: supportsAgeGroup ? (r.age_group ?? null) : null,
+      athlete_name: supportsAthleteName ? (r.athlete_name ?? null) : null,
       split_proof_url:
         typeof r.split_image_path === "string" && r.split_image_path
           ? (urlMap.get(r.split_image_path) ?? null)
@@ -521,8 +530,9 @@ export async function PATCH(request: Request) {
     const hasRuns = "run_splits" in body;
     const hasAvg = "avg_run_seconds" in body;
     const hasAge = "age_group" in body;
+    const hasAthlete = "athlete_name" in body;
 
-    if (!hasStation && !hasRuns && !hasAvg && !hasAge) {
+    if (!hasStation && !hasRuns && !hasAvg && !hasAge && !hasAthlete) {
       return jsonValidation(
         {},
         "沒有要修改的內容（可改 station_splits、run_splits 或 avg_run_seconds）。"
@@ -532,6 +542,13 @@ export async function PATCH(request: Request) {
     /* --- 欄位存在性：未貼 migration 時明確告知，不要讓管理員以為存進去了 --- */
     if (hasStation && !(await hasHyroxStationSplits())) {
       return jsonErr("8 站分段尚未開放，請稍後再試。", "SCHEMA_OUTDATED", 400);
+    }
+    if (hasAthlete && !(await hasHyroxAthleteName(supabase))) {
+      return jsonErr(
+        "運動員姓名尚未開放，請先執行 supabase/migration-20261202-athlete-name.sql。",
+        "SCHEMA_OUTDATED",
+        400
+      );
     }
     if (hasAge && !(await hasHyroxAgeGroup(supabase))) {
       return jsonErr(
@@ -619,6 +636,15 @@ export async function PATCH(request: Request) {
       auditParts.push(age.value ? `年齡組別=${age.value}` : "年齡組別（清空）");
     }
 
+    if (hasAthlete) {
+      const name = normalizeAthleteName(body.athlete_name);
+      if (!name.ok) {
+        return jsonValidation({ athlete_name: name.error });
+      }
+      patch.athlete_name = name.value;
+      auditParts.push(name.value ? `運動員姓名=${name.value}` : "運動員姓名（清空）");
+    }
+
     /* --- 寫入（RLS：results_admin_update 只放行管理員）--- */
     const { error: updateErr } = await supabase
       .from("hyrox_results")
@@ -662,6 +688,7 @@ export async function PATCH(request: Request) {
       ...(hasRuns ? { run_splits: patch.run_splits } : {}),
       ...(hasAvg ? { avg_run_seconds: patch.avg_run_seconds } : {}),
       ...(hasAge ? { age_group: patch.age_group } : {}),
+      ...(hasAthlete ? { athlete_name: patch.athlete_name } : {}),
     });
   } catch (err) {
     return jsonInternal("PATCH /api/admin/hyrox/results", err);
