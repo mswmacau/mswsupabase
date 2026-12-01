@@ -63,6 +63,15 @@ export interface OcrOutcome {
     stations: { state: "ok" | "short" | "unknown"; diff: number | null };
     roxzone: { state: "ok" | "short" | "unknown"; diff: number | null };
   };
+  /** Race result 頁首四欄（地點／類別／年齡組／日期）；解析不到為 null */
+  header: {
+    place: string | null;
+    divisionText: string | null;
+    /** 對應到現有 8 個 division code；對不上為 null（不猜） */
+    divisionCode: string | null;
+    ageGroup: string | null;
+    dateISO: string | null;
+  } | null;
   /** 除錯用：19 行模板逐格是否有值 */
   filled: boolean[];
   /** 除錯用：token 的 y 序列取樣（前 5、後 5） */
@@ -260,6 +269,94 @@ export function secondsToHms(sec: number): string {
   const m = Math.floor((sec % 3600) / 60);
   const s = sec % 60;
   return [h, m, s].map((n) => String(n).padStart(2, "0")).join(":");
+}
+
+/**
+ * 英文類別 → 現有 8 個 division code（白客確認 code 不可變，缺的 4 類不硬映）。
+ * 對不上回 null，讓使用者自己選；硬映會把 Pro 成績混進普通雙人榜。
+ */
+export function mapDivisionText(text: string): string | null {
+  const t = text.toLowerCase();
+  if (/relay/.test(t)) return /mixed/.test(t) ? "mixed_relay" : null; // 男／女接力不存在
+  if (/double/.test(t)) {
+    if (/pro/.test(t)) return null; // Pro Doubles 不存在
+    if (/mixed/.test(t)) return "mixed_double";
+    if (/women/.test(t)) return "women_double";
+    if (/men/.test(t)) return "men_double";
+    return null;
+  }
+  if (/pro/.test(t)) {
+    if (/women/.test(t)) return "women_open_pro";
+    if (/men/.test(t)) return "men_open_pro";
+    return null;
+  }
+  if (/women/.test(t)) return "women_open";
+  if (/men/.test(t)) return "men_open";
+  return null;
+}
+
+/**
+ * Race result 頁首：`🇨🇳 Shenzhen · Pro Doubles Men · 35-39 · 16 8月 26`
+ * 容忍國旗 emoji（OCR 常讀成亂碼）、`·` 分隔符與多餘空白。
+ */
+export function parseHeader(text: string): NonNullable<OcrOutcome["header"]> | null {
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  // 頁首固定接在 "Race result" 之後；找不到就退回「含城市／類別關鍵字的那一行」
+  const idx = lines.findIndex((l) => /race\s*result/i.test(l));
+  const line =
+    (idx >= 0 ? lines[idx + 1] : undefined) ??
+    lines.find((l) => /(men|women|mixed|relay|double)/i.test(l) && /\d/.test(l));
+  if (!line) return null;
+
+  // 分隔符在 OCR 下會變形（· « ° - 等）→ 先全部換成 " - "，再按「空格-空格」切
+  const norm = line.replace(/[·•‧・«»°•]/g, " - ").replace(/\s+/g, " ").trim();
+  const segs = norm.split(/\s+-\s+/).map((x) => x.trim()).filter(Boolean);
+
+  // 地點：第一段去掉國旗／emoji／標點，只留字母
+  const place =
+    (segs[0] ?? "")
+      .replace(/[\u{1F1E6}-\u{1F1FF}]/gu, " ")
+      .replace(/[^\p{L}\s'-]/gu, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/^(?:[a-z]{1,3}\s+)+/, "")
+      .trim() || null;
+
+  const divisionText =
+    segs.find((x) => /(open|pro|doubles?|relay|mixed)\s*(men|women|doubles?)/i.test(x)) ??
+    segs.find((x) => /^(men|women|mixed)\b/i.test(x)) ??
+    null;
+
+  const ageMatch = line.match(/\b(\d{2})\s*[-–]\s*(\d{2})\b/);
+  const ageGroup = ageMatch ? `${ageMatch[1]}-${ageMatch[2]}` : null;
+
+  // 日期：`16 8月 26` 或 `21 Nov 26`（英文月份）；兩種都容錯
+  const MONTHS = ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"];
+  let dateISO: string | null = null;
+  const en = line.match(/(\d{1,2})\s*([A-Za-z]{3,9})\.?\s*(\d{2,4})\b/);
+  const zh = line.match(/(\d{1,2})\s*(\d{1,2})\s*月\s*(\d{2,4})/);
+  const build = (d: string, m: string, y: string) => {
+    const dd = Number(d);
+    const mm = Number(m);
+    let yy = Number(y);
+    if (yy < 100) yy += 2000;
+    return mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31
+      ? `${yy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`
+      : null;
+  };
+  if (zh) dateISO = build(zh[1], zh[2], zh[3]);
+  else if (en) {
+    const mi = MONTHS.indexOf(en[2].slice(0, 3).toLowerCase());
+    if (mi >= 0) dateISO = build(en[1], String(mi + 1), en[3]);
+  }
+
+  return {
+    place,
+    divisionText,
+    divisionCode: divisionText ? mapDivisionText(divisionText) : null,
+    ageGroup,
+    dateISO,
+  };
 }
 
 /** OCR 的一行（含 y 中心座標） */
@@ -475,6 +572,7 @@ export async function runOcr(
     avgRun: null,
     roxzone: null,
     status: "failed",
+    header: null,
     runningSeconds: null,
     functionalSeconds: null,
     roxTargetSeconds: null,
@@ -501,6 +599,10 @@ export async function runOcr(
    */
   const primaryRes = await worker.recognize(file, {}, { text: true, tsv: true });
   const rows = rowsFromTsv(primaryRes.data.tsv);
+  /** Race result 頁首（地點／類別／年齡組／日期）：任何分支都要帶出去 */
+  const header = parseHeader(primaryRes.data.text ?? "");
+  // eslint-disable-next-line no-console
+  console.log("[ocr] header", header);
 
   let tableRows = rows;
   if (tableFile) {
@@ -575,7 +677,7 @@ export async function runOcr(
   const timeRowCountEarly = tableRows.filter((r) => r.seconds !== null).length;
   const tableLikely = timeRowCountEarly >= 12;
   if (finishSeconds === null && !tableLikely) {
-    return { ...empty, tokens: sampleTokens(rows), reason: "no-finish" };
+    return { ...empty, header, tokens: sampleTokens(rows), reason: "no-finish" };
   }
 
   /*
@@ -730,6 +832,7 @@ export async function runOcr(
     runs,
     avgRun,
     roxzone,
+    header,
     /*
      * 只有表格（沒完賽時間）→ 一律 needs-confirm；就算加總看起來合理也不能自動套用。
      */
