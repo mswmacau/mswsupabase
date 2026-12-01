@@ -88,6 +88,16 @@ const nextConfig: NextConfig = {
         destination: "/",
         permanent: true, // 308
       },
+      /**
+       * ISSUE-04（2026-12-03）：`/challenge` 一直是 404。
+       * /run 就是挑戰賽頁（Challenge 入口），用 308 導過去；
+       * 寫在路由層才會回真正的 3xx（頁面層 redirect 在串流外殼下會變 200）。
+       */
+      {
+        source: "/challenge",
+        destination: "/run",
+        permanent: true, // 308
+      },
     ];
   },
 
