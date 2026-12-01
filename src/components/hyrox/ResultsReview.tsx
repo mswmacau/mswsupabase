@@ -76,6 +76,10 @@ export interface AdminResultRow {
   run_splits?: Record<string, number> | null;
   /** Avg Run（秒） */
   avg_run_seconds?: number | null;
+  /** 年齡組別（ISSUE-88；DB 未貼時 undefined） */
+  age_group?: string | null;
+  /** 運動員姓名（ISSUE-85） */
+  athlete_name?: string | null;
 }
 
 type StatusFilter = "pending" | "approved" | "rejected";
@@ -616,6 +620,13 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
                           </span>
                         )}
                       </span>
+                      {(row.age_group || row.athlete_name) && (
+                        <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-white/50">
+                          {row.athlete_name && <span>運動員 {row.athlete_name}</span>}
+                          {row.age_group && <span className="tnum">年齡組別 {row.age_group}</span>}
+                        </span>
+                      )}
+
                       {near && (
                         <span
                           className="slab inline-flex items-center border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-300"
