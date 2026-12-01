@@ -2,7 +2,13 @@
 // 下单 —— 双模式
 //
 // WECHAT_PAY_DEMO=true  → 演示模式：只建单，返回 mode:'demo'，前端弹自制支付面板
-// WECHAT_PAY_DEMO=false → 正式模式：调微信支付 V3 JSAPI 统一下单，返回 payParams
+// 其余（未设／空字串／其他值）→ 正式模式：调微信支付 V3 JSAPI 统一下单，返回 payParams
+//
+// 【fail-closed（ISSUE-05）】演示模式只认「明确等于 'true'」。
+//   旧写法 `process.env.WECHAT_PAY_DEMO || 'true'` 在「忘记设」时会**预设开演示**，
+//   等于任何人都能用自制面板把订单标成已付——这正是线上最危险的 fail-open。
+//   现在与 pay-mock-confirm 同口径：没设＝正式模式；正式模式缺任何 WXPAY_* 组态，
+//   在**建单之前**就回 400，不会留下 orphan 订单。
 //
 // ⚠️ 安全铁律：paySign 只能在服务端用商戶私鑰生成，前端永不接触私鑰（E-04）
 // 官方文档：https://pay.weixin.qq.com/docs/merchant/apis/mini-program-payment/direct-jsons/jsapi-prepay.html
@@ -18,7 +24,7 @@ import { ok, fail, failFromError, bizError } from '@/lib/mp/respond.js';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const isDemoMode = () => String(process.env.WECHAT_PAY_DEMO || 'true') === 'true';
+const isDemoMode = () => process.env.WECHAT_PAY_DEMO === 'true';
 
 export async function POST(request) {
   try {
@@ -30,6 +36,24 @@ export async function POST(request) {
     let order = null;
     let subject = 'MSW 活動報名費';
     let amount = 0;
+
+    /*
+     * 正式模式的前置檢查（必須在 createOrder 之前）：
+     *   ① 支付組態齊全（缺 MP_APPID／WXPAY_* → 400，不建单）
+     *   ② openid 有值（沒有就無法 JSAPI 下單）
+     * 這兩項原本都在建单之后才检查，导致「设定没齐」时会先产生一笔 pending 订单，
+     * 会员重试就多一笔——对帐最讨厌的那种脏数据。
+     */
+    const demo = isDemoMode();
+    let cfg = null;
+    let openid = null;
+    if (!demo) {
+      cfg = readPayConfig();
+      openid = row[F.member.openid];
+      if (!openid) {
+        throw bizError('INVALID_PARAM', '缺少 openid，請重新登入後再試', 400);
+      }
+    }
 
     // ---------- 情况一：已有订单（报名后再来支付）----------
     if (existOrderId) {
@@ -71,7 +95,7 @@ export async function POST(request) {
     }
 
     // ---------- 演示模式 ----------
-    if (isDemoMode()) {
+    if (demo) {
       return ok({
         mode: 'demo',
         orderId: order.id,
@@ -81,12 +105,7 @@ export async function POST(request) {
     }
 
     // ---------- 正式模式：微信支付 V3 JSAPI ----------
-    const cfg = readPayConfig();
-    const openid = row[F.member.openid];
-    if (!openid) {
-      throw bizError('INVALID_PARAM', '缺少 openid，請重新登入後再試', 400);
-    }
-
+    // 组态与 openid 已在上方检查过（cfg / openid 一定非空）
     const outTradeNo = String(order.id).replace(/-/g, '').slice(0, 32);
     const path = '/v3/pay/transactions/jsapi';
     const reqBody = {
@@ -166,7 +185,9 @@ function readPayConfig() {
   if (!env.WXPAY_PRIVATE_KEY) missing.push('WXPAY_PRIVATE_KEY');
   if (!env.WXPAY_NOTIFY_URL) missing.push('WXPAY_NOTIFY_URL');
   if (missing.length) {
-    throw bizError('INTERNAL', `支付設定未完成：缺少 ${missing.join('、')}`, 500);
+    // 400 而不是 500：这是「站方尚未完成设定」，不是伺服器故障；
+    // 而且必须在建单之前抛出，才不会留下没办法付的订单。
+    throw bizError('PAY_NOT_CONFIGURED', `支付設定未完成：缺少 ${missing.join('、')}`, 400);
   }
   return {
     appid: env.MP_APPID,
