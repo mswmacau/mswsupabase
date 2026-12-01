@@ -75,7 +75,7 @@ export function StationBoard({
               {rows.map((row) => (
                 <tr
                   key={`${row.public_code || row.result_id}-${row.race_date}-${row.rank}`}
-                  className="border-b border-[var(--line-fine)]"
+                  className="h-14 border-b border-[var(--color-ink-line)]"
                 >
                   <td className={`tnum py-3 text-sm font-bold ${stationRankClass(row.rank)}`}>
                     {row.rank}
@@ -106,7 +106,7 @@ export function StationBoard({
             {rows.map((row) => (
               <li
                 key={`${row.public_code || row.result_id}-${row.race_date}-${row.rank}`}
-                className="py-3"
+                className="min-h-[56px] border-b border-[var(--color-ink-line)] py-3"
               >
                 <div className="flex items-center gap-3">
                   <span

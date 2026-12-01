@@ -560,7 +560,7 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
             const runCount = countFilledRuns(row.run_splits);
             const runEditing = runOpenId === row.id;
             return (
-              <li key={row.id} className="card-dark p-4">
+              <li key={row.id} className="card-dark min-h-[72px] p-4">
                 <div className="flex flex-col gap-4 md:flex-row">
                   {/* 證明截圖（signed URL，1 小時） */}
                   <button
@@ -568,7 +568,7 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
                     onClick={() =>
                       setLightbox({ url: row.proof_url, label: `${row.display_name ?? "會員"} 的完賽證明` })
                     }
-                    className="slab group relative min-h-11 w-full flex-none overflow-hidden border border-white/15 bg-black/40 md:w-32"
+                    className="slab group relative w-full flex-none overflow-hidden rounded-xl border border-white/15 bg-black/40 md:w-32"
                     aria-label="查看完賽證明截圖大圖"
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -576,7 +576,7 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
                       src={row.proof_url}
                       alt={`${row.display_name ?? "會員"}的完賽證明截圖`}
                       loading="lazy"
-                      className="h-24 w-full object-contain md:h-20"
+                      className="aspect-[16/9] w-full object-contain"
                     />
                   </button>
 
@@ -590,7 +590,7 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
                           label: `${row.display_name ?? "會員"} 的項目時間截圖`,
                         })
                       }
-                      className="slab group relative min-h-11 w-full flex-none overflow-hidden border border-white/15 bg-black/40 md:w-32"
+                      className="slab group relative w-full flex-none overflow-hidden rounded-xl border border-white/15 bg-black/40 md:w-32"
                       aria-label="查看項目時間截圖大圖"
                     >
                       {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -598,7 +598,7 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
                         src={row.split_proof_url}
                         alt={`${row.display_name ?? "會員"}的項目時間截圖`}
                         loading="lazy"
-                        className="h-24 w-full object-contain md:h-20"
+                        className="aspect-[16/9] w-full object-contain"
                       />
                       <span className="block border-t border-white/10 bg-black/50 px-2 py-0.5 text-center text-[10px] font-semibold text-white/70">
                         項目時間截圖
