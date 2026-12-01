@@ -32,6 +32,7 @@ import { StationBoard } from "@/components/hyrox/StationBoard";
 import { ChipScroller } from "@/components/hyrox/ChipScroller";
 // 純格式化函式：必須來自非 "use client" 模組，否則 server 呼叫會拋錯
 import { formatFinish } from "@/lib/hyrox-format";
+import { divisionEn } from "@/lib/hyrox-division-en";
 import { HYROX_STATIONS } from "@/lib/hyrox-stations";
 import "../../public-ui.css";
 
@@ -303,7 +304,12 @@ export default async function HyroxResultsPage({
           {active && (
             <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--line-hairline-strong)] pb-4">
               <h2 className="text-2xl font-black tracking-tight md:text-3xl">
-                {active.label}
+                {active.label}{" "}
+                {divisionEn(active.code, active.label) && (
+                  <span className="mt-0.5 block text-sm font-semibold text-white/45">
+                    {divisionEn(active.code, active.label)}
+                  </span>
+                )}
               </h2>
               <span className="text-xs text-white/45">
                 共 {board.length} 筆已確認成績

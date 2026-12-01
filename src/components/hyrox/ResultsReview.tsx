@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import { AdminError, AdminModal, AdminNotice } from "@/components/admin/ui";
 import { patchHyrox, postHyrox, type HyroxApiResult } from "@/components/hyrox/api";
+import { divisionEn } from "@/lib/hyrox-division-en";
 import { formatDate } from "@/lib/utils";
 import {
   RUN_SPLIT_CODES,
@@ -607,8 +608,13 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
 
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="slab inline-flex items-center gap-1 border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-bold text-white/75">
-                        {row.division_label}
+                      <span className="slab inline-flex flex-col items-start border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-bold text-white/75">
+                        <span>{row.division_label}</span>
+                        {divisionEn(row.division_code, row.division_label) && (
+                          <span className="text-[10px] font-semibold text-white/40">
+                            {divisionEn(row.division_code, row.division_label)}
+                          </span>
+                        )}
                       </span>
                       {near && (
                         <span

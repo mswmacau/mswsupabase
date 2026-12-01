@@ -19,6 +19,7 @@
 import { Trophy } from "lucide-react";
 import { formatDate } from "@/lib/utils";
 import { formatStationTime } from "@/lib/hyrox-stations";
+import { divisionEn } from "@/lib/hyrox-division-en";
 import type { HyroxStationLeaderboardRow } from "@/lib/types";
 
 /** 站榜前三名沿用頒獎台金／銀／銅；第 4 名起用弱色 */
@@ -84,6 +85,11 @@ export function StationBoard({
                   </td>
                   <td className="py-3 pr-3 text-sm text-white/60">
                     <span className="block truncate">{row.division_label}</span>
+                    {divisionEn(row.division_code, row.division_label) && (
+                      <span className="block truncate text-[11px] text-white/35">
+                        {divisionEn(row.division_code, row.division_label)}
+                      </span>
+                    )}
                   </td>
                   <td className="tnum py-3 text-right text-sm font-bold text-white">
                     {formatStationTime(row.seconds)}
@@ -116,7 +122,14 @@ export function StationBoard({
                   </span>
                 </div>
                 <div className="mt-1 flex items-center justify-between gap-3 pl-9 text-xs text-white/45">
-                  <span className="min-w-0 truncate">{row.division_label}</span>
+                  <span className="min-w-0 truncate">
+                    {row.division_label}
+                    {divisionEn(row.division_code, row.division_label) && (
+                      <span className="ml-1.5 text-white/35">
+                        {divisionEn(row.division_code, row.division_label)}
+                      </span>
+                    )}
+                  </span>
                   <span className="flex-none">{formatDate(row.race_date)}</span>
                 </div>
               </li>

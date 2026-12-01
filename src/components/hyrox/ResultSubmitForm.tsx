@@ -35,6 +35,7 @@ import { RULES } from "@/lib/config";
 import { todayISO } from "@/lib/utils";
 import { UPLOAD_LIMIT_HINT, uploadImageFile } from "@/lib/upload";
 import { ImgError } from "@/lib/image-compress";
+import { divisionEn } from "@/lib/hyrox-division-en";
 import { createClient } from "@/lib/supabase/client";
 import type { OcrOutcome } from "@/lib/hyrox/ocr";
 import { FetchError, postJson, requestJson } from "@/lib/fetch-json";
@@ -1688,6 +1689,11 @@ function DivisionCard({
       }`}
     >
       <span className="block break-words leading-snug">{division.label}</span>
+      {divisionEn(division.code, division.label) && (
+        <span className="mt-0.5 block text-[10px] leading-tight text-white/45">
+          {divisionEn(division.code, division.label)}
+        </span>
+      )}
       <span
         aria-hidden
         className={`mt-1 block text-[10px] font-semibold uppercase tracking-[0.14em] ${
