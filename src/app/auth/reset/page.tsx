@@ -231,11 +231,11 @@ export default function ResetPasswordPage() {
                   </span>
                 </div>
                 <p className="text-xs leading-relaxed text-white/55">
-                  重設連結有時效，且只能使用一次。請回到登入頁重新申請「忘記密碼」，
+                  重設連結有時效，且只能使用一次。請重新申請「忘記密碼」，
                   或透過 WhatsApp 聯絡館方人員協助重寄。
                 </p>
-                <Link href="/login" className="btn-base btn-vital w-full">
-                  回登入頁重新申請
+                <Link href="/auth/forgot" className="btn-base btn-vital w-full">
+                  重新申請
                 </Link>
               </div>
             )}

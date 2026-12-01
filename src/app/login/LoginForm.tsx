@@ -128,6 +128,15 @@ export function LoginForm({
           />
         </div>
 
+        <p className="-mt-1 text-right text-sm">
+          <Link
+            href="/auth/forgot"
+            className="inline-flex min-h-11 items-center text-white/60 underline-offset-4 transition hover:text-white hover:underline"
+          >
+            忘記密碼
+          </Link>
+        </p>
+
         <button
           type="submit"
           disabled={pending}
