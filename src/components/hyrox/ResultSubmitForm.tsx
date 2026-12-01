@@ -404,7 +404,11 @@ export function ResultSubmitForm({
     const picked = races?.find((r) => r.id === id) ?? null;
     // 「其他（自行輸入）」→ 清空交給使用者打；此時 race_id 不送
     setRaceName(picked ? picked.name : "");
-    if (picked?.held_on) setRaceDate(picked.held_on);
+    /*
+     * ISSUE-82：只有日期還空著才自動填。使用者已手填的日期不能被選賽事覆寫
+     * （同一賽事可能分兩天，手填值才是真的）。
+     */
+    if (picked?.held_on && raceDate.trim() === "") setRaceDate(picked.held_on);
     setFieldErrors((prev) => ({ ...prev, race_name: undefined }));
   }
 
