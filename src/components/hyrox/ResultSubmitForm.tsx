@@ -192,7 +192,6 @@ export function ResultSubmitForm({
   const [raceId, setRaceId] = useState("");
   const [teamName, setTeamName] = useState("");
   const [teammates, setTeammates] = useState<string[]>([]);
-  const [note, setNote] = useState("");
 
   /* 8 站分段（選填）：輸入框存「使用者打的字」（4:21 或 261），送出前才解析成秒數；
      摺疊預設收起（工單 §四-1），不展開完全不影響提交 */
@@ -517,7 +516,6 @@ export function ResultSubmitForm({
         team_name: isTeam ? teamName.trim() : null,
         teammates: isTeam ? teammates.map((t) => t.trim()) : [],
         image_path: imagePath,
-        note: note.trim() === "" ? null : note.trim(),
         // 8 站分段（選填）：全空送 null，API 存 NULL；未貼 migration 時 API 會剝掉
         station_splits: stationSplitsValue(),
         split_image_path: splitPath,
@@ -690,7 +688,6 @@ export function ResultSubmitForm({
     setRaceId("");
     setTeamName("");
     setTeammates([]);
-    setNote("");
     setStationInput({});
     setStationOpen(false);
     setRunInput({});
@@ -1624,22 +1621,6 @@ export function ResultSubmitForm({
           )}
         </div>
 
-        {/* 備註（選填） */}
-        <div>
-          <label className={LABEL_CLASS} htmlFor="result-note">
-            <span className="min-w-0 break-words">備註（選填）</span>
-          </label>
-          <input
-            id="result-note"
-            name="result-note"
-            type="text"
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            maxLength={200}
-            placeholder="例：組別、風速等想補充的資料"
-            className="field min-h-11"
-          />
-        </div>
       </div>
 
       {/* 送出（凍結文案 §5-5：提交按鈕） */}
