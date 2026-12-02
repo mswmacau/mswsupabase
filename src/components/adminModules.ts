@@ -84,6 +84,8 @@ export const PATH_MODULE: Record<string, AdminModule> = {
   "/admin/hyrox": "events",
   // 完賽榜類別管理（12 個比賽類別）：與 HYROX 同屬活動模組
   "/admin/hyrox-divisions": "events",
+  // 活動名單（活動報名＋班表報名合併）：與活動同一模組
+  "/admin/event-roster": "events",
   "/admin/members": "members",
   "/admin/review": "review",
   "/admin/points": "points",

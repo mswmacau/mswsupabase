@@ -116,6 +116,8 @@ const GROUPS: NavGroup[] = [
       // 活動分兩個分頁（一般活動 / HYROX），吸收 HYROX 場次
       { href: "/admin/events", label: "活動", icon: CalendarDays },
       { href: "/admin/races", label: "賽事名單", icon: Trophy },
+      // 活動名單：活動報名與班表報名合併成同一份（2026-12-02）
+      { href: "/admin/event-roster", label: "活動名單", icon: Users },
     ],
   },
   {
