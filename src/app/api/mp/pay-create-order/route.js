@@ -83,15 +83,26 @@ export async function POST(request) {
         throw bizError('EVENT_FULL', '名額已滿', 409);
       }
 
-      order = await createOrder({
-        memberId: member.id,
-        eventId: String(eventId),
-        amount: event.fee,
-        subject: `${event.title} 報名費`,
-        requestId: requestId || `pay_${member.id}_${eventId}`,
-      });
-      subject = order.subject;
-      amount = order.amount;
+      /*
+       * ISSUE-95：演示模式原本也會呼叫 createOrder → 在 mp_orders 留下一筆
+       * 永遠不會付款的 pending 訂單（孤兒單）。對帳時最難解釋的就是這種。
+       * 演示模式只需要「看起來像一張單」給前端走流程，不需要真的寫 DB。
+       */
+      if (demo) {
+        subject = `${event.title} 報名費`;
+        amount = event.fee;
+        order = { id: `demo_${Date.now()}`, subject, amount };
+      } else {
+        order = await createOrder({
+          memberId: member.id,
+          eventId: String(eventId),
+          amount: event.fee,
+          subject: `${event.title} 報名費`,
+          requestId: requestId || `pay_${member.id}_${eventId}`,
+        });
+        subject = order.subject;
+        amount = order.amount;
+      }
     }
 
     // ---------- 演示模式 ----------
