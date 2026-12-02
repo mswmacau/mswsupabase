@@ -1,5 +1,13 @@
 import type { NextConfig } from "next";
 
+/*
+ * ISSUE-61：CSP 的白名單來源。改 Supabase 專案時只改這三行。
+ * storage host 之所以獨立寫，是因為 Storage 走同一個 host 的路徑，
+ * 但保留變數方便日後若改用自訂 Storage 網域。
+ */
+const SUPABASE_HOST = "yaacbsdltqfdzwmawzes.supabase.co";
+const SUPABASE_STORAGE_HOST = SUPABASE_HOST;
+
 const nextConfig: NextConfig = {
   // H1：禁止 Server Actions。WAF 會攔截帶 next-action header 的 POST，
   // 所有寫入一律 Route Handler + 前端 fetch。
@@ -26,7 +34,7 @@ const nextConfig: NextConfig = {
       //    否則遠端圖會 400。這是有意的取捨：精確白名單優先於方便。
       {
         protocol: "https",
-        hostname: "yaacbsdltqfdzwmawzes.supabase.co",
+        hostname: SUPABASE_HOST,
         pathname: "/storage/v1/object/public/**",
       },
     ],
@@ -137,12 +145,16 @@ const nextConfig: NextConfig = {
        */
       "worker-src 'self' blob:",
       "style-src 'self' 'unsafe-inline'",
-      // data:/blob: 供截圖預覽（URL.createObjectURL）與內聯圖示；
-      // *.supabase.co 供 Supabase Storage 公開圖
-      "img-src 'self' data: blob: https://*.supabase.co",
+      /*
+       * data:/blob: 供截圖預覽（URL.createObjectURL）與內聯圖示。
+       * ISSUE-61：原本寫 https://*.supabase.co——任何 Supabase 專案的圖片都放行，
+       * 等於讓別的專案（甚至攻擊者自己的專案）可以充當本站圖片來源。
+       * 收緊成「本專案 host + 本專案 Storage 網域」。
+       */
+      `img-src 'self' data: blob: https://${SUPABASE_HOST} https://${SUPABASE_STORAGE_HOST}`,
       "font-src 'self' data:",
-      // Supabase REST / Auth / Realtime；瀏覽器直傳 Storage 也走這裡
-      "connect-src 'self' https://*.supabase.co wss://*.supabase.co",
+      // ISSUE-61：REST / Auth / Realtime 與 Storage 直傳都只限本專案
+      `connect-src 'self' https://${SUPABASE_HOST} wss://${SUPABASE_HOST} https://${SUPABASE_STORAGE_HOST}`,
       "object-src 'none'",
       "base-uri 'self'",
       "form-action 'self'",
