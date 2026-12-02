@@ -141,7 +141,8 @@ export function macauToday(): string {
       day: "2-digit",
     }).format(new Date());
   } catch {
-    return new Date().toISOString().slice(0, 10);
+    // ISSUE-27：Intl 失敗時也不要用 UTC 取日（澳門凌晨會差一日）
+    return new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
   }
 }
 

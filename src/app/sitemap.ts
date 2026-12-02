@@ -12,9 +12,17 @@ const SITE_URL =
   process.env.NEXT_PUBLIC_SITE_URL ?? "https://www.mswmacau.com";
 
 export default function sitemap(): MetadataRoute.Sitemap {
+  /*
+   * ISSUE-26：原本漏了三個公開內容頁（/hyrox、/hyrox/results、/races），
+   * 搜尋引擎只知道活動與訓練，卻不知道最核心的戶外 HYROX 與完賽榜。
+   * /pricing、/about 是 308 轉址頁，刻意不列（重複內容）。
+   */
   const routes = [
     "",
     "/events",
+    "/hyrox",
+    "/hyrox/results",
+    "/races",
     "/training",
     "/run",
     "/leaderboard",

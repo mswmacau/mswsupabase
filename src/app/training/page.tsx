@@ -14,7 +14,7 @@ import { NextSessionCard } from "@/components/fx/NextSessionCard";
 import { SessionFilter } from "@/components/fx/SessionFilter";
 import { RULES } from "@/lib/config";
 import type { SitePageTraining } from "@/lib/content";
-import { formatDate, formatTimeRange, weekdayLabel } from "@/lib/utils";
+import { formatDate, formatTimeRange, todayISO, weekdayLabel } from "@/lib/utils";
 import type { TrainingSession } from "@/lib/types";
 
 /** T-19：頁面標題改讀 site_pages.training（DB 無值 → 回落預設＝現有硬編碼） */
@@ -43,7 +43,12 @@ export default async function TrainingPage() {
 
   const myMap = new Map(checkins.map((c) => [c.session_id, c.status]));
 
-  const today = new Date().toISOString().slice(0, 10);
+  /*
+   * ISSUE-27：原本直接用 UTC 取日。澳門凌晨 00:00–08:00 時 UTC 還是前一天，
+   * 會讓「今天」的場次被當成過去而從清單消失（12/16 活動當晚尤其明顯）。
+   * 改用 todayISO()（固定以 Asia/Macau 取日）。
+   */
+  const today = todayISO();
   // P2-1：getCachedAllSessions 是 session_date 降冪，直接 filter 出來會變成
   // 「最遠的一堂排最前」。這裡改成升冪，手機「先顯示最近 5 場」才有意義。
   const upcoming = supabaseSessions
