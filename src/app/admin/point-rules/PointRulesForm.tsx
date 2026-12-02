@@ -40,6 +40,7 @@ const GROUPS: { title: string; hint: string; items: RuleDef[] }[] = [
     title: "活動",
     hint: "由管理員確認活動簽到後發放。",
     items: [
+      { key: "paid_event_bonus", label: "付費活動報名獎", desc: "HYROX 等付費活動「確認付款」後發放（報名頁寫的 +30 就是這個值）。", unit: "分" },
       { key: "event_bonus", label: "活動出席", desc: "每筆活動簽到經確認後發放，同一簽到不重複。", unit: "分" },
       {
         key: "points_per_checkin",

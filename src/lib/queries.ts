@@ -701,6 +701,8 @@ export type PointRules = {
   monthlyGoalKm: number;
   monthlyBonus: number;
   eventBonus: number;
+  /** ISSUE-72：付費活動（HYROX）確認付款後的獎勵分 */
+  paidEventBonus: number;
 };
 
 export const POINT_RULES_TAG = "point-rules";
@@ -713,6 +715,7 @@ export const getPointRules = unstable_cache(
       monthlyGoalKm: RULES.MONTHLY_GOAL_KM,
       monthlyBonus: RULES.MONTHLY_BONUS_POINTS,
       eventBonus: 50,
+      paidEventBonus: 30,
     };
 
     const supabase = anonClient();
@@ -733,6 +736,7 @@ export const getPointRules = unstable_cache(
       monthlyGoalKm: num(d.monthly_goal_km, fallback.monthlyGoalKm),
       monthlyBonus: num(d.monthly_bonus, fallback.monthlyBonus),
       eventBonus: num(d.event_bonus, fallback.eventBonus),
+      paidEventBonus: num(d.paid_event_bonus, fallback.paidEventBonus),
     };
   }),
   ["point-rules"],

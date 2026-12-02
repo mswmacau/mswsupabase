@@ -31,6 +31,7 @@ import {
   getHyroxEventById,
   getHyroxEvents,
   getMyHyroxRegistrations,
+  getPointRules,
 } from "@/lib/queries";
 import { formatDate, todayISO, weekdayLabelOfDate } from "@/lib/utils";
 import { publicAssetUrl } from "@/lib/assets";
@@ -114,9 +115,10 @@ export default async function HyroxRegisterPage({
   }
 
   const today = todayISO();
-  const [events, mine] = await Promise.all([
+  const [events, mine, pointRules] = await Promise.all([
     getHyroxEvents(),
     getMyHyroxRegistrations(profile.id),
+    getPointRules(),
   ]);
 
   const next = pickNextEvent(events, today);
@@ -308,8 +310,8 @@ export default async function HyroxRegisterPage({
               <>
                 {/* 費用提醒 */}
                 <p className="mt-4 break-words text-xs leading-relaxed text-white/55">
-                  費用 {feeLabel(target.fee_cents ?? 5000)}，轉帳後上傳截圖。確認付款後加
-                  30 積分。
+                  費用 {feeLabel(target.fee_cents ?? 5000)}，轉帳後上傳截圖。確認付款後加{" "}
+                  {pointRules.paidEventBonus} 積分。
                 </p>
 
                 <div className="mt-5">

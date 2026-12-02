@@ -33,7 +33,11 @@ import {
   Wallet,
 } from "lucide-react";
 import { getCurrentProfile } from "@/lib/supabase/server";
-import { getHyroxEvents, getMyHyroxRegistrations } from "@/lib/queries";
+import {
+  getHyroxEvents,
+  getMyHyroxRegistrations,
+  getPointRules,
+} from "@/lib/queries";
 import { getHyroxSlides } from "@/lib/home-slides";
 import { SlideCarousel } from "@/components/home/SlideCarousel";
 import { formatDate, todayISO, weekdayLabel } from "@/lib/utils";
@@ -63,6 +67,8 @@ export const metadata: Metadata = {
 /** 訓練內容：HYROX 標準站點。文案移到 shared（往期詳情頁共用同一份） */
 
 export default async function HyroxPage() {
+  // ISSUE-72：報名頁寫死的「+30」改讀 DB（後台「付費活動報名獎」）
+  const pointRules = await getPointRules();
   const profile = await getCurrentProfile();
 
   /**
@@ -394,7 +400,7 @@ export default async function HyroxPage() {
                 {feeLabel(next?.fee_cents ?? 5000)}
               </p>
               <p className="mt-2 text-xs leading-relaxed text-white/60">
-                轉帳後上傳截圖，管理員核對後報名才算確認。確認後加 30 積分。
+                轉帳後上傳截圖，管理員核對後報名才算確認。確認後加 {pointRules.paidEventBonus} 積分。
               </p>
             </div>
 
