@@ -5,6 +5,7 @@ import { getCurrentProfile } from "@/lib/supabase/server";
 import { getMyPointsSummary, getPointLedger } from "@/lib/rewards";
 import { getPointRules } from "@/lib/queries";
 import { PointsLedger } from "@/components/PointsLedger";
+import { ClaimDailyLoginButton } from "@/components/ClaimDailyLoginButton";
 
 export const metadata = { title: "積分明細" };
 export const dynamic = "force-dynamic";
@@ -108,6 +109,15 @@ export default async function PointsPage() {
             <li>· 月達標（滿 {rules.monthlyGoalKm} km）+{rules.monthlyBonus}</li>
             <li>· 積分只計「已確認」的紀錄；未確認或已駁回不計分</li>
           </ul>
+          {/*
+            ISSUE-53：每日登入分是在登入當下 fire-and-forget 發的，
+            失敗時會員不會知道、也沒有補救入口。這裡給一個可重複按的補領鍵
+            （後端以每日冪等索引擋重複，按幾次都安全）。
+          */}
+          <div className="mt-4">
+            <ClaimDailyLoginButton />
+          </div>
+
           <p className="mt-3 text-[11px] leading-relaxed text-white/40">
             數字與後台「積分規則」同步；若你覺得加總對不上，多半是有紀錄仍未確認或已駁回，逐筆核對下方紀錄即可。
           </p>
