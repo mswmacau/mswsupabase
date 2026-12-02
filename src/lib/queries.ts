@@ -2803,7 +2803,7 @@ export const getHyroxStationLeaderboard = cache(
         .from("hyrox_station_leaderboard")
         .select(
           "result_id,station_code,station_label,station_order,division_code," +
-            "division_label,race_name,race_date,seconds,rank,display_name,public_code"
+            "division_label,race_name,race_date,seconds,rank,display_name,public_code,athlete_name"
         )
         .order("station_order", { ascending: true })
         .order("rank", { ascending: true })

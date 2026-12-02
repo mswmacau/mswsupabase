@@ -456,6 +456,7 @@ function BoardName({
 }: {
   row: {
     display_name: string | null;
+    athlete_name?: string | null;
     team_name: string | null;
     team_size: number;
     teammates: string[];
@@ -482,7 +483,11 @@ function BoardName({
     <p
       className={`min-w-0 break-words font-bold text-white ${big ? "mt-4 text-lg" : "text-sm"}`}
     >
-      {row.display_name ?? "會員"}
+      {/*
+        ISSUE-85：代人提交時要顯示真實運動員姓名，不是提交帳號。
+        有 athlete_name 就用它；舊資料沒有才退回 display_name。
+      */}
+      {row.athlete_name?.trim() || row.display_name || "會員"}
     </p>
   );
 }

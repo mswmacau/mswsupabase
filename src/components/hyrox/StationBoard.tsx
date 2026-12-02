@@ -81,7 +81,7 @@ export function StationBoard({
                     {row.rank}
                   </td>
                   <td className="min-w-0 py-3 pr-3 text-sm font-bold text-white">
-                    <span className="block truncate">{row.display_name ?? "會員"}</span>
+                    <span className="block truncate">{row.athlete_name?.trim() || row.display_name || "會員"}</span>
                   </td>
                   <td className="py-3 pr-3 text-sm text-white/60">
                     <span className="block truncate">{row.division_label}</span>
@@ -115,7 +115,7 @@ export function StationBoard({
                     {row.rank}
                   </span>
                   <span className="min-w-0 flex-1 break-words text-sm font-bold text-white">
-                    {row.display_name ?? "會員"}
+                    {row.athlete_name?.trim() || row.display_name || "會員"}
                   </span>
                   <span className="tnum flex-none text-sm font-bold text-white">
                     {formatStationTime(row.seconds)}

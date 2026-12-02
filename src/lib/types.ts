@@ -721,6 +721,8 @@ export interface HyroxStationLeaderboardRow {
   seconds: number;
   rank: number;
   display_name: string | null;
+  /** 真實運動員姓名（ISSUE-85）；舊資料或未填時為 null，顯示要退回 display_name */
+  athlete_name?: string | null;
   public_code: string;
 }
 
