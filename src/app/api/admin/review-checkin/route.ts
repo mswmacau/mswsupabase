@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { writeAuditLog } from "@/lib/audit";
+import { todayISO } from "@/lib/utils";
 import {
   jsonBadJson,
   jsonErr,
@@ -114,6 +115,22 @@ export async function POST(request: Request) {
 
     // P1-C：先讀出審核前的狀態，稽核摘要才能寫 before→after（讀不到就退化，不擋流程）
     const beforeSummary = await readCheckinBefore(supabase, checkinId);
+
+    /*
+     * ISSUE-70：未來場次不可「先核可、先給分」。
+     * 報名用的是 training_checkins(status=pending)，場次還沒到就可以被審核通過，
+     * 等於沒上課先拿分（戶外 HYROX 這類熱門場次尤其容易發生）。
+     * 規則：approve=true 時，場次日期必須 <= 今日（澳門）。
+     * 日期取不到（場次已刪／查詢失敗）時不擋——寧可放行也不要讓審核卡死。
+     */
+    if (approve && /^\d{4}-\d{2}-\d{2}$/.test(beforeSummary.sessionDate)) {
+      if (beforeSummary.sessionDate > todayISO()) {
+        return jsonValidation(
+          { checkin_id: "場次尚未舉行，無法核可簽到。" },
+          "場次尚未舉行，無法核可簽到。"
+        );
+      }
+    }
 
     const { error } = await supabase.rpc("review_checkin", {
       p_checkin_id: checkinId,
