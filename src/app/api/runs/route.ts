@@ -22,8 +22,25 @@ const BUCKET = "run-screenshots";
 
 type Supabase = NonNullable<Awaited<ReturnType<typeof createClient>>>;
 
-/** 截圖物件是否真的存在（直傳後、寫 DB 前的存在性檢查） */
-async function screenshotExists(supabase: Supabase, path: string): Promise<boolean> {
+/**
+ * 截圖物件的伺服器端校驗（ISSUE-57）。
+ *
+ * 原本只檢查「物件存在」，大小與 MIME 完全交給前端（壓縮至 1.2MB、12MB 擋原檔）。
+ * 但會員可以用 anon key 直傳到自己的目錄，再帶路徑來提交——
+ * 前端限制形同虛設，bucket 的 10MB 上限就是實際可達值。
+ *
+ * 這裡改成讀 Storage 物件的 metadata 做二次校驗：
+ *   · 大小上限 2MB（前端目標 1.2MB，留壓縮波動空間；仍遠低於 bucket 10MB）
+ *   · MIME 只接受 jpeg / png / webp（heic 由前端轉檔後才上傳）
+ * metadata 讀不到（舊物件或 Storage 未回傳）→ 放行，避免誤殺正常提交；
+ * 這是「寧可漏一次」的取捨，已在註解明示。
+ */
+const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+const ALLOWED_MIMES = ["image/jpeg", "image/png", "image/webp"];
+
+type ShotCheck = { ok: true } | { ok: false; reason: string };
+
+async function checkScreenshot(supabase: Supabase, path: string): Promise<ShotCheck> {
   const idx = path.indexOf("/");
   const dir = idx === -1 ? "" : path.slice(0, idx);
   const base = path.slice(idx + 1);
@@ -33,8 +50,21 @@ async function screenshotExists(supabase: Supabase, path: string): Promise<boole
     limit: 20,
   });
 
-  if (error || !data?.length) return false;
-  return data.some((o) => o.name === base);
+  if (error || !data?.length) return { ok: false, reason: "missing" };
+
+  const obj = data.find((o) => o.name === base);
+  if (!obj) return { ok: false, reason: "missing" };
+
+  const meta = (obj as { metadata?: { size?: number; mimetype?: string } | null }).metadata;
+  if (!meta) return { ok: true };
+
+  const size = Number(meta.size ?? 0);
+  if (size > MAX_IMAGE_BYTES) return { ok: false, reason: "too_large" };
+
+  const mime = typeof meta.mimetype === "string" ? meta.mimetype.toLowerCase() : "";
+  if (mime && !ALLOWED_MIMES.includes(mime)) return { ok: false, reason: "bad_type" };
+
+  return { ok: true };
 }
 
 /**
@@ -100,7 +130,14 @@ export async function POST(request: Request) {
       return jsonValidation({}, "請重新上傳跑步截圖。");
     }
 
-    if (!(await screenshotExists(supabase, imagePath))) {
+    const shot = await checkScreenshot(supabase, imagePath);
+    if (!shot.ok) {
+      if (shot.reason === "too_large") {
+        return jsonValidation({}, "截圖檔案過大（上限 2MB），請重新上傳。");
+      }
+      if (shot.reason === "bad_type") {
+        return jsonValidation({}, "截圖格式不支援，請上傳 JPG／PNG／WebP。");
+      }
       return jsonValidation({}, "截圖上傳失敗，請重新上傳後再提交。");
     }
 
