@@ -129,7 +129,18 @@ export default async function AdminSessionsPage() {
                     <td className="py-3.5 pr-4 text-white/75">{s.location}</td>
                     <td className="py-3.5 pr-4 text-white/75">{s.capacity}</td>
                     <td className="py-3.5 pr-4 text-white/75">
-                      {s.status === "open" ? "開放報名" : s.status === "closed" ? "已截止" : "已取消"}
+                      {/*
+                        ISSUE-73：已過的場次不應再顯示「開放報名」。
+                        status 欄位不會因為日期過去而自動變 closed，
+                        所以顯示層要先用日期判斷，否則站主會以為還能收人。
+                      */}
+                      {s.session_date < today
+                        ? "已結束"
+                        : s.status === "open"
+                          ? "開放報名"
+                          : s.status === "closed"
+                            ? "已截止"
+                            : "已取消"}
                     </td>
                   </tr>
                 ))}

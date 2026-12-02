@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Check, Loader2 } from "lucide-react";
 import { RULES } from "@/lib/config";
 
@@ -19,6 +19,7 @@ export function SessionAction({
   sessionStatus: string;
 }) {
   const router = useRouter();
+  const pathname = usePathname();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // 班表報名遇到「收費活動」時，API 會回 register_url，直接給一個可點連結（2026-12-02）
@@ -53,8 +54,15 @@ export function SessionAction({
   }
 
   if (!isLoggedIn) {
+    /*
+      ISSUE-52：原本寫死 next=/training，登入後被丟回課程清單、要重新找那一場。
+      改成回到「當前這一頁」，使用者按完登入就回到原本的場次。
+    */
     return (
-      <Link href="/login?next=/training" className="btn-base btn-cobalt w-full text-sm">
+      <Link
+        href={`/login?next=${encodeURIComponent(pathname || "/training")}`}
+        className="btn-base btn-cobalt w-full text-sm"
+      >
         登入後報名
       </Link>
     );
