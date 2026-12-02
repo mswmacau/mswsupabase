@@ -28,7 +28,8 @@ begin
     'monthly_goal_km', public.setting_num('monthly_goal_km', 300)::int,
     'monthly_bonus',   public.setting_num('monthly_points_bonus', 200)::int,
     'event_bonus',     public.setting_num('event_bonus', 50)::int,
-    'paid_event_bonus', public.setting_num('paid_event_bonus', 30)::int
+    'paid_event_bonus', public.setting_num('paid_event_bonus', 30)::int,
+    'daily_login',     public.setting_num('daily_login_points', 10)::int
   )
   into v_out;
 

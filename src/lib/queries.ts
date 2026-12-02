@@ -703,6 +703,8 @@ export type PointRules = {
   eventBonus: number;
   /** ISSUE-72：付費活動（HYROX）確認付款後的獎勵分 */
   paidEventBonus: number;
+  /** ISSUE-40：每日登入分（無連續加碼時的基本值） */
+  dailyLoginPoints: number;
 };
 
 export const POINT_RULES_TAG = "point-rules";
@@ -716,6 +718,7 @@ export const getPointRules = unstable_cache(
       monthlyBonus: RULES.MONTHLY_BONUS_POINTS,
       eventBonus: 50,
       paidEventBonus: 30,
+      dailyLoginPoints: 10,
     };
 
     const supabase = anonClient();
@@ -737,6 +740,7 @@ export const getPointRules = unstable_cache(
       monthlyBonus: num(d.monthly_bonus, fallback.monthlyBonus),
       eventBonus: num(d.event_bonus, fallback.eventBonus),
       paidEventBonus: num(d.paid_event_bonus, fallback.paidEventBonus),
+      dailyLoginPoints: num(d.daily_login, fallback.dailyLoginPoints),
     };
   }),
   ["point-rules"],

@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { ArrowLeft, ArrowRight, TrendingDown, TrendingUp, Wallet } from "lucide-react";
 import { getCurrentProfile } from "@/lib/supabase/server";
 import { getMyPointsSummary, getPointLedger } from "@/lib/rewards";
+import { getPointRules } from "@/lib/queries";
 import { PointsLedger } from "@/components/PointsLedger";
 
 export const metadata = { title: "積分明細" };
@@ -14,9 +15,11 @@ export default async function PointsPage() {
   const profile = await getCurrentProfile();
   if (!profile) redirect("/login?next=/dashboard/points");
 
-  const [summary, ledger] = await Promise.all([
+  const [summary, ledger, rules] = await Promise.all([
     getMyPointsSummary(profile.id),
     getPointLedger(profile.id, PAGE_SIZE, 0),
+    // ISSUE-40：會員看不到積分「怎麼算出來的」，這裡列出目前規則（值讀 DB）
+    getPointRules(),
   ]);
 
   return (
@@ -88,6 +91,26 @@ export default async function PointsPage() {
               {summary.spentThisMonth > 0 ? `-${summary.spentThisMonth}` : "0"}
             </div>
           </div>
+        </div>
+
+        {/*
+          ISSUE-40：會員只看到「現時積分」與逐筆紀錄，沒有地方說明規則是甚麼，
+          於是出現「我應該有 222 分、實際 147」這種無法自行對帳的情況。
+          這裡把目前生效的規則列出來（數字全部讀 DB，後台改了會跟著變）。
+        */}
+        <div className="mt-10 border border-[var(--line-fine)] bg-white/[0.02] p-5 sm:p-6">
+          <h2 className="text-sm font-bold tracking-tight text-white/85">積分怎麼來的</h2>
+          <ul className="mt-3 grid gap-x-6 gap-y-1.5 text-xs leading-relaxed text-white/60 sm:grid-cols-2">
+            <li>· 每日登入 +{rules.dailyLoginPoints}（連續登入另有加碼）</li>
+            <li>· 跑步每公里 +{rules.pointsPerKm}（後台確認後入帳）</li>
+            <li>· 訓練簽到 +{rules.checkinPoints}，活動出席 +{rules.eventBonus}</li>
+            <li>· 付費活動報名 +{rules.paidEventBonus}</li>
+            <li>· 月達標（滿 {rules.monthlyGoalKm} km）+{rules.monthlyBonus}</li>
+            <li>· 積分只計「已確認」的紀錄；未確認或已駁回不計分</li>
+          </ul>
+          <p className="mt-3 text-[11px] leading-relaxed text-white/40">
+            數字與後台「積分規則」同步；若你覺得加總對不上，多半是有紀錄仍未確認或已駁回，逐筆核對下方紀錄即可。
+          </p>
         </div>
 
         <div className="mt-12">
