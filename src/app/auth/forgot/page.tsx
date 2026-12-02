@@ -38,8 +38,16 @@ export default function ForgotPasswordPage() {
     setError(null);
     try {
       const { error: err } = await supabase.auth.resetPasswordForEmail(target, {
-        // 必須走 /auth/callback：PKCE 的 ?code= 要在 server route 換 session 並寫 cookie
-        redirectTo: `${window.location.origin}/auth/callback?next=/auth/reset`,
+        /*
+         * 直接回 /auth/reset（2026-12-02 修正）。
+         * 舊寫法走 /auth/callback：那是 server route，只讀得到 ?code=。
+         * 但 Supabase 預設範本（未設自訂 SMTP 時不可改）驗證後是用
+         * #access_token=... 的 fragment 回跳，fragment 不會送到伺服器，
+         * callback 看不到 code → fail() → 使用者被丟回 /login?error=oauth。
+         * /auth/reset 是 client 頁，已經同時處理 hash 與 ?code= 兩種形式，
+         * 所以把 redirectTo 直接指向它。
+         */
+        redirectTo: `${window.location.origin}/auth/reset`,
       });
       if (err) {
         setError(err.message || "寄送失敗，請稍後再試。");

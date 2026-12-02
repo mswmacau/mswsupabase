@@ -55,14 +55,23 @@ function jwtRole(key: string): string | null {
 
 const SERVICE_ROLE_ROLE = jwtRole(SERVICE_ROLE_KEY);
 
+/*
+ * 新版金鑰格式（Supabase 2025 起）：sb_secret_xxx 不是 JWT，沒有 role claim。
+ * 站主 2026-12-02 填的就是這種，jwtRole 會回 null，導致「金鑰明明有卻判成未設定」。
+ * 因此把 sb_secret_ 前綴視為 service 級金鑰（它本身就是 secret key）。
+ */
+const IS_SECRET_KEY_FORMAT = SERVICE_ROLE_KEY.startsWith("sb_secret_");
+
 export const isServiceRoleConfigured =
   SUPABASE_URL.startsWith("http") &&
   SERVICE_ROLE_KEY.length > 20 &&
-  SERVICE_ROLE_ROLE === "service_role";
+  (SERVICE_ROLE_ROLE === "service_role" || IS_SECRET_KEY_FORMAT);
 
 /** 金鑰有填但角色不對（多數是誤填 anon key）：只在 server log 提示一次。 */
 export const serviceRoleKeyLooksWrong =
-  SERVICE_ROLE_KEY.length > 20 && SERVICE_ROLE_ROLE !== "service_role";
+  SERVICE_ROLE_KEY.length > 20 &&
+  SERVICE_ROLE_ROLE !== "service_role" &&
+  !IS_SECRET_KEY_FORMAT;
 
 /**
  * 建立 service_role 客戶端（繞過 RLS，能操作 auth.users）。
