@@ -27,10 +27,22 @@ export function LoginForm({
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    const fd = new FormData(e.currentTarget);
+
+    /*
+     * ISSUE-41：原本空提交只靠瀏覽器原生氣泡（required），
+     * 在某些瀏覽器／自動填入情境下不顯示，使用者按了「登入」像沒反應。
+     * 補一層可見的繁中錯誤，並用同一套紅框呈現。
+     */
+    const emailValue = String(fd.get("email") ?? "").trim();
+    const passwordValue = String(fd.get("password") ?? "");
+    if (!emailValue || !passwordValue) {
+      setError(!emailValue ? "請填寫電郵。" : "請填寫密碼。");
+      return;
+    }
+
     setPending(true);
     setError(null);
-
-    const fd = new FormData(e.currentTarget);
 
     try {
       const res = await fetch("/api/auth/login", {
