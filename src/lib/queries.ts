@@ -94,7 +94,11 @@ export async function getUpcomingSessions(limit = 4): Promise<TrainingSession[]>
   const supabase = await createClient();
   if (!supabase) return [];
 
-  const today = new Date().toISOString().slice(0, 10);
+  /*
+   * ISSUE-27：原本用 toISOString()（UTC）取日，澳門時間 00:00–08:00 之間
+   * 會少算一天，昨天的場次殘留在「即將到來」清單裡。改用專案的 todayISO()。
+   */
+  const today = todayISO();
   const { data } = await supabase
     .from("training_sessions")
     .select("*")
@@ -1020,7 +1024,8 @@ export function getCachedUpcomingSessions(limit = 4): Promise<TrainingSession[]>
     cache(async (): Promise<TrainingSession[]> => {
       const supabase = anonClient();
       if (!supabase) return [];
-      const today = new Date().toISOString().slice(0, 10);
+      // ISSUE-27：同上，快取版也要用澳門日期
+      const today = todayISO();
       const { data } = await supabase
         .from("training_sessions")
         .select("*")

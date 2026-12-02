@@ -9,7 +9,7 @@ import {
 } from "@/lib/rewards";
 import { RewardCard } from "@/components/RewardCard";
 import { RewardsComingSoon } from "@/components/RewardsComingSoon";
-import { RULES } from "@/lib/config";
+import { getPointRules } from "@/lib/queries";
 
 export const metadata = { title: "禮品換領" };
 export const dynamic = "force-dynamic";
@@ -19,6 +19,9 @@ export default async function RewardsPage() {
   if (!profile) redirect("/login?next=/dashboard/rewards");
 
   const enabled = await getRewardsEnabled();
+
+  // ISSUE-17：積分說明改讀 DB（原本讀寫死的 RULES，後台改了不會同步）
+  const rules = await getPointRules();
 
   const [rewards, summary] = enabled
     ? await Promise.all([
@@ -91,8 +94,14 @@ export default async function RewardsPage() {
 
               <div className="border-t border-[var(--line-fine)] pt-4 md:border-l md:border-t-0 md:pl-8 md:pt-0">
                 <p className="text-sm leading-relaxed text-white/70">
-                  跑步每公里 +{RULES.POINTS_PER_KM} 分、訓練簽到 +{RULES.CHECKIN_POINTS}{" "}
-                  分、每日登入 +10 分；後台確認後入帳，積分以系統紀錄為準。
+                  {/*
+                    ISSUE-17：原本只講「跑步＋簽到」，漏掉「活動出席 50 分」，
+                    會員實際拿到 +60 卻只看到規則寫 +10，覺得系統亂加分。
+                    現在把活動出席一併寫出來，數字全部讀 DB。
+                  */}
+                  每日登入 +{rules.dailyLoginPoints} 分、跑步每公里 +{rules.pointsPerKm} 分、
+                  訓練簽到 +{rules.checkinPoints} 分、活動出席 +{rules.eventBonus} 分、
+                  付費活動報名 +{rules.paidEventBonus} 分；後台確認後入帳，積分以系統紀錄為準。
                 </p>
                 <Link
                   href="/dashboard/points"
