@@ -776,7 +776,6 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
                         拒絕原因：{row.admin_note}
                       </p>
                     )}
-                  </div>
 
                     {/* 05 跑步分段：顯示「跑步分段 N / 8」與最快段，點開可補填／修正 */}
                     <div className="mt-1 min-w-0">
@@ -924,6 +923,7 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
                         </div>
                       )}
                     </div>
+                  </div>
 
                   {/* 動作：核可／拒絕只對 pending；刪除對任何狀態都可（誤提交要清得掉） */}
                   <div className="flex flex-none flex-wrap items-center gap-2 md:flex-col md:items-stretch">
