@@ -392,6 +392,8 @@ insert into public.app_settings (key, value) values
   ('points_per_checkin',   '10'::jsonb),
   ('points_per_km',        '1'::jsonb),
   ('monthly_bonus_points', '200'::jsonb),
+  -- ISSUE-93：函式實際讀的是這個 canonical key（舊 key 由 migration 對齊，勿單獨改）
+  ('monthly_points_bonus', '200'::jsonb),
   ('monthly_goal_km',      '300'::jsonb)
 on conflict (key) do nothing;
 
@@ -505,10 +507,43 @@ security definer
 set search_path = public
 as $$
 declare
-  v_total numeric(10, 2);
-  v_goal  numeric := public.setting_num('monthly_goal_km', 300);
-  v_bonus integer := public.setting_num('monthly_bonus_points', 200)::int;
+  v_total   numeric(10, 2);
+  v_goal    numeric := public.setting_num('monthly_goal_km', 300);
+  v_bonus   integer := public.setting_num('monthly_points_bonus', 1000)::int;
+  v_role    text;
+  v_is_test boolean;
+  v_ref     uuid;
+  v_this    text := to_char(now() at time zone 'Asia/Macau', 'YYYY-MM');
+  v_prev    text := to_char((now() at time zone 'Asia/Macau') - interval '1 month', 'YYYY-MM');
 begin
+  -- 授權：已登入但非管理員 → 拒絕；無 JWT（cron／service_role）放行
+  if auth.uid() is not null
+     and not public.is_admin()
+     and coalesce(auth.role(), '') <> 'service_role' then
+    return false;
+  end if;
+
+  /* ISSUE-21：只接受當月或上月。原本 period_month 由呼叫端決定，
+     可以對已結算的舊月份補發，等於可以刷歷史獎勵。 */
+  if p_month not in (v_this, v_prev) then
+    return false;
+  end if;
+
+  /* ISSUE-22：測試帳號與管理員帳號不發月達標獎 */
+  select p.role, p.is_test into v_role, v_is_test
+    from public.profiles p
+   where p.id = p_user_id;
+
+  if v_role is null then
+    return false;                       -- 找不到會員
+  end if;
+  if coalesce(v_is_test, false) then
+    return false;
+  end if;
+  if v_role = 'admin' then
+    return false;
+  end if;
+
   select coalesce(sum(km), 0) into v_total
     from public.run_submissions
    where user_id = p_user_id and period_month = p_month and status = 'approved';
@@ -517,7 +552,7 @@ begin
     return false;
   end if;
 
-  -- 該月已發過就不再發
+  -- 該月已發過就不再發（coupons 冪等鍵；① 的唯一索引是併發下的最終防線）
   if exists (
     select 1 from public.coupons
      where user_id = p_user_id and month_awarded = p_month
@@ -525,23 +560,37 @@ begin
     return false;
   end if;
 
-  perform public.add_points(
-    p_user_id,
-    v_bonus,
-    '月度任務達成獎勵（' || p_month || ' 滿 ' || v_goal || 'km）',
-    'monthly_bonus'
-  );
+  /* ISSUE-92：確定性 ref_id = md5(user_id + 月份) → 同一人同一月永遠同一個值，
+     帳本層（uq_point_tx_per_ref）本身就能擋重複，不必只靠 coupons 對帳。 */
+  v_ref := md5(p_user_id::text || ':monthly:' || p_month)::uuid;
 
-  insert into public.coupons (code, user_id, title, description, month_awarded, expires_at)
-  values (
-    public.gen_coupon_code(p_month),
-    p_user_id,
-    '月度 ' || v_goal || 'km 達成優惠券',
-    '恭喜完成 ' || p_month || ' 月度 ' || v_goal
-      || ' 公里挑戰，可於 MSW 街健館兌換指定優惠。',
-    p_month,
-    (date_trunc('month', (p_month || '-01')::date) + interval '3 months')::date
-  );
+  begin
+    perform public.credit_points(
+      p_user_id,
+      v_bonus,
+      '月度任務達成獎勵（' || p_month || ' 滿 ' || v_goal || 'km）',
+      'monthly_bonus',
+      v_ref
+    );
+  exception when unique_violation then
+    return false;                       -- 已發過（帳本層攔下）
+  end;
+
+  begin
+    insert into public.coupons (code, user_id, title, description, month_awarded, expires_at)
+    values (
+      public.gen_coupon_code(p_month),
+      p_user_id,
+      '月度 ' || v_goal || 'km 達成優惠券',
+      '恭喜完成 ' || p_month || ' 月度 ' || v_goal
+        || ' 公里挑戰，可於 MSW 街健館兌換指定優惠。',
+      p_month,
+      (date_trunc('month', (p_month || '-01')::date) + interval '3 months')::date
+    );
+  exception when unique_violation then
+    -- 券已存在（併發）：積分已寫入，這裡吞掉即可，回 false 由呼叫端視為「已處理」
+    return false;
+  end;
 
   return true;
 end;
@@ -728,6 +777,12 @@ begin
     raise exception '只有管理員可以查閱達標名單';
   end if;
 
+  /*
+   * ISSUE-22：名單要與「實際會拿到獎的人」一致——
+   *   · 排除管理員（role <> 'member'）：站主自己跑 300km 不該出現在發券名單
+   *   · 排除測試帳號（is_test）：測試資料混進名單會讓站主以為真的有這個人達標
+   * 這兩個條件與 award_monthly_if_qualified 的判斷逐條對應，改一邊就要改另一邊。
+   */
   return query
   select s.user_id,
          p.display_name,
@@ -741,6 +796,8 @@ begin
     left join auth.users u on u.id = s.user_id
    where s.period_month = p_month
      and s.total_km >= public.setting_num('monthly_goal_km', 300)
+     and p.role = 'member'
+     and coalesce(p.is_test, false) = false
    order by s.total_km desc;
 end;
 $$;
