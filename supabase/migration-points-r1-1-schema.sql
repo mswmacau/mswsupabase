@@ -318,9 +318,10 @@ insert into public.app_settings (key, value, updated_at) values
   ('monthly_points_bonus', '200'::jsonb,  now()),
   -- 止血開關：false = 入口隱藏、兌換 API 回 FEATURE_OFF；已發出的券仍可核銷
   ('rewards_enabled', 'false'::jsonb, now())
-on conflict (key) do update
-  set value      = excluded.value,
-      updated_at = now();
+-- ISSUE-15（2026-12-02）：原本是 `do update set value = excluded.value`，
+-- 只要有人重跑這支，後台辛苦調過的分數（例如打卡 20→25）就會被蓋回預設值。
+-- 改成 `do nothing`：缺的才補，已存在的一律不動。
+on conflict (key) do nothing;
 
 -- 舊 key 的用途標註（append 說明，不改值）
 comment on table public.app_settings is
