@@ -51,7 +51,7 @@ const GROUPS: { title: string; hint: string; items: RuleDef[] }[] = [
   },
   {
     title: "打卡",
-    hint: "運動打卡與連續達標；週上限以澳門時間的星期一為一週起點。",
+    hint: "運動打卡與連續登入；週上限以澳門時間的星期一為一週起點。",
     items: [
       { key: "checkin_bonus", label: "運動打卡", desc: "每筆打卡經確認後發放，同一筆不重複。", unit: "分" },
       {
@@ -61,8 +61,8 @@ const GROUPS: { title: string; hint: string; items: RuleDef[] }[] = [
         unit: "分",
       },
       { key: "checkin_weekly_cap", label: "打卡每週上限", desc: "每週最多發放幾次打卡獎；0 = 本週不發。", unit: "次" },
-      { key: "streak_bonus", label: "連續達標獎", desc: "連續打卡達到設定天數時的額外獎勵。", unit: "分" },
-      { key: "streak_days", label: "連續達標天數", desc: "連續多少天打卡才觸發上面的獎勵。", unit: "天" },
+      { key: "streak_bonus", label: "連續登入獎", desc: "連續「每日登入」達到設定天數時的額外獎勵（不是訓練打卡，兩者分開計算）。", unit: "分" },
+      { key: "streak_days", label: "連續登入天數", desc: "連續多少天登入才觸發上面的獎勵。", unit: "天" },
     ],
   },
   {

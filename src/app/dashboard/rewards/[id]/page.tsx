@@ -149,21 +149,23 @@ export default async function RewardDetailPage({
                 <dt className="text-sm text-white/60">我的積分</dt>
                 <dd className="stat-figure text-lg text-white">{points} 分</dd>
               </div>
+              {/*
+                ISSUE-79：積分不足時原本同時顯示「兌換後剩 0 分」與「差 90 分」，
+                兩個矛盾數字黏在同一行（看起來像「0 分差 90 分」）。
+                不足時只講「還差多少」，足夠時才顯示兌換後餘額。
+              */}
               <div className="flex items-baseline justify-between gap-4 border-b border-[var(--line-fine)] py-3">
-                <dt className="text-sm text-white/60">兌換後剩</dt>
+                <dt className="text-sm text-white/60">
+                  {shortfall > 0 ? "還差" : "兌換後剩"}
+                </dt>
                 <dd className="text-right">
                   <span
                     className={`stat-figure text-lg ${
                       shortfall > 0 ? "text-red-400" : "text-white"
                     }`}
                   >
-                    {remainingAfter} 分
+                    {shortfall > 0 ? shortfall : remainingAfter} 分
                   </span>
-                  {shortfall > 0 && (
-                    <span className="ml-2 text-xs text-red-300">
-                      差 {shortfall} 分
-                    </span>
-                  )}
                 </dd>
               </div>
               <div className="flex items-baseline justify-between gap-4 border-b border-[var(--line-fine)] py-3">
