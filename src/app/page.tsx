@@ -12,6 +12,7 @@ import {
   getCachedSiteStats,
   getClassNamesByColor,
   getHyroxEvents,
+  getPointRules,
   getRaceEventsForMonth,
   getScheduleLegend,
   getScheduleMonth,
@@ -284,8 +285,9 @@ function raceHomeToViews(
  * span，渲染與基線一致；後台若改寫咗個數字或者刪咗，就原樣輸出、
  * 唔標強調（後台想改標點都得）。
  */
-function renderHeroDesc(desc: string) {
-  const goal = String(RULES.MONTHLY_GOAL_KM);
+function renderHeroDesc(desc: string, goalKm: number) {
+  // ISSUE-16：目標公里數改由呼叫端傳入（讀 DB），不再用寫死常數
+  const goal = String(goalKm);
   const idx = desc.indexOf(goal);
   if (idx < 0) return desc;
   return (
@@ -321,6 +323,14 @@ export default async function HomePage({
       // 賽事推廣帶：與上面幾支並行，不增加一個序列化的 DB round trip
       getPromoRace(),
     ]);
+
+  /*
+   * ISSUE-16：月度目標等積分規則改讀 DB（後台改了就生效）。
+   * 刻意不塞進上面那個 Promise.all——多一個元素會讓 TS 的 tuple 推斷變成
+   * any[]，連帶整頁型別失守；而 getPointRules 本身有 60 秒快取，
+   * 這一個 await 的實際成本接近零。
+   */
+  const pointRules = await getPointRules();
 
   /* ---------- 首頁「本月場次」日曆（B4 版本 1 → 2026-11 完整版）----------
    * 站主要求「主頁同活動頁都可以放」：首頁放日曆，讓第一次進站的人不用
@@ -506,7 +516,7 @@ export default async function HomePage({
       accent: false,
     },
     {
-      value: String(RULES.MONTHLY_GOAL_KM),
+      value: String(pointRules.monthlyGoalKm),
       unit: "km",
       label: "月度跑步目標",
       accent: false,
@@ -673,7 +683,7 @@ export default async function HomePage({
                   data-fx-reveal
                   style={fxDelay(0.34)}
                 >
-                  {renderHeroDesc(content.hero.desc)}
+                  {renderHeroDesc(content.hero.desc, pointRules.monthlyGoalKm)}
                 </p>
               </div>
             </div>
@@ -809,6 +819,14 @@ export default async function HomePage({
             </div>
           ))}
         </div>
+        {/*
+          ISSUE-23：這三個數字都會排除管理員與測試帳號（排行榜與匯出同一口徑），
+          但頁面從來沒說，會員看到「MSW 會員 N 人」會以為與後台名單對不上。
+          加一行小字說明口徑，不改數字本身。
+        */}
+        <p className="-mt-3 pb-5 text-[11px] leading-relaxed text-white/40 md:-mt-8 md:pb-10">
+          以上數字只計正式會員與已確認紀錄，不含管理員及測試帳號。
+        </p>
       </div>
     </section>
   );
