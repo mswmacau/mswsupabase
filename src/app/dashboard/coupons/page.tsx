@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight, Info, Ticket } from "lucide-react";
 import { CouponCard } from "@/components/CouponCard";
 import { getCurrentProfile } from "@/lib/supabase/server";
 import { getUserCoupons } from "@/lib/queries";
-import { RULES } from "@/lib/config";
+import { getPointRules } from "@/lib/queries";
 
 export const metadata = { title: "我的優惠券" };
 export const dynamic = "force-dynamic";
@@ -13,7 +13,10 @@ export default async function CouponsPage() {
   const profile = await getCurrentProfile();
   if (!profile) redirect("/login?next=/dashboard/coupons");
 
-  const coupons = await getUserCoupons(profile.id);
+  const [coupons, pointRules] = await Promise.all([
+    getUserCoupons(profile.id),
+    getPointRules(),
+  ]);
   const active = coupons.filter((c) => c.status === "active");
   const used = coupons.filter((c) => c.status !== "active");
 
@@ -96,7 +99,7 @@ export default async function CouponsPage() {
                   <Ticket size={22} />
                 </span>
                 <p className="mt-5 text-sm text-white/70">
-                  目前沒有可使用的優惠券。完成當月 {RULES.MONTHLY_GOAL_KM}{" "}
+                  目前沒有可使用的優惠券。完成當月 {pointRules.monthlyGoalKm}{" "}
                   公里跑步任務即可獲得。
                 </p>
                 <Link href="/run" className="btn-base btn-vital btn-slab mt-6 min-h-11">

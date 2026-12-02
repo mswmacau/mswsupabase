@@ -28,7 +28,7 @@ import { RunSubmissionList } from "@/components/RunSubmissionList";
 import { CancelRegistrationButton } from "@/app/races/_components/CancelRegistrationButton";
 import { getMyRaceRegistrations } from "@/lib/races";
 import { getRewardsEnabled } from "@/lib/rewards";
-import { RULES } from "@/lib/config";
+import { getPointRules } from "@/lib/queries";
 import { currentMonth, formatDate, formatKm, monthLabel, todayISO, weekdayLabel } from "@/lib/utils";
 import { PaymentBadge } from "@/components/hyrox/PaymentBadge";
 import { eventDateValue, feeLabel, pickNextEvent } from "@/components/hyrox/shared";
@@ -123,7 +123,9 @@ export default async function DashboardPage() {
   }
 
   const activeCoupons = coupons.filter((c) => c.status === "active").length;
-  const goal = RULES.MONTHLY_GOAL_KM;
+  // ISSUE-16：積分規則以 DB 為準（後台改了就生效），讀不到才回落 config 預設
+  const pointRules = await getPointRules();
+  const goal = pointRules.monthlyGoalKm;
 
   // 資料補填提示：full_name / gender / id_last4 任一為空就提醒（不擋任何操作）。
   // 型別在本檔本地宣告，避免與 src/lib/types.ts 的 Profile 定義時序耦合。
@@ -270,7 +272,7 @@ export default async function DashboardPage() {
                 </span>
               </div>
               <div className="mt-2 text-xs text-white/60">
-                每公里 +{RULES.POINTS_PER_KM} 積分，後台確認後入帳
+                每公里 +{pointRules.pointsPerKm} 積分，後台確認後入帳
               </div>
             </div>
           </div>
@@ -741,7 +743,7 @@ export default async function DashboardPage() {
                               }`}
                             >
                               {c.status === "approved"
-                                ? `已確認 +${RULES.CHECKIN_POINTS}`
+                                ? `已確認 +${pointRules.checkinPoints}`
                                 : c.status === "rejected"
                                   ? "已駁回"
                                   : "待確認"}

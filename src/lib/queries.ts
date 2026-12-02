@@ -1,6 +1,7 @@
 import { cache } from "react";
 import { unstable_cache } from "next/cache";
 import { createClient } from "./supabase/server";
+import { RULES } from "./config";
 import { anonClient } from "./supabase/anon";
 // 站榜檢視是否存在（migration-20261129-station-splits.sql 未貼時回空榜，不 500）
 import { hasHyroxStationLeaderboard } from "./schema-probe";
@@ -681,6 +682,61 @@ export const getClassNamesByColor = unstable_cache(
   }),
   ["training-class-names-by-color"],
   { tags: [TRAINING_SCHEDULE_TAG], revalidate: 60 }
+);
+
+/* ── 積分規則（ISSUE-16 後半）────────────────────────────────
+ * 前台顯示的積分數字一律以 DB 為準：後台改「簽到分／每公里／月目標」後，
+ * 會員中心與相關頁面跟著變，不需要重新部署。
+ *
+ * 為什麼不直接讀 app_settings：那張表的 RLS 只讓 anon 讀 8 個內容鍵，
+ * 會員（authenticated 但非 admin）也讀不到積分規則。
+ * 所以改讀 public_point_rules()（SECURITY DEFINER，只回公開數字）。
+ *
+ * 讀不到（函式未部署／DB 掛）→ 回落 src/lib/config.ts 的 RULES，
+ * 與改動前的顯示完全一致，不會空白。
+ */
+export type PointRules = {
+  checkinPoints: number;
+  pointsPerKm: number;
+  monthlyGoalKm: number;
+  monthlyBonus: number;
+  eventBonus: number;
+};
+
+export const POINT_RULES_TAG = "point-rules";
+
+export const getPointRules = unstable_cache(
+  cache(async (): Promise<PointRules> => {
+    const fallback: PointRules = {
+      checkinPoints: RULES.CHECKIN_POINTS,
+      pointsPerKm: RULES.POINTS_PER_KM,
+      monthlyGoalKm: RULES.MONTHLY_GOAL_KM,
+      monthlyBonus: RULES.MONTHLY_BONUS_POINTS,
+      eventBonus: 50,
+    };
+
+    const supabase = anonClient();
+    if (!supabase) return fallback;
+
+    const { data, error } = await supabase.rpc("public_point_rules");
+    if (error || !data || typeof data !== "object") return fallback;
+
+    const d = data as Record<string, unknown>;
+    const num = (v: unknown, dft: number) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? n : dft;
+    };
+
+    return {
+      checkinPoints: num(d.checkin_points, fallback.checkinPoints),
+      pointsPerKm: num(d.points_per_km, fallback.pointsPerKm),
+      monthlyGoalKm: num(d.monthly_goal_km, fallback.monthlyGoalKm),
+      monthlyBonus: num(d.monthly_bonus, fallback.monthlyBonus),
+      eventBonus: num(d.event_bonus, fallback.eventBonus),
+    };
+  }),
+  ["point-rules"],
+  { tags: [POINT_RULES_TAG], revalidate: 60 }
 );
 
 /** getSiteTheme() 的 cache tag；revalidateTag 必須用同一個字串（see api/admin/site-settings） */
