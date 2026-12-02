@@ -3,6 +3,12 @@ import { createClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { jsonBadJson, jsonInternal, jsonMethodNotAllowed, readJson } from "@/lib/api";
 import { safeNext } from "@/lib/safe-next";
+import {
+  checkLoginLimit,
+  clearLoginFailures,
+  clientIp,
+  recordLoginFailure,
+} from "@/lib/rate-limit";
 
 /**
  * 會員登入（API Route 而非 Server Action）
@@ -38,6 +44,27 @@ export async function POST(request: Request) {
         { status: 400 }
       );
 
+    /*
+     * ISSUE-31：登入原本完全沒有速率限制，可以無限次嘗試密碼。
+     * 這裡用記憶體計數器擋「同一 email／同一 IP 連續失敗」，
+     * 詳細限制與限制本身的可信範圍見 src/lib/rate-limit.ts 檔頭。
+     */
+    const ip = clientIp(request);
+    const limited = checkLoginLimit(email, ip);
+    if (limited) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "RATE_LIMITED",
+          error:
+            limited.scope === "email"
+              ? `這個帳號嘗試次數過多，請 ${Math.ceil(limited.retryAfterSec / 60)} 分鐘後再試，或使用「忘記密碼」。`
+              : `嘗試次數過多，請 ${Math.ceil(limited.retryAfterSec / 60)} 分鐘後再試。`,
+        },
+        { status: 429, headers: { "Retry-After": String(limited.retryAfterSec) } }
+      );
+    }
+
     const supabase = await createClient();
     if (!supabase)
       return NextResponse.json(
@@ -51,11 +78,18 @@ export async function POST(request: Request) {
     });
 
     if (error) {
+      // 只有「憑證錯誤」計入限流；電郵未驗證不算暴力嘗試
+      if (!/email not confirmed/i.test(error.message)) {
+        recordLoginFailure(email, ip);
+      }
       let msg = error.message;
       if (/email not confirmed/i.test(msg)) msg = "請先到電郵信箱點擊驗證連結，再回來登入。";
       else if (/invalid login/i.test(msg)) msg = "電郵或密碼錯誤。";
       return NextResponse.json({ ok: false, error: msg }, { status: 401 });
     }
+
+    // 成功登入：清掉失敗計數，避免正常使用者被先前的錯字累積懲罰
+    clearLoginFailures(email, ip);
 
     // 帳號狀態強制（v2）：被停權／停用的會員即使密碼正確也必須擋下，
     // 並立刻清掉剛建立的 session，避免拿著有效 token 繼續打 API。
