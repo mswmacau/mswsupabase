@@ -490,7 +490,18 @@ export async function POST(request: Request) {
       .eq("id", newUserId);
 
     if (profileError) {
-      // 帳號已建立但 profile 補充失敗：回 500 並留下 log，交由人工補正
+      /*
+       * ISSUE-99：這一步失敗時，「auth 帳號已建立、profile 沒補好」的半成品狀態
+       * 原本只寫 server log，稽核表完全沒有紀錄——事後查「這個帳號是誰建的、
+       * 為什麼角色是會員」會查不到。這裡補一筆失敗稽核再回 500。
+       */
+      await writeAuditLog(
+        supabase,
+        actorId,
+        "members",
+        "create-partial-fail",
+        `手動建帳號半成品：auth 使用者 ${newUserId} 已建立，但 profile 更新失敗（${profileError.message}），需人工補正`
+      );
       return jsonInternal("POST /api/admin/members update profile", profileError);
     }
 

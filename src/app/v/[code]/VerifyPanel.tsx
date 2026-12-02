@@ -42,7 +42,13 @@ type RpcRow = {
 };
 
 const PIN_LENGTH = 6;
-/** 伺服器會在第 5 次錯誤鎖券；本地再守一層，避免店員盲試 */
+/**
+ * 伺服器會在第 5 次錯誤鎖券（每券 5 次／15 分鐘，見 migration 的 PIN 限流）。
+ *
+ * ISSUE-94：這個常數只是**店員端的即時提示**——計數存在 useRef，重新整理就歸零，
+ * 所以它擋不住刻意嘗試。真正的防線在伺服器（RPC 回 PIN_LOCKED 並拒絕）。
+ * 不要把它當成安全機制來調整。
+ */
 const MAX_ATTEMPTS = 5;
 
 const NETWORK_MESSAGE = "網絡唔穩定，請再試一次。";
@@ -291,6 +297,9 @@ export default function VerifyPanel({ code }: { code: string }) {
               className="mt-3 flex items-center gap-1.5 text-base font-semibold text-vital-bright"
             >
               {pinError}
+              <span className="mt-1 block text-[11px] text-white/40">
+                連續錯誤 5 次會鎖券；重新整理不會解除鎖定（限制在伺服器端）。
+              </span>
             </p>
           ) : null}
 
