@@ -88,11 +88,32 @@ export async function POST(request: Request) {
     if (!name) return jsonValidation({}, "請填寫教練姓名。");
     if (name.length > 60) return jsonValidation({}, "教練姓名過長（上限 60 字）。");
 
+    /*
+     * ISSUE-98：photo_path 原本零驗證，任何字串都能寫進 DB，
+     * 之後前台 <img src> 直接使用，等於開放任意路徑／外部 URL。
+     * 這裡只接受上傳器產生的格式：coaches/<檔名>.<jpg|jpeg|png|webp>，禁止 ..、協議前綴。
+     */
+    const rawPhoto = text(body.photo_path);
+    let photoPath: string | null = null;
+    if (rawPhoto) {
+      if (
+        rawPhoto.length > 200 ||
+        rawPhoto.includes("..") ||
+        !/^coaches\/[\w.-]+\.(jpg|jpeg|png|webp)$/i.test(rawPhoto)
+      ) {
+        return jsonValidation(
+          { photo_path: "相片路徑格式不正確，請重新上傳。" },
+          "相片路徑格式不正確，請重新上傳。"
+        );
+      }
+      photoPath = rawPhoto;
+    }
+
     const payload = {
       name,
       specialty: text(body.specialty).slice(0, 120) || null,
       bio: text(body.bio).slice(0, 2000) || null,
-      photo_path: text(body.photo_path) || null,
+      photo_path: photoPath,
       sort_order: clampInt(body.sort_order, 0, -99999, 99999),
       is_visible: body.is_visible !== false,
     };
@@ -100,12 +121,19 @@ export async function POST(request: Request) {
     const id = text(body.id);
 
     if (id) {
-      // 更新
-      const { error } = await supabase
+      /*
+       * ISSUE-98：原本 update 不看「影響幾列」，id 不存在也照樣回成功並寫一筆
+       * 「更新教練」稽核——等於製造假紀錄。改成 select 回受影響列，0 列即 404。
+       */
+      const { data: updated, error } = await supabase
         .from("coaches")
         .update(payload)
-        .eq("id", id);
+        .eq("id", id)
+        .select("id");
       if (error) return jsonDbError("POST /api/admin/coaches update", error);
+      if (!updated || updated.length === 0) {
+        return jsonErr("找不到這位教練，可能已被刪除。", "NOT_FOUND", 404);
+      }
       revalidateCoachPages();
       await writeAuditLog(supabase, actorId, "coaches", "update", `更新教練「${name}」`);
       return jsonOk({ message: "教練資料已更新。", id });
@@ -149,8 +177,16 @@ export async function DELETE(request: Request) {
       /* 退回通用描述 */
     }
 
-    const { error } = await supabase.from("coaches").delete().eq("id", id);
+    // ISSUE-98：刪除同樣確認真的有列被刪，否則不寫「已刪除」的假稽核
+    const { data: deleted, error } = await supabase
+      .from("coaches")
+      .delete()
+      .eq("id", id)
+      .select("id");
     if (error) return jsonDbError("DELETE /api/admin/coaches delete", error);
+    if (!deleted || deleted.length === 0) {
+      return jsonErr("找不到這位教練，可能已被刪除。", "NOT_FOUND", 404);
+    }
 
     revalidateCoachPages();
     // 摘要只留 id：刪除後已查不到姓名，硬查一次反而多一次失敗點
