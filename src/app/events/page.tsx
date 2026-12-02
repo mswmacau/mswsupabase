@@ -470,27 +470,7 @@ export default async function EventsPage({
     raceToViews(e, todayISO)
   );
 
-  /*
-   * 去重（ISSUE-14）：同一個活動可能同時存在於「班表場次」與「HYROX 付費場」，
-   * 例如 2026-12-16 19:30 的 `Hyrox (Outdoor)`（training_sessions）與
-   * `MSW 戶外 HYROX`（events, series='hyrox'）——站主說明兩者是同一件事。
-   * 兩邊都鋪進月曆就會出現「同一時段兩筆」，看起來像時間重疊。
-   *
-   * 規則：**同日期＋同開始時間**時保留 HYROX 場次（有費用與報名入口），
-   * 只把重複的班表場次從月曆移除。資料不動，/training 仍可報名那堂課。
-   */
-  const hyroxSlots = new Set(
-    hyroxViews.map((v) => `${v.date}|${v.startTime ?? ""}`)
-  );
-  const calendarSessions = sessionViews.filter(
-    (v) => !hyroxSlots.has(`${v.date}|${v.startTime ?? ""}`)
-  );
-
-  const allViews = sortSessionViews([
-    ...calendarSessions,
-    ...hyroxViews,
-    ...raceViews,
-  ]);
+  const allViews = sortSessionViews([...sessionViews, ...hyroxViews, ...raceViews]);
 
   /**
    * 畫月曆的條件：該月有已發布班表，**或**至少有賽事，**或**至少有 HYROX 場次。
