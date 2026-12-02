@@ -20,7 +20,15 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { SUPABASE_URL } from "@/lib/supabase/env";
 
-const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
+/*
+ * 正式名稱是 SUPABASE_SERVICE_ROLE_KEY。
+ * 兼容寫法 SUPABASE_ROLE_KEY：站主 2026-12-02 在 Vercel 用的就是這個名字；
+ * 兩個都讀，但以正式名稱為先，避免「金鑰明明有卻被判未設定」。
+ */
+const SERVICE_ROLE_KEY =
+  process.env.SUPABASE_SERVICE_ROLE_KEY ??
+  process.env.SUPABASE_ROLE_KEY ??
+  "";
 
 /**
  * 是否已配置 service_role 金鑰。

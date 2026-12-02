@@ -32,19 +32,40 @@ function needsCompletion(p: CompletionFields | null): boolean {
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const code = searchParams.get("code");
+  /*
+   * token_hash 流程（2026-12-02）：
+   *   PKCE 的 code_verifier 存在「發出請求那個瀏覽器」的 cookie 裡，
+   *   用電郵 App 點重設連結（換了瀏覽器／裝置）就會交換失敗，直接被丟回登入頁。
+   *   因為站主要求「任何裝置點連結都能用」，所以同時支援 Supabase 的 token_hash：
+   *   在 Email Template 用 {{ .TokenHash }} 產生連結，這裡用 verifyOtp 換 session。
+   */
+  const tokenHash = searchParams.get("token_hash");
+  const otpType = searchParams.get("type") ?? "recovery";
   const rawNext = searchParams.get("next") ?? "/dashboard";
   // 防開放重定向：本值會直接寫進 Location 標頭，必須過白名單（擋 //evil.com、/\evil.com、/api/*）
   const next = safeNext(rawNext, "/dashboard");
-
-  if (!code) return fail();
 
   const supabase = await createClient();
   if (!supabase) return fail();
 
   // Route Handler 內可以寫 cookie（server.ts 的 setAll 會走 cookieStore.set），
   // 換 session 後的 token 才會落進瀏覽器。
-  const { error } = await supabase.auth.exchangeCodeForSession(code);
-  if (error) return fail();
+  // 兩條路：有 code 走 PKCE；有 token_hash 走 OTP（跨裝置可用）。
+  if (code) {
+    const { error } = await supabase.auth.exchangeCodeForSession(code);
+    if (error) return fail();
+  } else if (tokenHash) {
+    const allowedTypes = ["recovery", "email", "magiclink", "signup"] as const;
+    type OtpType = (typeof allowedTypes)[number];
+    if (!allowedTypes.includes(otpType as OtpType)) return fail();
+    const { error } = await supabase.auth.verifyOtp({
+      type: otpType as OtpType,
+      token_hash: tokenHash,
+    });
+    if (error) return fail();
+  } else {
+    return fail();
+  }
 
   const {
     data: { user },
