@@ -70,8 +70,6 @@ const GROUPS: { title: string; hint: string; items: RuleDef[] }[] = [
     title: "邀請",
     hint: "邀請人獲得獎勵；被邀請人只用作防重複的依據。",
     items: [
-      { key: "referral_bonus", label: "邀請好友", desc: "成功邀請一位新會員的獎勵。", unit: "分" },
-      { key: "referral_monthly_cap", label: "邀請每月上限", desc: "每位會員每月最多可因邀請獲得幾次；0 = 不發。", unit: "人" },
     ],
   },
   {

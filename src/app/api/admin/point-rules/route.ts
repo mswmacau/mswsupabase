@@ -39,8 +39,6 @@ type RuleKey =
   | "signup_bonus"
   | "daily_login_points"
   | "event_bonus"
-  | "referral_bonus"
-  | "referral_monthly_cap"
   | "birthday_bonus"
   | "streak_bonus"
   | "streak_days"
@@ -49,14 +47,13 @@ type RuleKey =
   | "points_per_km"
   | "checkin_weekly_cap"
   | "monthly_points_bonus"
+  | "paid_event_bonus"
   | "monthly_goal_km";
 
 const RULE_LIMITS: Record<RuleKey, { min: number; max: number }> = {
   signup_bonus: { min: 0, max: 100000 },
   daily_login_points: { min: 0, max: 10000 },
   event_bonus: { min: 0, max: 100000 },
-  referral_bonus: { min: 0, max: 100000 },
-  referral_monthly_cap: { min: 0, max: 1000 },
   birthday_bonus: { min: 0, max: 100000 },
   streak_bonus: { min: 0, max: 100000 },
   streak_days: { min: 1, max: 365 },
@@ -65,6 +62,8 @@ const RULE_LIMITS: Record<RuleKey, { min: number; max: number }> = {
   points_per_km: { min: 0, max: 100 },
   checkin_weekly_cap: { min: 0, max: 1000 },
   monthly_points_bonus: { min: 0, max: 1000000 },
+  // ISSUE-72：HYROX 報名頁一直寫「確認付款後 +30 積分」，但後台改不到這個值
+  paid_event_bonus: { min: 0, max: 100000 },
   monthly_goal_km: { min: 1, max: 10000 },
 };
 

@@ -19,8 +19,6 @@ export const RULE_KEYS = [
   "signup_bonus",
   "daily_login_points",
   "event_bonus",
-  "referral_bonus",
-  "referral_monthly_cap",
   "birthday_bonus",
   "streak_bonus",
   "streak_days",

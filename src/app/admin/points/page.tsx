@@ -96,7 +96,7 @@ export default async function AdminPointsPage({
               </p>
             ) : (
               <p className="text-sm leading-relaxed text-white/70">
-                為個別會員補發一次性獎勵（生日／邀請／活動／打卡）。
+                為個別會員補發一次性獎勵（生日／活動／打卡）。
                 後端有防重複機制；若要直接更正積分餘額，請到「會員 → 調整積分（更正）」。
               </p>
             )}
