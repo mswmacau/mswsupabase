@@ -57,6 +57,14 @@ function DesktopNavItem({
   const rawId = useId();
   const panelId = `navsub-${rawId.replace(/[^a-zA-Z0-9-]/g, "")}`;
   const [open, setOpen] = useState(false);
+  /*
+   * 滑鼠懸停與點擊衝突（ISSUE-08 的殘留）：
+   *   桌機把指標移到「活動」→ onMouseEnter 已展開 → 使用者「點一下」想確認，
+   *   但 onClick 的 toggle 立刻把它關掉，看起來就是「點了沒反應」。
+   * 解法：記錄這次展開是否由 hover 造成；若是，第一次點擊只「確認保持展開」，
+   * 第二次點擊才收合。觸控裝置沒有 hover，行為維持單純 toggle。
+   */
+  const openedByHoverRef = useRef(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   /**
    * Esc 收起後會把焦點送回展開鈕，但展開鈕的 onFocus 又會把它打開——
@@ -87,8 +95,14 @@ function DesktopNavItem({
   return (
     <div
       className="relative flex items-center"
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
+      onMouseEnter={() => {
+        openedByHoverRef.current = true;
+        setOpen(true);
+      }}
+      onMouseLeave={() => {
+        openedByHoverRef.current = false;
+        setOpen(false);
+      }}
       onKeyDown={(e) => {
         if (e.key === "Escape" && open) {
           e.stopPropagation();
@@ -133,7 +147,15 @@ function DesktopNavItem({
           }
           setOpen(true);
         }}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          if (openedByHoverRef.current) {
+            // hover 已展開：第一次點擊視為「就是要開」，不關
+            openedByHoverRef.current = false;
+            setOpen(true);
+            return;
+          }
+          setOpen((v) => !v);
+        }}
         className="inline-flex h-11 w-11 flex-none items-center justify-center text-white/60 transition-colors hover:text-white"
       >
         <ChevronDown
