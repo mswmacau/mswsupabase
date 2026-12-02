@@ -752,7 +752,7 @@ export function ResultSubmitForm({
 
   /** 按「自動辨識」：動態載入 tesseract（首次才下載約 6MB 資產） */
   async function runOcrNow() {
-    if (!selectedFile || ocrPhase === "running") return;
+    if ((!selectedFile && !splitFile) || ocrPhase === "running") return;
     setOcrPhase("running");
     setOcr(null);
     try {
@@ -1488,7 +1488,10 @@ export function ResultSubmitForm({
         {/* ===== OCR 自動辨識（2026-12-01）：次要按鈕 + 小面板 =====
             圖片完全不外傳：tesseract.js 在瀏覽器內用 WASM 跑，
             資產自架在 /public/tesseract。按鈕只在「已選圖」後出現。 */}
-        {selectedFile && (
+        {/* ISSUE-90：原本只在「完賽證明」已選時才出現辨識按鈕，
+            只上傳「項目時間截圖」的人完全看不到這個功能。
+            現在任一張圖已選就顯示；runOcrNow 內部已支援只傳第二張。 */}
+        {(selectedFile || splitFile) && (
           <div className="space-y-3">
             <button
               type="button"
@@ -1497,7 +1500,7 @@ export function ResultSubmitForm({
               className="clip-slab inline-flex min-h-11 items-center gap-2 border border-cobalt/45 bg-cobalt/[0.06] px-4 text-sm font-semibold text-white/85 transition hover:border-cobalt hover:bg-cobalt/15 disabled:opacity-60"
             >
               {ocrPhase === "running" ? <Loader2 size={15} className="animate-spin" /> : null}
-              自動辨識
+              自動辨識（完賽時間與分段）
             </button>
 
             {ocrPhase === "running" && (

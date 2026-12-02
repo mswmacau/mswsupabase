@@ -4,6 +4,8 @@
 -- 此檔已被多個 migration 取代，重跑會回歸安全修補，請勿在生產環境執行。
 --
 -- 本檔現在只作為「全新空環境的一次性 bootstrap」。
+-- 2026-12-03（ISSUE-93）：app_settings 的 select 政策已在**本檔**改成白名單
+-- （原本 using(true) 會與 migration 的白名單 OR 疊加，重跑就把匿名讀權限放大）。
 -- 線上環境（ref yaacbsdltqfdzwmawzes）已跑過下列 migration，
 -- 本檔內少數段落即使已對齊，仍不代表重跑是安全的（migration 有加欄位、加表）。
 --
@@ -409,9 +411,32 @@ $$;
 
 alter table public.app_settings enable row level security;
 
+/*
+ * ISSUE-93（2026-12-03）：這裡原本是 `for select using (true)`——
+ * 匿名可以讀 app_settings 的**所有**鍵，包括未發布的 site_content_draft
+ * 與積分參數。migration-redeem-activity-gate.sql 已改成白名單，但那個檔
+ * 是可選段；只要有人重跑 schema.sql，using(true) 就會復活並與白名單政策
+ * **OR 疊加**（Postgres 多條 permissive policy 是 OR），等於白名單失效。
+ *
+ * 現在把 bootstrap 本身改成白名單，兩份定義一致：
+ *   · anon 只能讀 8 個公開內容鍵
+ *   · authenticated 只有 is_admin() 能讀全部（見下方 settings_select_admin）
+ */
 drop policy if exists "settings_select_all" on public.app_settings;
-create policy "settings_select_all" on public.app_settings
-  for select using (true);
+drop policy if exists "settings_select_public_anon" on public.app_settings;
+create policy "settings_select_public_anon" on public.app_settings
+  for select to anon
+  using (
+    key = any (array[
+      'site_theme', 'site_content', 'site_nav', 'site_contact',
+      'site_pages', 'site_blocks', 'site_seo', 'rewards_enabled'
+    ]::text[])
+  );
+
+drop policy if exists "settings_select_admin" on public.app_settings;
+create policy "settings_select_admin" on public.app_settings
+  for select to authenticated
+  using (public.is_admin());
 
 drop policy if exists "settings_admin_write" on public.app_settings;
 create policy "settings_admin_write" on public.app_settings

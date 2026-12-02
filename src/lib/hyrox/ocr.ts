@@ -571,7 +571,11 @@ function sampleTokens(rows: Row[]): string[] {
  * 不 throw（除 worker 載入失敗）；辨識不到一律 status:"failed"。
  */
 export async function runOcr(
-  file: Blob,
+  /**
+   * ISSUE-90：第一張（完賽證明）可為 null——使用者可能只上傳「項目時間截圖」，
+   * 那就只從第二張辨識分段。兩張都缺時回 failed。
+   */
+  file: Blob | null,
   tableFile?: Blob | null
 ): Promise<OcrOutcome> {
   const empty: OcrOutcome = {
@@ -597,7 +601,15 @@ export async function runOcr(
 
   if (!supportsWasmSimd()) return { ...empty, reason: "no-simd" };
 
-  const canvas = await toCanvas(tableFile ?? file);
+  /*
+   * ISSUE-90：允許只給第二張（項目時間截圖）。此時把第二張當主要圖辨識一次，
+   * 不再重複 recognize 同一張（tableFile 之後設為 null，避免跑兩次拖慢）。
+   */
+  const primary = file ?? tableFile;
+  if (!primary) return empty;
+  const secondary = file ? tableFile : null;
+
+  const canvas = await toCanvas(secondary ?? primary);
   const worker = await getWorker();
 
   await worker.setParameters({ tessedit_char_whitelist: "" });
@@ -607,7 +619,7 @@ export async function runOcr(
    *   第 2 張（項目時間截圖）→ Splits 表格
    * 只有一張時：同一張同時當兩者（表格頁也能單獨用）。
    */
-  const primaryRes = await worker.recognize(file, {}, { text: true, tsv: true });
+  const primaryRes = await worker.recognize(primary, {}, { text: true, tsv: true });
   const rows = rowsFromTsv(primaryRes.data.tsv);
   /** Race result 頁首（地點／類別／年齡組／日期）：任何分支都要帶出去 */
   const header = parseHeader(primaryRes.data.text ?? "");
@@ -615,8 +627,8 @@ export async function runOcr(
   console.log("[ocr] header " + JSON.stringify(header));
 
   let tableRows = rows;
-  if (tableFile) {
-    const tableRes = await worker.recognize(tableFile, {}, { text: true, tsv: true });
+  if (secondary) {
+    const tableRes = await worker.recognize(secondary, {}, { text: true, tsv: true });
     tableRows = rowsFromTsv(tableRes.data.tsv);
   }
 
