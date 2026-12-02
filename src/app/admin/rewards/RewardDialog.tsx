@@ -40,7 +40,17 @@ export function RewardDialog({
       ? ""
       : String(reward.per_user_limit)
   );
-  const [merchantId, setMerchantId] = useState(reward?.merchant_id ?? merchants[0]?.id ?? "");
+  /*
+   * ISSUE-42：新增禮品時原本預設 merchants[0]，而 merchant_public_list 的順序
+   * 會讓「Metal Gym Room」排第一（非自營），站主很容易手滑把自營禮品掛到外部商戶。
+   * 改成優先預設「名稱含 MSW／自營」的那一間，找不到才退回第一筆。
+   */
+  const defaultMerchantId = (() => {
+    if (reward?.merchant_id) return reward.merchant_id;
+    const selfRun = merchants.find((m) => /MSW/i.test(m.name));
+    return selfRun?.id ?? merchants[0]?.id ?? "";
+  })();
+  const [merchantId, setMerchantId] = useState(defaultMerchantId);
   const [sortOrder, setSortOrder] = useState(String(reward?.sort_order ?? 0));
   const [status, setStatus] = useState<RewardStatus>(reward?.status ?? "active");
   const [imagePath, setImagePath] = useState<string | null>(reward?.image_path ?? null);
