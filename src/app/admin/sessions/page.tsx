@@ -46,7 +46,34 @@ export default async function AdminSessionsPage() {
   // 原本寫 new Date().toISOString().slice(0,10) 是 UTC，澳門時間 00:00-08:00
   // 會少算一天，「今天起 N 場」跟著錯。
   const today = todayISO();
-  const upcoming = sessions.filter((s) => s.session_date >= today).length;
+  /*
+   * 複核新增發現（2026-12-03）：原本只比日期，所以「今天」的場次即使已過開場時間
+   * 仍顯示「開放報名」。這裡補一個「已過結束時間」的判斷。
+   * 沒有 end_time 就退回 start_time；兩者都沒有 → 只有日期過去才算結束。
+   */
+  const nowMinutes = (() => {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Macau",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(new Date());
+    const [h, m] = parts.split(":").map(Number);
+    return h * 60 + m;
+  })();
+  const toMinutes = (t: string | null | undefined): number | null => {
+    if (!t) return null;
+    const [h, m] = t.split(":").map(Number);
+    return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : null;
+  };
+  const hasEnded = (s: { session_date: string; start_time?: string | null; end_time?: string | null }) => {
+    if (s.session_date < today) return true;
+    if (s.session_date > today) return false;
+    const end = toMinutes(s.end_time) ?? toMinutes(s.start_time);
+    return end !== null && nowMinutes >= end;
+  };
+  // 與表格同一口徑：已過結束時間的不算「即將」
+  const upcoming = sessions.filter((s) => !hasEnded(s)).length;
 
   return (
     <div className="space-y-6">
@@ -121,7 +148,7 @@ export default async function AdminSessionsPage() {
                       <span className="ml-1 text-xs text-white/70">
                         （週{weekdayLabel(s.session_date)}）
                       </span>
-                      {s.session_date < today && (
+                      {hasEnded(s) && (
                         <span className="ml-2 text-xs text-white/60">已過</span>
                       )}
                     </td>
@@ -134,7 +161,7 @@ export default async function AdminSessionsPage() {
                         status 欄位不會因為日期過去而自動變 closed，
                         所以顯示層要先用日期判斷，否則站主會以為還能收人。
                       */}
-                      {s.session_date < today
+                      {hasEnded(s)
                         ? "已結束"
                         : s.status === "open"
                           ? "開放報名"
