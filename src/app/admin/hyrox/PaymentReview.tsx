@@ -656,6 +656,11 @@ function ReviewCard({
    * 讓管理員知道「有截圖但載不到」，而不是看到一片破圖。
    */
   const [imgFailed, setImgFailed] = useState(false);
+  /**
+   * ISSUE-34：signed URL 要等 Storage 回應，載入完成前容器是純黑（bg-black/40），
+   * 管理員看不出「還在載入」還是「圖壞了」。加一個載入旗標，載入前顯示骨架。
+   */
+  const [imgLoaded, setImgLoaded] = useState(false);
   const showProof = Boolean(row.proof_url) && !imgFailed;
 
   return (
@@ -668,17 +673,28 @@ function ReviewCard({
               onClick={() =>
                 onZoom({ url: row.proof_url!, label: `${name} 的轉帳證明` })
               }
-              className="block w-full overflow-hidden border border-ink-line bg-black/40 transition hover:border-white/40"
+              className="relative block w-full overflow-hidden border border-ink-line bg-white/[0.04] transition hover:border-white/40"
               aria-label={`查看 ${name} 的轉帳證明大圖`}
             >
+              {!imgLoaded && (
+                <span
+                  aria-hidden
+                  className="absolute inset-0 flex items-center justify-center text-[11px] text-white/40"
+                >
+                  載入中…
+                </span>
+              )}
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={row.proof_url!}
                 alt={`${name} 的轉帳證明`}
                 loading="lazy"
                 decoding="async"
+                onLoad={() => setImgLoaded(true)}
                 onError={() => setImgFailed(true)}
-                className="h-24 w-full object-cover sm:h-28"
+                className={`h-24 w-full object-cover transition-opacity sm:h-28 ${
+                  imgLoaded ? "opacity-100" : "opacity-0"
+                }`}
               />
             </button>
           ) : (
