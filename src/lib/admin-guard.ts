@@ -30,12 +30,12 @@ export type AdminAuthResult =
  *   第二級按模組：members/rewards = 'read'，其餘白名單 = 'full'，
  *   analytics/content/theme/audit/未知 = 'none'
  *
- * 【降級是硬要求】
- * migration 未跑時 admin_module_access 不存在（PGRST202 / 42883），
- * 此時**一律 fallback 'full'**（＝舊行為：只要是 admin 就全開）。
- * 理由：程式碼先上線、SQL 後貼是常態；分級系統故障不可以把站主鎖在門外。
- * 反向的錯誤（把 none 誤判成 full）只在 SQL 未跑時發生，而那段時間
- * 本來就沒有任何分級資料，等於「分級未啟用」，可接受。
+ * 【降級方向：fail-closed】
+ * 只有「函式不存在」（migration 未跑，PGRST202 / 42883）才 fallback 'full'
+ * —— 那是分級系統尚未部署，屬預期的降級，不能把站主鎖在門外。
+ * 其餘任何錯誤（網路、權限、RPC 內部錯誤、例外、回傳形態不符）一律
+ * 降級為 'read'：讀不到等級時，寧可少給權限，也不可以把所有 admin 當全權。
+ * 這正是 ISSUE-24 修掉的 fail-open 破口。
  * ============================================================= */
 
 /**
@@ -93,8 +93,11 @@ function isFunctionMissing(error: unknown): boolean {
 }
 
 /**
- * 查模組權限。任何異常（函式不存在、網路、形態不符）都 fallback 'full'，
- * 永不拋出、永不因為分級系統本身故障而擋住管理員。
+ * 查模組權限。永不出錯、永不拋出，但**降級方向是 fail-closed**：
+ *   · 函式不存在（migration 未跑，42883 / PGRST202）→ 'full'（分級功能尚未部署，預期降級）
+ *   · 其他任何錯誤（網路、權限、RPC 內部錯誤、例外）→ 'read'（最低可讀權限）
+ *   · 成功但仍不是合法值（形態不符）→ 'read'（不確定就給最低）
+ * 理由見檔頭「降級方向」。
  */
 async function queryModuleAccess(
   supabase: SupabaseClient,
@@ -106,24 +109,32 @@ async function queryModuleAccess(
     });
 
     if (error) {
-      if (!isFunctionMissing(error)) {
-        // 分級系統本身的錯誤：記錄但不阻斷（fail open，理由見檔頭）
-        console.warn(
-          `[admin-guard] admin_module_access(${module}) 失敗，暫以舊行為放行：`,
-          error.message
-        );
-      }
-      return "full";
+      // 分級功能未部署 = 預期降級，維持舊行為（只要是 admin 就全開）
+      if (isFunctionMissing(error)) return "full";
+
+      // 其餘一律 fail-closed：讀不到等級就不給寫入/管理權，只留唯讀
+      console.error(
+        `[admin-guard] 等級讀取失敗，降級為 read：admin_module_access(${module}) ` +
+          `code=${error.code ?? "unknown"} message=${error.message}`
+      );
+      return "read";
     }
 
     const value = String(data ?? "").trim().toLowerCase();
     if (value === "full" || value === "read" || value === "none") return value;
 
-    // 回傳形態不符（理論上不會）→ 放行，避免把管理員鎖死
-    return "full";
+    // 回傳形態不符（理論上不會）→ 不確定就不給高權限
+    console.error(
+      `[admin-guard] 等級讀取失敗，降級為 read：admin_module_access(${module}) ` +
+        `回傳非預期值 ${JSON.stringify(data)}`
+    );
+    return "read";
   } catch (err) {
-    console.warn(`[admin-guard] admin_module_access(${module}) 例外，暫以舊行為放行：`, err);
-    return "full";
+    console.error(
+      `[admin-guard] 等級讀取失敗，降級為 read：admin_module_access(${module}) 例外`,
+      err
+    );
+    return "read";
   }
 }
 
