@@ -57,6 +57,17 @@ import {
   normalizeStationSplits,
   parseStationTime,
 } from "@/lib/hyrox-stations";
+import { EXTRA_METRIC_KEYS, EXTRA_METRIC_LABELS, type ExtraMetricKey } from "@/lib/hyrox-extra-metrics";
+import {
+  EXTRA_METRIC_HINTS,
+  EXTRA_METRIC_PLACEHOLDERS,
+  formatDurationInput,
+  parseDurationInput,
+  parseExtraMetricsDraft,
+  parsePaceInput,
+  formatPaceInput,
+  parseRankInput,
+} from "@/lib/hyrox-extra-metrics-input";
 
 /**
  * 類別選項的最小形狀。本檔自帶（不 import @/lib/types）：
@@ -101,6 +112,7 @@ type FieldKey =
   | "age_group"
   | "station_splits"
   | "run_splits"
+  | "extra_metrics"
   | "team_name"
   | "teammates"
   | "image_path";
@@ -114,6 +126,7 @@ const FIELD_ORDER: FieldKey[] = [
   "age_group",
   "station_splits",
   "run_splits",
+  "extra_metrics",
   "team_name",
   "teammates",
   "image_path",
@@ -216,6 +229,14 @@ export function ResultSubmitForm({
   const [avgRunInput, setAvgRunInput] = useState("");
   /** 後端回報「因 DB 沒有欄位而被剝掉」時顯示（文案待批准，見檔尾常數） */
   const [droppedRuns, setDroppedRuns] = useState(false);
+
+  /* 完賽數據（選填，ISSUE-86）：排名／時間構成／配速。
+     輸入框存「使用者打的字」（52:03 或 1:15:00），送出前才解析成秒數；
+     摺疊預設收起，不展開完全不影響提交。 */
+  const [metricsOpen, setMetricsOpen] = useState(false);
+  const [metricInput, setMetricInput] = useState<Record<string, string>>({});
+  /** 後端回報 extra_metrics 被剝掉（migration 未貼）時提示 */
+  const [droppedMetrics, setDroppedMetrics] = useState(false);
 
   const [pending, setPending] = useState(false);
   const [stage, setStage] = useState<Stage>("idle");
@@ -370,6 +391,33 @@ export function ResultSubmitForm({
     setRunInput((prev) => ({ ...prev, [code]: formatStationTime(parsed.seconds) }));
   }
 
+  /**
+   * 完賽數據的即時解析（ISSUE-86）：摺疊標題的「已填 N / 6」、
+   * 逐欄錯誤、以及送出值全部來自這一個結果，口徑與後端 normalizeExtraMetrics 相同。
+   */
+  const metricState = useMemo(() => parseExtraMetricsDraft(metricInput), [metricInput]);
+
+  /** 完賽數據輸入的失焦正規化：`3123` → `52:03`、`4500` → `1:15:00`、配速 `291` → `4:51` */
+  function normalizeMetricField(key: ExtraMetricKey) {
+    const raw = metricInput[key] ?? "";
+    if (key === "ov_rank" || key === "ag_rank") {
+      const parsed = parseRankInput(raw);
+      if (parsed.state === "ok") setMetricInput((prev) => ({ ...prev, [key]: String(parsed.seconds) }));
+      return;
+    }
+    const parsed = key === "avg_pace_seconds_per_km" ? parsePaceInput(raw) : parseDurationInput(raw);
+    if (parsed.state !== "ok") return;
+    // 超界的值不美化（留原樣，讓錯誤訊息指出問題）
+    if (metricState.errors[key]) return;
+    setMetricInput((prev) => ({
+      ...prev,
+      [key]:
+        key === "avg_pace_seconds_per_km"
+          ? formatPaceInput(parsed.seconds)
+          : formatDurationInput(parsed.seconds),
+    }));
+  }
+
   // 釋放 preview 的 object URL（記憶體）
   useEffect(() => {
     return () => {
@@ -419,6 +467,8 @@ export function ResultSubmitForm({
     setFieldErrors(next);
     // 8 站分段預設收起：有錯就自動展開，否則錯誤訊息會被藏在摺疊區裡
     if (next.station_splits) setStationOpen(true);
+    // 完賽數據同理：預設收起，有錯一定要看得到
+    if (next.extra_metrics) setMetricsOpen(true);
     const first = FIELD_ORDER.find((k) => typeof next[k] === "string");
     if (!first) return;
     const el = document.getElementById(anchorId(first));
@@ -475,6 +525,12 @@ export function ResultSubmitForm({
         const a = normalizeAvgRun(parsedAvg.seconds);
         if (!a.ok) errs.run_splits = a.error;
       }
+    }
+
+    // 完賽數據（選填，ISSUE-86）：逐欄錯誤已在 metricState.errors，
+    // 這裡只在「有任何一欄不合法」時掛一個區塊級錯誤，讓它自動展開＋滾到區塊
+    if (Object.keys(metricState.errors).length > 0) {
+      errs.extra_metrics = "請修正完賽數據的格式（見下方各欄說明）。";
     }
 
     // 運動員姓名：單人 1 個、雙人 2 個、接力 4 個，全部必填
@@ -573,6 +629,12 @@ export function ResultSubmitForm({
                 const a = normalizeAvgRun(parsed.seconds);
                 return a.ok ? a.value : null;
               })(),
+        /*
+         * 完賽數據（選填，ISSUE-86）：六欄全空時**不帶這個 key**（不要送 {}），
+         * 有填才送只含有值 key 的物件。值域已在 validate() 用同一支
+         * normalizeExtraMetrics 驗過，這裡只取解析結果。
+         */
+        ...(metricState.value ? { extra_metrics: metricState.value } : {}),
       });
       committed = true;
       /*
@@ -583,6 +645,8 @@ export function ResultSubmitForm({
         Array.isArray(res.dropped) &&
           res.dropped.some((d) => d === "run_splits" || d === "avg_run_seconds")
       );
+      // 完賽數據被剝掉（migration-20261202-extra-metrics.sql 未貼）→ 同一套提示機制
+      setDroppedMetrics(Array.isArray(res.dropped) && res.dropped.includes("extra_metrics"));
 
       /*
        * 2026-12-02：提交表單已搬到 /hyrox/submit，成功後導回排行榜並帶 ?ok=1，
@@ -702,6 +766,41 @@ export function ResultSubmitForm({
       setStationOpen(true);
       setFieldErrors((prev) => ({ ...prev, station_splits: undefined }));
     }
+
+    /*
+     * 完賽數據（ISSUE-86）：OCR 只抽得到「時間構成」三項
+     * （RUNNING／FUNCTIONAL／ROXZONE），**抽不到名次**，名次一律手動。
+     * 有值就預填、但只是預填：使用者可以改、可以清空，不做任何強制採用。
+     * 使用者已經自己填過的欄位不覆寫（手動輸入優先於辨識結果）。
+     */
+    const asSeconds = (v: unknown): number | null => {
+      if (typeof v === "number" && Number.isFinite(v)) return v;
+      if (typeof v === "string") {
+        const n = Number(v);
+        if (Number.isFinite(n) && n > 0) return n;
+        const p = parseDurationInput(v);
+        if (p.state === "ok") return p.seconds;
+      }
+      return null;
+    };
+    const prefilled: [ExtraMetricKey, number | null][] = [
+      ["running_seconds", asSeconds(ocr.runningSeconds)],
+      ["functional_seconds", asSeconds(ocr.functionalSeconds)],
+      ["roxzone_seconds", asSeconds(ocr.roxzone)],
+    ];
+    if (prefilled.some(([, v]) => v !== null)) {
+      setMetricInput((prev) => {
+        const next = { ...prev };
+        for (const [key, secs] of prefilled) {
+          if (secs === null || secs < 1) continue;
+          if ((next[key] ?? "").trim() !== "") continue;
+          next[key] = formatDurationInput(secs);
+        }
+        return next;
+      });
+      setMetricsOpen(true);
+      setFieldErrors((prev) => ({ ...prev, extra_metrics: undefined }));
+    }
   }
 
   /**
@@ -815,6 +914,9 @@ export function ResultSubmitForm({
     setRunInput({});
     setAvgRunInput("");
     setRunOpen(false);
+    setMetricInput({});
+    setMetricsOpen(false);
+    setDroppedMetrics(false);
     setPreview(null);
     setFileName("");
     setSelectedFile(null);
@@ -1401,13 +1503,102 @@ export function ResultSubmitForm({
         )}
       </div>
 
+      {/* ===== 完賽數據（選填，ISSUE-86）：排名／時間構成／配速 =====
+          與 04／05 同一套摺疊樣式；六欄全空完全不影響提交（不送 extra_metrics）。
+          排名只有 OCR 抽不到 → 一律手動；時間構成可由 OCR 預填（可改）。 */}
+      <div id={anchorId("extra_metrics")} className={BLOCK_CLASS}>
+        <button
+          type="button"
+          onClick={() => setMetricsOpen((v) => !v)}
+          aria-expanded={metricsOpen}
+          aria-controls="extra-metrics-panel"
+          className="flex w-full min-h-11 items-center justify-between gap-3 text-left transition hover:opacity-90"
+        >
+          <span className="min-w-0">
+            {/* 編號跟實際渲染的區塊走（隊伍組多一個隊伍區塊），與截圖區同一套規則 */}
+            <StepNo n={isTeam ? "07" : "06"} />
+            <span className="block break-words text-sm font-bold text-white/85">
+              {metricState.filled > 0
+                ? `完賽數據：已填 ${metricState.filled} / ${EXTRA_METRIC_KEYS.length}`
+                : "完賽數據（選填）"}
+            </span>
+            {metricState.filled === 0 && (
+              <span className="mt-0.5 block break-words text-xs text-white/50">
+                排名・跑步／站點／Roxzone・平均配速（可留空）
+              </span>
+            )}
+          </span>
+          <ChevronDown
+            size={18}
+            aria-hidden
+            className={`flex-none text-white/50 transition-transform ${metricsOpen ? "rotate-180" : ""}`}
+          />
+        </button>
+
+        {metricsOpen && (
+          <div id="extra-metrics-panel" className="mt-3 grid gap-2 sm:grid-cols-2">
+            {EXTRA_METRIC_KEYS.map((key) => {
+              const isRank = key === "ov_rank" || key === "ag_rank";
+              const err = metricState.errors[key];
+              return (
+                <div
+                  key={key}
+                  className="flex min-w-0 flex-col gap-1 border border-[var(--line-fine)] bg-black/20 px-2.5 py-2"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <label
+                      className="min-w-0 flex-1 break-words text-[12px] font-semibold leading-snug text-white/85"
+                      htmlFor={`metric-${key}`}
+                    >
+                      {EXTRA_METRIC_LABELS[key]}
+                    </label>
+                    <input
+                      id={`metric-${key}`}
+                      name={`metric-${key}`}
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      value={metricInput[key] ?? ""}
+                      onChange={(e) =>
+                        setMetricInput((prev) => ({ ...prev, [key]: e.target.value }))
+                      }
+                      onBlur={() => normalizeMetricField(key)}
+                      placeholder={EXTRA_METRIC_PLACEHOLDERS[key]}
+                      maxLength={isRank ? 6 : 9}
+                      aria-invalid={err ? true : undefined}
+                      aria-describedby={err ? `err-metric-${key}` : undefined}
+                      className={`field tnum h-10 w-[104px] flex-none px-2 text-center text-sm ${err ? "border-vital" : ""}`}
+                    />
+                  </div>
+                  <p className="break-words text-[10px] leading-snug text-white/40">
+                    {EXTRA_METRIC_HINTS[key]}
+                  </p>
+                  {err && (
+                    <p id={`err-metric-${key}`} role="alert" className="break-words text-[11px] text-red-300">
+                      {err}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        <FieldError message={fieldErrors.extra_metrics} id="err-extra_metrics" />
+
+        {/* 後端回報「DB 還沒有完賽數據欄位」時提示（同一套 dropped 機制） */}
+        {droppedMetrics && (
+          <p className="mt-1.5 text-xs text-amber-300/80">{DROPPED_METRICS_HINT}</p>
+        )}
+      </div>
+
       {/* ===== 06 截圖＋備註（同 /run 的選圖 → 預覽 → 壓縮上傳） =====
           編號跟著「實際渲染的區塊」走：單人組沒有隊伍區塊，截圖就是 05，
           否則畫面會出現 01／02／03／04／06 跳號，看起來像漏了一個必填區塊。 */}
       <div className={`${BLOCK_CLASS} space-y-5`}>
         <div id={anchorId("image_path")}>
           <label className={LABEL_CLASS} htmlFor="result-screenshot">
-            <StepNo n={isTeam ? "07" : "06"} />
+            <StepNo n={isTeam ? "08" : "07"} />
             <span className="min-w-0 break-words">完賽證明截圖</span>
           </label>
 
@@ -2047,3 +2238,9 @@ function FieldError({ message, id }: { message?: string; id: string }) {
  * 文案由 team-lead 指定方向、尚未逐字批准，先做成常數方便一次改。
  */
 const DROPPED_RUNS_HINT = "跑步分段暫未開放儲存（資料庫尚未更新）";
+
+/**
+ * 完賽數據（ISSUE-86）被後端剝掉時的提示。
+ * 與上面同一套 dropped 機制，只多這一句；文案待 team-lead 逐字批准。
+ */
+const DROPPED_METRICS_HINT = "完賽數據暫未開放儲存（資料庫尚未更新）";

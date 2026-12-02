@@ -50,6 +50,24 @@ import {
   normalizeStationSplits,
   parseStationTime,
 } from "@/lib/hyrox-stations";
+import { formatFinish } from "@/lib/hyrox-format";
+import {
+  EXTRA_METRIC_KEYS,
+  EXTRA_METRIC_LABELS,
+  countFilledMetrics,
+  type ExtraMetricKey,
+} from "@/lib/hyrox-extra-metrics";
+import {
+  EXTRA_METRIC_HINTS,
+  EXTRA_METRIC_PLACEHOLDERS,
+  extraMetricsToDraft,
+  formatDurationInput,
+  formatPaceInput,
+  parseDurationInput,
+  parseExtraMetricsDraft,
+  parsePaceInput,
+  parseRankInput,
+} from "@/lib/hyrox-extra-metrics-input";
 
 /** 管理端一列完賽提交（契約 §1.5-③；finish_label 已由 server 格式化） */
 export interface AdminResultRow {
@@ -80,6 +98,8 @@ export interface AdminResultRow {
   age_group?: string | null;
   /** 運動員姓名（ISSUE-85） */
   athlete_name?: string | null;
+  /** 完賽數據（ISSUE-86）：排名／時間構成／配速；未填或 migration 未貼時為 null */
+  extra_metrics?: Record<string, number> | null;
 }
 
 type StatusFilter = "pending" | "approved" | "rejected";
@@ -183,6 +203,82 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
   const [avgDraft, setAvgDraft] = useState("");
   const [runSaving, setRunSaving] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
+
+  /* 完賽數據（ISSUE-86）：排名／時間構成／配速，與上兩塊同一套「一次只開一列」 */
+  const [metricsOpenId, setMetricsOpenId] = useState<string | null>(null);
+  const [metricsDraft, setMetricsDraft] = useState<Record<ExtraMetricKey, string>>(
+    extraMetricsToDraft(null)
+  );
+  const [metricsSaving, setMetricsSaving] = useState(false);
+  const [metricsError, setMetricsError] = useState<string | null>(null);
+
+  /** 展開某一列的完賽數據（秒數 → 52:03／4:51 回填） */
+  function openMetrics(row: AdminResultRow) {
+    setMetricsDraft(extraMetricsToDraft(row.extra_metrics));
+    setMetricsError(null);
+    setMetricsOpenId(row.id);
+  }
+
+  /**
+   * 存檔：PATCH /api/admin/hyrox/results（白名單含 extra_metrics）。
+   * 驗證走會員端同一支 parseExtraMetricsDraft（內部再呼叫 normalizeExtraMetrics），
+   * 所以前後台的值域與錯誤句完全一致；六欄全清空＝送 null（DB 存 NULL）。
+   */
+  async function saveMetrics(row: AdminResultRow) {
+    const parsed = parseExtraMetricsDraft(metricsDraft);
+    const badKey = EXTRA_METRIC_KEYS.find((k) => parsed.errors[k]);
+    if (badKey) {
+      setMetricsError(parsed.errors[badKey] ?? "完賽數據格式錯誤，請檢查。");
+      return;
+    }
+    setMetricsSaving(true);
+    setMetricsError(null);
+    const res = await patchHyrox<{
+      message?: string;
+      extra_metrics?: Record<string, number> | null;
+      dropped?: string[];
+    }>("/api/admin/hyrox/results", { id: row.id, extra_metrics: parsed.value });
+    setMetricsSaving(false);
+    if (!res.ok) {
+      setMetricsError(res.error);
+      return;
+    }
+    setRows((prev) =>
+      prev.map((r) =>
+        r.id === row.id
+          ? {
+              ...r,
+              extra_metrics:
+                res.extra_metrics !== undefined ? res.extra_metrics : parsed.value,
+            }
+          : r
+      )
+    );
+    setMetricsOpenId(null);
+    setNotice(res.message ?? "已儲存。");
+  }
+
+  /** 完賽數據輸入的失焦正規化（`3123` → `52:03`、配速 `291` → `4:51`） */
+  function normalizeMetricsField(key: ExtraMetricKey) {
+    const raw = metricsDraft[key] ?? "";
+    if (key === "ov_rank" || key === "ag_rank") {
+      const parsed = parseRankInput(raw);
+      if (parsed.state === "ok") {
+        setMetricsDraft((prev) => ({ ...prev, [key]: String(parsed.seconds) }));
+      }
+      return;
+    }
+    const parsed = key === "avg_pace_seconds_per_km" ? parsePaceInput(raw) : parseDurationInput(raw);
+    if (parsed.state !== "ok") return;
+    if (parseExtraMetricsDraft({ [key]: raw }).errors[key]) return;
+    setMetricsDraft((prev) => ({
+      ...prev,
+      [key]:
+        key === "avg_pace_seconds_per_km"
+          ? formatPaceInput(parsed.seconds)
+          : formatDurationInput(parsed.seconds),
+    }));
+  }
 
   /** 展開某一列的分段輸入（把已存的秒數轉成 4:21 回填） */
   function openStation(row: AdminResultRow) {
@@ -563,6 +659,12 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
             const stationEditing = stationOpenId === row.id;
             const runCount = countFilledRuns(row.run_splits);
             const runEditing = runOpenId === row.id;
+            const metricCount = countFilledMetrics(row.extra_metrics);
+            const metricsEditing = metricsOpenId === row.id;
+            /* 逐欄錯誤只在展開的那一列才算（草稿是全頁共用的一份） */
+            const metricsDraftErrors = metricsEditing
+              ? parseExtraMetricsDraft(metricsDraft).errors
+              : {};
             return (
               <li key={row.id} className="card-dark min-h-[72px] p-4">
                 <div className="flex flex-col gap-4 md:flex-row">
@@ -636,6 +738,44 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
                         </span>
                       )}
                     </div>
+
+                    {/* 完賽數據摘要（ISSUE-86）：總排名／組別排名／配速；有秒數一併顯示。
+                        沒有資料就整列不渲染（不留空白區塊）。獨立成一行，
+                        避免長 chips 擠壓上方「姓名」那條 flex（見 ef02f61）。 */}
+                    {metricCount > 0 && (
+                      <div className="mt-1.5 flex basis-full flex-wrap items-center gap-1.5">
+                        {row.extra_metrics?.ov_rank ? (
+                          <span className="slab inline-flex items-center border border-white/15 bg-white/5 px-2 py-0.5 text-[10px] tnum text-white/70">
+                            總排名 {row.extra_metrics.ov_rank}
+                          </span>
+                        ) : null}
+                        {row.extra_metrics?.ag_rank ? (
+                          <span className="slab inline-flex items-center border border-white/15 bg-white/5 px-2 py-0.5 text-[10px] tnum text-white/70">
+                            組別排名 {row.extra_metrics.ag_rank}
+                          </span>
+                        ) : null}
+                        {row.extra_metrics?.avg_pace_seconds_per_km ? (
+                          <span className="slab inline-flex items-center border border-white/15 bg-white/5 px-2 py-0.5 text-[10px] tnum text-white/70">
+                            配速 {formatPaceInput(row.extra_metrics.avg_pace_seconds_per_km)}/km
+                          </span>
+                        ) : null}
+                        {row.extra_metrics?.running_seconds ? (
+                          <span className="slab inline-flex items-center border border-white/15 bg-white/5 px-2 py-0.5 text-[10px] tnum text-white/70">
+                            跑步 {formatFinish(row.extra_metrics.running_seconds)}
+                          </span>
+                        ) : null}
+                        {row.extra_metrics?.functional_seconds ? (
+                          <span className="slab inline-flex items-center border border-white/15 bg-white/5 px-2 py-0.5 text-[10px] tnum text-white/70">
+                            站點 {formatFinish(row.extra_metrics.functional_seconds)}
+                          </span>
+                        ) : null}
+                        {row.extra_metrics?.roxzone_seconds ? (
+                          <span className="slab inline-flex items-center border border-white/15 bg-white/5 px-2 py-0.5 text-[10px] tnum text-white/70">
+                            Roxzone {formatFinish(row.extra_metrics.roxzone_seconds)}
+                          </span>
+                        ) : null}
+                      </div>
+                    )}
 
                     <p className="mt-2 min-w-0 break-words text-sm font-bold text-white/90">
                       {row.team_name ? row.team_name : row.display_name ?? "會員"}
@@ -915,6 +1055,97 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
                               type="button"
                               onClick={() => setRunOpenId(null)}
                               disabled={runSaving}
+                              className="btn-base btn-ghost min-h-9 px-3 text-xs disabled:opacity-60"
+                            >
+                              取消
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 完賽數據（ISSUE-86）：顯示「完賽數據 N / 6」，點開可補填／修正。
+                        排名只有管理員能填（OCR 抽不到），時間構成可對照截圖的
+                        RUNNING／FUNCTIONAL／ROXZONE 三列核實。 */}
+                    <div className="mt-1 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => (metricsEditing ? setMetricsOpenId(null) : openMetrics(row))}
+                        aria-expanded={metricsEditing}
+                        className="inline-flex min-h-11 items-center gap-1.5 text-xs font-semibold text-white/70 transition hover:text-white"
+                      >
+                        <ChevronDown
+                          size={14}
+                          aria-hidden
+                          className={`transition-transform ${metricsEditing ? "rotate-180" : ""}`}
+                        />
+                        {metricCount > 0
+                          ? `完賽數據 ${metricCount} / ${EXTRA_METRIC_KEYS.length}`
+                          : "完賽數據未填"}
+                      </button>
+
+                      {metricsEditing && (
+                        <div className="mt-2 space-y-2 border border-[var(--line-fine)] bg-black/20 p-2.5">
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            {EXTRA_METRIC_KEYS.map((key) => {
+                              const err = metricsDraftErrors[key];
+                              const isRank = key === "ov_rank" || key === "ag_rank";
+                              return (
+                                <div key={key} className="flex min-w-0 flex-col gap-0.5">
+                                  <div className="flex min-w-0 items-center gap-2">
+                                    <label
+                                      htmlFor={`admin-metric-${row.id}-${key}`}
+                                      className="min-w-0 flex-1 break-words text-[12px] font-semibold leading-snug text-white/85"
+                                    >
+                                      {EXTRA_METRIC_LABELS[key]}
+                                    </label>
+                                    <input
+                                      id={`admin-metric-${row.id}-${key}`}
+                                      type="text"
+                                      inputMode="numeric"
+                                      autoComplete="off"
+                                      value={metricsDraft[key] ?? ""}
+                                      onChange={(e) =>
+                                        setMetricsDraft((prev) => ({
+                                          ...prev,
+                                          [key]: e.target.value,
+                                        }))
+                                      }
+                                      onBlur={() => normalizeMetricsField(key)}
+                                      placeholder={EXTRA_METRIC_PLACEHOLDERS[key]}
+                                      maxLength={isRank ? 6 : 9}
+                                      aria-invalid={err ? true : undefined}
+                                      className={`field tnum h-9 w-[88px] flex-none px-2 text-center text-xs ${err ? "border-vital" : ""}`}
+                                    />
+                                  </div>
+                                  <p className="break-words text-[10px] leading-snug text-white/40">
+                                    {EXTRA_METRIC_HINTS[key]}
+                                  </p>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {metricsError && <AdminError message={metricsError} />}
+
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void saveMetrics(row)}
+                              disabled={metricsSaving}
+                              className="btn-base btn-cobalt min-h-9 px-3 text-xs disabled:opacity-60"
+                            >
+                              {metricsSaving ? (
+                                <Loader2 size={14} className="animate-spin" />
+                              ) : (
+                                <Save size={14} />
+                              )}
+                              儲存變更
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setMetricsOpenId(null)}
+                              disabled={metricsSaving}
                               className="btn-base btn-ghost min-h-9 px-3 text-xs disabled:opacity-60"
                             >
                               取消

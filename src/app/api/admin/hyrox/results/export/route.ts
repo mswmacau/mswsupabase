@@ -38,6 +38,8 @@ import {
   textCell,
   toCsv,
 } from "@/lib/csv-export";
+import { EXTRA_METRIC_KEYS, type ExtraMetricKey } from "@/lib/hyrox-extra-metrics";
+import { hasHyroxExtraMetrics } from "@/lib/schema-probe";
 
 const EXPORT_TYPES = ["board"] as const;
 type ExportType = (typeof EXPORT_TYPES)[number];
@@ -59,6 +61,8 @@ type RawRow = {
   created_at: string;
   profile: { display_name: string | null; is_test: boolean } | null;
   division: { label: string; is_active: boolean } | null;
+  /** 完賽數據（ISSUE-86；migration-20261202-extra-metrics.sql 未貼時不存在 → undefined） */
+  extra_metrics?: unknown;
 };
 
 const COLUMNS =
@@ -90,6 +94,14 @@ export async function GET(request: Request) {
       return jsonValidation({ type: `匯出類型只接受 ${EXPORT_TYPES.join("／")}。` });
     }
 
+    /* ── 完賽數據欄位（ISSUE-86）：migration 未貼時**不要放進 select** ──
+       PostgREST 碰到不存在的欄位是整支請求 400/42703（不是忽略那一欄），
+       所以先探測；探不到就照舊匯出，只是少了那 6 欄。
+       管理端用 authenticated client，對底表有 SELECT，這個探測問得出答案。 */
+    const supportsExtraMetrics = await hasHyroxExtraMetrics(supabase);
+    const columns =
+      COLUMNS + (supportsExtraMetrics ? ",extra_metrics" : "");
+
     /* ── 取數：approved 全量，排序與公開榜一致（類別 → 時間 → id）── */
     const { rows, error } = await fetchAllPages<RawRow>({
       label: "完賽成績榜匯出",
@@ -97,7 +109,7 @@ export async function GET(request: Request) {
       fetchPage: async (from, to) => {
         const { data, error: pageErr } = await supabase
           .from("hyrox_results")
-          .select(COLUMNS)
+          .select(columns)
           .eq("status", "approved")
           .order("division_code", { ascending: true })
           .order("finish_seconds", { ascending: true })
@@ -135,20 +147,36 @@ export async function GET(request: Request) {
       "完賽時間",
       "賽事名稱",
       "比賽日期",
+      "總排名",
+      "組別排名",
+      "跑步時間",
+      "站點時間",
+      "Roxzone",
+      "平均配速",
     ];
 
-    const body = board.map((r) => [
-      csvCell(String(rankByDivision.get(r.division_code) ?? 0)),
-      csvCell(r.division?.label ?? r.division_code),
-      csvCell(r.profile?.display_name ?? ""),
-      csvCell(r.team_name ?? ""),
-      csvCell(
-        (Array.isArray(r.teammates) ? (r.teammates as string[]) : []).join("、")
-      ),
-      textCell(formatFinish(r.finish_seconds)),
-      csvCell(r.race_name),
-      csvCell(r.race_date),
-    ]);
+    const body = board.map((r) => {
+      const m = readExtraMetrics(r.extra_metrics);
+      return [
+        csvCell(String(rankByDivision.get(r.division_code) ?? 0)),
+        csvCell(r.division?.label ?? r.division_code),
+        csvCell(r.profile?.display_name ?? ""),
+        csvCell(r.team_name ?? ""),
+        csvCell(
+          (Array.isArray(r.teammates) ? (r.teammates as string[]) : []).join("、")
+        ),
+        textCell(formatFinish(r.finish_seconds)),
+        csvCell(r.race_name),
+        csvCell(r.race_date),
+        // 完賽數據（ISSUE-86）：缺值一律空字串；時間用 textCell 免得 Excel 亂轉
+        csvCell(m.ov_rank !== undefined ? String(m.ov_rank) : ""),
+        csvCell(m.ag_rank !== undefined ? String(m.ag_rank) : ""),
+        textCell(m.running_seconds ? formatFinish(m.running_seconds) : ""),
+        textCell(m.functional_seconds ? formatFinish(m.functional_seconds) : ""),
+        textCell(m.roxzone_seconds ? formatFinish(m.roxzone_seconds) : ""),
+        textCell(m.avg_pace_seconds_per_km ? formatPace(m.avg_pace_seconds_per_km) : ""),
+      ];
+    });
 
     const csv = toCsv([header, ...body]);
 
@@ -174,6 +202,28 @@ export async function GET(request: Request) {
 /* =============================================================
  * 內部工具
  * ============================================================= */
+
+/**
+ * 完賽數據（ISSUE-86）：只留 6 個白名單 key 的正整數。
+ * jsonb 是自由形狀，DB 觸發器之外還可能有人手改，所以這裡一律防禦性讀取；
+ * 形狀異常（陣列、字串、0、負數）當成「沒填」，匯出不留半個可疑數字。
+ */
+function readExtraMetrics(raw: unknown): Partial<Record<ExtraMetricKey, number>> {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {};
+  const out: Partial<Record<ExtraMetricKey, number>> = {};
+  const obj = raw as Record<string, unknown>;
+  for (const key of EXTRA_METRIC_KEYS) {
+    const v = obj[key];
+    if (typeof v === "number" && Number.isFinite(v) && v >= 1) out[key] = v;
+  }
+  return out;
+}
+
+/** 配速秒數 → M:SS（每公里；Roxzone／跑步時間走 formatFinish 的 HH:MM:SS） */
+function formatPace(seconds: number): string {
+  const s = Math.max(0, Math.floor(Number(seconds) || 0));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
 
 /** 完賽秒數 → HH:MM:SS（與名單端點同一格式） */
 function formatFinish(seconds: number): string {
