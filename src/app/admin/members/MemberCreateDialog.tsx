@@ -190,6 +190,16 @@ export function MemberCreateDialog({
             <option value="admin">管理員</option>
           </select>
         </div>
+
+        {/*
+          ISSUE-56：這裡建立的帳號會跟自助註冊一樣拿到「註冊獎」。
+          原本沒有任何地方說明，站主看到新人多 200 分會以為系統亂加分。
+          金額由後端 DB 決定（signup_bonus），這裡只說明行為，不寫死數字。
+        */}
+        <p className="text-xs leading-relaxed text-white/45">
+          手動建立的帳號與自助註冊一樣，會自動獲得「註冊獎」積分（金額見
+          積分規則頁）。若不希望發放，建立後到「調整積分」手動扣回即可。
+        </p>
       </div>
     </Modal>
   );
