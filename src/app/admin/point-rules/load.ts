@@ -11,7 +11,7 @@ import type { MemberOption, RuleValues } from "./PointRulesForm";
  * 漏一個 key 不會報錯，只會讓某類加分悄悄變 0。
  *
  * 查詢內容與 HEAD 的 point-rules/page.tsx 完全一致：
- * 同一份 11 個規則 key（+ rewards_enabled）、同樣 limit 20 的會員下拉、
+ * 同一份 14 個規則 key（+ rewards_enabled）、同樣 limit 20 的會員下拉、
  * 同樣把 value 轉成 number 的防呆。
  */
 
@@ -25,8 +25,11 @@ export const RULE_KEYS = [
   "streak_bonus",
   "streak_days",
   "checkin_bonus",
+  "points_per_checkin",
+  "points_per_km",
   "checkin_weekly_cap",
   "monthly_points_bonus",
+  "monthly_goal_km",
 ] as const;
 
 export interface PointRulesData {

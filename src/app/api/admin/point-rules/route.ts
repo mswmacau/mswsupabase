@@ -18,7 +18,7 @@ import {
 /**
  * /api/admin/point-rules — 積分規則（app_settings）與手動補發（管理員限定）
  *
- * GET  （無參數）             → 11 個規則值 + rewards_enabled
+ * GET  （無參數）             → 14 個規則值 + rewards_enabled
  * GET  ?mode=members&q=       → 會員搜尋（補發用）
  * GET  ?mode=checkins&user_id=→ 該會員最近簽到（活動／打卡補發的 ref_id）
  * POST { action:"save", rules:{...}, rewards_enabled? }
@@ -45,8 +45,11 @@ type RuleKey =
   | "streak_bonus"
   | "streak_days"
   | "checkin_bonus"
+  | "points_per_checkin"
+  | "points_per_km"
   | "checkin_weekly_cap"
-  | "monthly_points_bonus";
+  | "monthly_points_bonus"
+  | "monthly_goal_km";
 
 const RULE_LIMITS: Record<RuleKey, { min: number; max: number }> = {
   signup_bonus: { min: 0, max: 100000 },
@@ -58,8 +61,11 @@ const RULE_LIMITS: Record<RuleKey, { min: number; max: number }> = {
   streak_bonus: { min: 0, max: 100000 },
   streak_days: { min: 1, max: 365 },
   checkin_bonus: { min: 0, max: 100000 },
+  points_per_checkin: { min: 0, max: 1000 },
+  points_per_km: { min: 0, max: 100 },
   checkin_weekly_cap: { min: 0, max: 1000 },
   monthly_points_bonus: { min: 0, max: 1000000 },
+  monthly_goal_km: { min: 1, max: 10000 },
 };
 
 const RULE_KEYS = Object.keys(RULE_LIMITS) as RuleKey[];
@@ -173,7 +179,7 @@ export async function POST(request: Request) {
     const action = text(body.action);
 
     /* =========================================================
-     * 儲存 11 個規則值（含 rewards_enabled 開關）
+     * 儲存 14 個規則值（含 rewards_enabled 開關）
      * ========================================================= */
     if (action === "save") {
       const input = body.rules;

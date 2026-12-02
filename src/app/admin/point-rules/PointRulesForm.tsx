@@ -7,7 +7,7 @@ import { AdminError, AdminModal, AdminNotice, Field } from "@/components/admin/u
 import { FetchError, postJson, requestJson } from "@/lib/fetch-json";
 
 /**
- * 積分規則（11 個 app_settings 數值）＋手動補發。
+ * 積分規則（14 個 app_settings 數值）＋手動補發。
  *
  *  - 儲存：POST /api/admin/point-rules {action:"save", rules}
  *    後端 upsert app_settings 並寫 admin_audit_log（module=point-rules）。
@@ -39,13 +39,27 @@ const GROUPS: { title: string; hint: string; items: RuleDef[] }[] = [
   {
     title: "活動",
     hint: "由管理員確認活動簽到後發放。",
-    items: [{ key: "event_bonus", label: "活動出席", desc: "每筆活動簽到經確認後發放，同一簽到不重複。", unit: "分" }],
+    items: [
+      { key: "event_bonus", label: "活動出席", desc: "每筆活動簽到經確認後發放，同一簽到不重複。", unit: "分" },
+      {
+        key: "points_per_checkin",
+        label: "簽到分數",
+        desc: "後台確認簽到時發放；另有活動出席獎 50 分（event_bonus）",
+        unit: "分",
+      },
+    ],
   },
   {
     title: "打卡",
     hint: "運動打卡與連續達標；週上限以澳門時間的星期一為一週起點。",
     items: [
       { key: "checkin_bonus", label: "運動打卡", desc: "每筆打卡經確認後發放，同一筆不重複。", unit: "分" },
+      {
+        key: "points_per_km",
+        label: "每公里分數",
+        desc: "跑步紀錄經確認後，每 1 公里發放",
+        unit: "分",
+      },
       { key: "checkin_weekly_cap", label: "打卡每週上限", desc: "每週最多發放幾次打卡獎；0 = 本週不發。", unit: "次" },
       { key: "streak_bonus", label: "連續達標獎", desc: "連續打卡達到設定天數時的額外獎勵。", unit: "分" },
       { key: "streak_days", label: "連續達標天數", desc: "連續多少天打卡才觸發上面的獎勵。", unit: "天" },
@@ -67,7 +81,15 @@ const GROUPS: { title: string; hint: string; items: RuleDef[] }[] = [
   {
     title: "月達標",
     hint: "月度跑步目標達標時自動發放。",
-    items: [{ key: "monthly_points_bonus", label: "月達標獎勵", desc: "完成當月跑步目標時額外加分（與里程分數分開）。", unit: "分" }],
+    items: [
+      {
+        key: "monthly_goal_km",
+        label: "月度目標（公里）",
+        desc: "達標才觸發月達標獎；僅計已確認里程",
+        unit: "km",
+      },
+      { key: "monthly_points_bonus", label: "月達標獎勵", desc: "完成當月跑步目標時額外加分（與里程分數分開）。", unit: "分" },
+    ],
   },
 ];
 
