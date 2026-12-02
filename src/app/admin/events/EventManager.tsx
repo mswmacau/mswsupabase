@@ -138,6 +138,53 @@ const UNKNOWN_BADGE = {
   cls: "border-white/15 bg-white/5 text-white/60",
 };
 
+/**
+ * 活動表單彈窗外層（ISSUE-11）。
+ *
+ * 之前是裸 div：按 Escape 關不掉、也沒有 dialog 語意（讀屏不知道這是彈窗）。
+ * 這裡補三件事：
+ *   1. Escape 關閉（與 RedeemPanel / ReviewActions 的既有做法一致）
+ *   2. role="dialog" + aria-modal，讓輔助技術知道焦點被限制住
+ *   3. 打開時鎖住 body 捲動，關閉時還原（避免背景偷偷滾動）
+ *
+ * 刻意不做焦點迴圈（focus trap）：本彈窗表單欄位多，Tab 到瀏覽器網址列
+ * 再回來是常見操作；鎖住反而更難用。關閉後焦點由呼叫端按鈕自然接回。
+ */
+function EventFormOverlay({
+  onClose,
+  children,
+}: {
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
+    }
+    document.addEventListener("keydown", onKeyDown);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [onClose]);
+
+  return (
+    <div
+      className="fixed inset-0 z-[70] overflow-y-auto bg-ink/80 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-label="活動表單"
+    >
+      <div className="mx-auto my-10 w-full max-w-3xl px-4">{children}</div>
+    </div>
+  );
+}
+
 function buildPayload(form: FormState, editing: Event | null) {
   const payload: Record<string, unknown> = {};
   const textKeys = [
@@ -427,9 +474,8 @@ export function EventManager({ events }: { events: Event[] }) {
 
       {/* 新增 / 編輯表單 */}
       {formOpen && (
-        <div className="fixed inset-0 z-[70] overflow-y-auto bg-ink/80 backdrop-blur-sm">
-          <div className="mx-auto my-10 w-full max-w-3xl px-4">
-            <div className="card-dark p-6 md:p-8">
+        <EventFormOverlay onClose={() => setFormOpen(false)}>
+          <div className="card-dark p-6 md:p-8">
               <div className="mb-5 flex items-center justify-between">
                 <h3 className="text-xl font-bold">
                   {editing ? "編輯活動" : "新增活動"}
@@ -695,8 +741,7 @@ export function EventManager({ events }: { events: Event[] }) {
                 </button>
               </div>
             </div>
-          </div>
-        </div>
+        </EventFormOverlay>
       )}
     </div>
   );
