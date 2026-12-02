@@ -202,7 +202,10 @@ export async function POST(request) {
       }
 
       isNewMember = true;
-      console.log('[mp-login] 新會員建立', { openid: maskedOpenid, userId });
+      // ISSUE-69：userId 是內部識別，只在開發環境印，正式環境不落任何會員識別
+      if (process.env.NODE_ENV !== 'production') {
+        console.log('[mp-login] 新會員建立', { openid: maskedOpenid, userId });
+      }
     }
 
     // ---------- 4. 签发自家 JWT ----------

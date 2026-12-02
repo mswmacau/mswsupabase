@@ -4,9 +4,9 @@ import { ArrowRight } from "lucide-react";
 import {
   getCachedAllTimeLeaderboard,
   getCachedMonthlyLeaderboard,
+  getPointRules,
   getSitePages,
 } from "@/lib/queries";
-import { RULES } from "@/lib/config";
 import { addMonths, currentMonth, formatKm, monthLabel, recentMonths } from "@/lib/utils";
 import { LeaderboardSearch } from "@/components/fx/LeaderboardSearch";
 
@@ -29,11 +29,13 @@ export default async function LeaderboardPage({
   // 只係傳唔同嘅 YYYY-MM，唔加新 query function、唔改 DB。
   const prevMonth = addMonths(month, -1);
 
-  const [monthly, allTime, prevMonthly, pages] = await Promise.all([
+  const [monthly, allTime, prevMonthly, pages, pointRules] = await Promise.all([
     getCachedMonthlyLeaderboard(month, 50),
     getCachedAllTimeLeaderboard(20),
     getCachedMonthlyLeaderboard(prevMonth, 50),
     getSitePages(),
+    // ISSUE-16 殘留：月度目標改讀 DB，不再用寫死的 RULES.MONTHLY_GOAL_KM
+    getPointRules(),
   ]);
   const t = pages.leaderboard;
 
@@ -113,7 +115,7 @@ export default async function LeaderboardPage({
                   accent: false,
                 },
                 {
-                  value: String(RULES.MONTHLY_GOAL_KM),
+                  value: String(pointRules.monthlyGoalKm),
                   unit: "km / Month",
                   label: "月度達標目標",
                   accent: true,
@@ -151,7 +153,7 @@ export default async function LeaderboardPage({
         monthLabel={monthLabel(month)}
         monthly={monthly}
         allTime={allTime}
-        goalKm={RULES.MONTHLY_GOAL_KM}
+        goalKm={pointRules.monthlyGoalKm}
         prevRanks={prevRanks}
         prevAvailable={prevMonthly.length > 0}
       />
@@ -179,7 +181,11 @@ export default async function LeaderboardPage({
                 下一個名字，換你上板
               </h2>
               <p className="mt-6 max-w-xl text-base leading-relaxed text-white/70">
-                每月累積 {RULES.MONTHLY_GOAL_KM} 公里、每週固定訓練，積分與里程都看得見。
+                每月累積 {pointRules.monthlyGoalKm} 公里、每週固定訓練，積分與里程都看得見。
+              </p>
+              {/* ISSUE-38：榜單會排除管理員與測試帳號，公開頁要講清楚，否則會員對不上名單 */}
+              <p className="mt-3 max-w-xl text-xs leading-relaxed text-white/45">
+                榜單只計正式會員，管理員與測試帳號不列入排名。
               </p>
             </div>
             <div className="flex flex-col items-start gap-4 lg:col-span-5 lg:pl-10">
