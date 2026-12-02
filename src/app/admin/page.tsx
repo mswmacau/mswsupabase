@@ -9,6 +9,7 @@ import {
   ClipboardCheck,
   History,
   TicketCheck,
+  Medal,
   Trophy,
   Users,
 } from "lucide-react";
@@ -127,6 +128,17 @@ export default async function AdminHome() {
       icon: <Trophy size={18} />,
       label: "HYROX 待確認付款",
       value: todos.pendingHyroxPayments,
+    },
+    /*
+     * ISSUE-13：待審核中心把「完賽成績」算進待處理總數，工作台卻只加 4 類，
+     * 於是兩邊對不上（工作台 0 件 / 審核中心 6 件）。這裡補上第 5 類，
+     * 兩處都改用 getAdminTodoCounts() 的同一份結果相加。
+     */
+    {
+      href: "/admin/review?tab=hyrox-results",
+      icon: <Medal size={18} />,
+      label: "完賽成績待審",
+      value: todos.pendingHyroxResults,
     },
   ];
 
@@ -354,7 +366,8 @@ export default async function AdminHome() {
             <span className="tabular-nums text-white/80">
               {quickStats.members === null ? "—" : quickStats.members}
             </span>{" "}
-            位 · 本月發券名單{" "}
+            {/* ISSUE-13：這個數字含管理員與測試帳號，首頁的公開數字不含 → 標清楚口徑 */}
+            <span className="text-white/40">（含管理員／測試）</span> · 本月發券名單{" "}
             <Link
               href={`/admin/points?tab=monthly&m=${currentMonth()}`}
               className="underline underline-offset-2 hover:text-white"
