@@ -189,7 +189,39 @@ export async function POST(request: Request) {
       return jsonDbError("POST /api/hyrox/register insert", regErr);
     }
 
-    // ③ 前台 HYROX 頁與會員中心重新驗證
+    /*
+     * ③ 名單共用（2026-12-02 站主要求「走活動也要走班表」）：
+     * 這個活動若有對應的班次（training_sessions.event_id = 這個活動），
+     * 報名成功後同步在該班次登記一筆 training_checkins(pending)，
+     * 這樣：
+     *   · 教練在班表點名時看得到「從活動報名」的人
+     *   · 班表容量會一併計入（不會活動收 40 人、班表又收 40 人）
+     *   · 後台 event_roster_summary 可以看到 via_event / via_session
+     * 失敗不擋報名：報名本身已成立，名單同步是輔助（記 log 即可）。
+     */
+    const { data: linkedSessions } = await supabase
+      .from("training_sessions")
+      .select("id")
+      .eq("event_id", eventId)
+      .limit(1);
+
+    const linkedSessionId = linkedSessions?.[0]?.id;
+    if (linkedSessionId) {
+      const { error: linkErr } = await supabase
+        .from("training_checkins")
+        .upsert(
+          { session_id: linkedSessionId, user_id: user.id, status: "pending" },
+          { onConflict: "session_id,user_id", ignoreDuplicates: true }
+        );
+      if (linkErr) {
+        console.warn(
+          "[hyrox/register] 同步班表名單失敗（報名已成功）:",
+          linkErr.message
+        );
+      }
+    }
+
+    // ④ 前台 HYROX 頁與會員中心重新驗證
     revalidatePath("/hyrox");
     revalidatePath("/dashboard");
 
