@@ -30,7 +30,7 @@ export async function MonthlyPanel({ month }: { month: string }) {
       <div>
         <p className="text-sm text-white/70">
           當月累積達 {rules.monthlyGoalKm} 公里（僅計已確認）的會員會出現在這裡。
-          達標時系統已自動發券並 +{rules.monthlyBonus} 分；若需補發，可用下方表單。
+          達標時系統會自動發券並 +{rules.monthlyBonus} 分（同一會員同一月份只發一次）。下方只列出達標會員與里程，沒有手動補發按鈕。
         </p>
 
         <div className="mt-4 flex flex-wrap gap-2">
