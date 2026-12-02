@@ -505,13 +505,13 @@ export function SettingsForm({ initialTheme }: { initialTheme: SiteTheme }) {
             onChange={(n) => setField("space_section", n)}
           />
           <NumberRow
-            label="Hero 遮罩透明度（0–0.9）"
+            label="Hero 遮罩濃度（0–0.9，例：0.55 = 55% 黑）"
             value={form.hero_overlay_opacity}
             min={0}
             max={0.9}
             step={0.05}
             withRange
-            hint="影響：首頁大圖上的黑色遮罩深淺（有設 Hero 背景圖才看得到）。"
+            hint="影響：首頁大圖上的黑色遮罩深淺（有設 Hero 背景圖才看得到）。數值是 0–1 的比例，0.55 代表 55% 黑，不是「55% 透明」。"
             onChange={(n) => setField("hero_overlay_opacity", n)}
           />
         </section>

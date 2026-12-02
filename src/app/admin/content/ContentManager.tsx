@@ -1848,7 +1848,7 @@ function SeoSection({
           value={f.description}
           maxLen={SEO_MAXLEN.description}
           multiline
-          hint="搜尋結果與社交平台分享貼文显示的網站簡介，各頁面沿用此值"
+          hint="搜尋結果與社交平台分享貼文顯示的網站簡介，各頁面沿用此值"
           error={api.fields.description}
           onChange={(v) => api.setForm((prev) => ({ ...prev, description: v }))}
         />
