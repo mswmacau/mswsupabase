@@ -476,7 +476,7 @@ export function SettingsForm({ initialTheme }: { initialTheme: SiteTheme }) {
             min={0}
             max={9999}
             withRange
-            hint="影響：全站按鈕的圓角。"
+            hint="影響：全站按鈕的圓角。按鈕上限 6px（去膠囊化），其餘元件照此值。"
             onChange={(n) => setField("radius_btn", n)}
           />
           <NumberRow

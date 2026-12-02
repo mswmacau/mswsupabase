@@ -96,7 +96,17 @@ main:focus-visible {
     align-items: center;
     justify-content: center;
     gap: 0.5rem;
-    border-radius: var(--radius-btn, 9999px);
+    /* 圓角尊重後台 --radius-btn，但上限 6px；切角與 .btn-slab 完全一致，
+       讓 btn-base 本身內建切角（.btn-slab 因此變成 no-op，舊呼叫端不受影響） */
+    border-radius: min(var(--radius-btn, 6px), 6px);
+    clip-path: polygon(
+      0 0,
+      calc(100% - 12px) 0,
+      100% 12px,
+      100% 100%,
+      12px 100%,
+      0 calc(100% - 12px)
+    );
     padding: 0.75rem 1.75rem;
     font-weight: 600;
     font-size: 0.95rem;
@@ -502,6 +512,18 @@ body::after {
     -8px 10px 26px -14px
       color-mix(in srgb, var(--color-vital-bright) 70%, transparent),
     0 0 0 1px var(--line-fine-strong);
+}
+
+/* clip-path 會把 :focus-visible 的 outline 裁掉（鍵盤使用者等於看不到焦點），
+   按鈕改用內描邊維持可見焦點。
+   放在 .btn-* 之後、並帶 :hover 變體，才不會被 .btn-vital:hover:not(:disabled)
+   與 .btn-vital.btn-slab:hover:not(:disabled) 的 box-shadow（同權重、在後）蓋掉。 */
+.btn-base:focus-visible,
+.btn-base:focus-visible:hover,
+.btn-base.btn-slab:focus-visible:hover,
+.btn-base.btn-vital:focus-visible:hover {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--color-cobalt-bright);
 }
 
 /* ===== 跑馬燈 ===== */

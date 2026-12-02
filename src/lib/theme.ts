@@ -171,7 +171,7 @@ export const DEFAULT_THEME: SiteTheme = {
   font_preset: "classic",
   font_stack_custom: null,
   radius_card: 16,
-  radius_btn: 9999,
+  radius_btn: 6,
   radius_field: 12,
   container_max: 1200,
   space_section: 80,
