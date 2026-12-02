@@ -98,13 +98,11 @@ export function formatDateTime(iso: string | null | undefined): string {
   return `${date} ${pad2(t.getUTCHours())}:${pad2(t.getUTCMinutes())}`;
 }
 
-/** 星期一路訓練：下一個（或今天）的星期一 */
-export function nextTrainingDate(from: Date = new Date()): Date {
-  const d = new Date(from.getFullYear(), from.getMonth(), from.getDate());
-  const diff = (RULES.TRAINING_WEEKDAY - d.getDay() + 7) % 7;
-  d.setDate(d.getDate() + diff);
-  return d;
-}
+/*
+ * ISSUE-59（2026-12-03）：已刪除 nextTrainingDate()。
+ * 它是零呼叫者的死碼，而且用本地時區的 getDay()/getDate()——在 UTC 伺服器上
+ * 會與「澳門的星期一」差一日。留著只會引誘下一個人用錯。
+ */
 
 export function weekdayLabel(d: Date | string): string {
   const date = typeof d === "string" ? new Date(d) : d;
