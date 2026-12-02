@@ -25,7 +25,24 @@ const PILL_BASE =
 const PILL_PRIMARY = `${PILL_BASE} bg-vital text-white hover:bg-vital-bright`;
 const PILL_GHOST = `${PILL_BASE} border border-white/20 text-white/80 hover:border-white/45 hover:text-white`;
 
-function badgeOf(info: TrainingMonthInfo | undefined, nowMs: number | null) {
+function badgeOf(
+  info: TrainingMonthInfo | undefined,
+  nowMs: number | null,
+  loading: boolean
+) {
+  /*
+   * ISSUE-10：原本 months 未載入時 info 是 undefined，會被當成「草稿」，
+   * 於是每次開頁都先閃一次「草稿（前台看不到）」——站主會以為班表被撤下。
+   * 載入中一律顯示中性狀態。
+   */
+  if (loading) {
+    return {
+      text: "載入中…",
+      className: "border-white/15 bg-white/5 text-white/45",
+      hint: "正在讀取本月班表狀態。",
+    };
+  }
+
   if (!info || info.status !== "published") {
     return {
       text: "草稿（前台看不到）",
@@ -57,6 +74,7 @@ export function MonthBar({
   year,
   month,
   info,
+  monthsLoading,
   nowMs,
   pending,
   disabled,
@@ -69,6 +87,8 @@ export function MonthBar({
   year: number;
   month: number;
   info: TrainingMonthInfo | undefined;
+  /** ISSUE-10：months 尚未載入時為 true，徽章顯示「載入中…」而不是「草稿」 */
+  monthsLoading: boolean;
   nowMs: number | null;
   pending: PendingAction;
   disabled: boolean;
@@ -78,7 +98,7 @@ export function MonthBar({
   onUnpublish: () => void;
   onCopy: () => void;
 }) {
-  const badge = badgeOf(info, nowMs);
+  const badge = badgeOf(info, nowMs, monthsLoading);
   const published = info?.status === "published";
   const busy = pending !== null;
 

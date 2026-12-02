@@ -84,6 +84,12 @@ export function ScheduleManager({
   const [slowKey, setSlowKey] = useState<string | null>(null);
 
   const [classes, setClasses] = useState<TrainingClass[]>([]);
+  /*
+   * ISSUE-10：原本 classes 初始是空陣列，取數完成前就被當成「課程主檔是空的」，
+   * 於是載入中會閃出「課程主檔還是空的，暫時排不了班」與被禁用的按鈕。
+   * 加一個明確的載入旗標：null = 未載入。
+   */
+  const [classesLoading, setClassesLoading] = useState(true);
   const [classesError, setClassesError] = useState<string | null>(null);
 
   const [pending, setPending] = useState<PendingAction>(null);
@@ -124,10 +130,12 @@ export function ScheduleManager({
         if (!alive) return;
         setClasses(res.classes);
         setClassesError(null);
+        setClassesLoading(false);
       })
       .catch((err: unknown) => {
         if (!alive || isAbortError(err)) return;
         setClassesError(toMessage(err, "課程清單載入失敗，暫時無法新增場次。"));
+        setClassesLoading(false);
       });
 
     return () => {
@@ -408,6 +416,7 @@ export function ScheduleManager({
         year={cursor.year}
         month={cursor.month}
         info={monthInfo}
+        monthsLoading={months === null}
         nowMs={nowMs}
         pending={pending}
         disabled={sessionsLoading}
@@ -443,7 +452,7 @@ export function ScheduleManager({
         <h3 className="text-base font-bold">
           本月場次
           <span className="ml-2 text-sm font-normal text-white/55">
-            共 {sessions?.length ?? 0} 場
+            共 {sessionsLoading ? "—" : (sessions?.length ?? 0)} 場
           </span>
         </h3>
         <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
@@ -453,8 +462,14 @@ export function ScheduleManager({
               setActionError(null);
               setBatchOpen(true);
             }}
-            disabled={classes.length === 0}
-            title={classes.length === 0 ? "課程主檔還是空的，暫時無法排班" : undefined}
+            disabled={classesLoading || classes.length === 0}
+            title={
+              classesLoading
+                ? "課程清單載入中…"
+                : classes.length === 0
+                  ? "課程主檔還是空的，暫時無法排班"
+                  : undefined
+            }
             className="inline-flex min-h-11 w-full shrink-0 items-center justify-center gap-1.5 rounded-full border border-white/20 px-4 py-2 text-sm font-semibold text-white/85 transition hover:border-white/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-55 sm:w-auto"
           >
             <CalendarDays size={15} />
@@ -466,8 +481,14 @@ export function ScheduleManager({
               setActionError(null);
               setDialog({ mode: "create" });
             }}
-            disabled={classes.length === 0}
-            title={classes.length === 0 ? "課程主檔還是空的，暫時無法排班" : undefined}
+            disabled={classesLoading || classes.length === 0}
+            title={
+              classesLoading
+                ? "課程清單載入中…"
+                : classes.length === 0
+                  ? "課程主檔還是空的，暫時無法排班"
+                  : undefined
+            }
             className="inline-flex min-h-11 w-full shrink-0 items-center justify-center gap-1.5 rounded-full bg-vital px-4 py-2 text-sm font-semibold text-white transition hover:bg-vital-bright disabled:cursor-not-allowed disabled:opacity-55 sm:w-auto md:min-h-0"
           >
             <CalendarPlus size={15} />
@@ -476,7 +497,7 @@ export function ScheduleManager({
         </div>
       </div>
 
-      {classes.length === 0 && !classesError && (
+      {!classesLoading && classes.length === 0 && !classesError && (
         <p className="text-xs leading-relaxed text-white/45">
           課程主檔還是空的，暫時排不了班。請聯絡工程師先把課程匯入，之後這裡就能逐場新增。
         </p>
