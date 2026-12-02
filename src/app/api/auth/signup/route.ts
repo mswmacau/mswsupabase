@@ -37,9 +37,14 @@ export async function POST(request: Request) {
         { ok: false, error: "請填寫電郵與密碼。" },
         { status: 400 }
       );
-    if (password.length < 6)
+    /*
+     * ISSUE-31：前端一直要求 8 位，但 API 只擋 6 位、文案也寫 6 位。
+     * 直接打 API 可以建立 6 位密碼，重設頁又要求 8 位 → 使用者被鎖在中間。
+     * 統一為 8（與 signup 前端 PASSWORD_MIN、重設頁、後台建立會員一致）。
+     */
+    if (password.length < 8)
       return NextResponse.json(
-        { ok: false, error: "密碼至少需要 6 個字元。" },
+        { ok: false, error: "密碼至少需要 8 個字元。" },
         { status: 400 }
       );
 
