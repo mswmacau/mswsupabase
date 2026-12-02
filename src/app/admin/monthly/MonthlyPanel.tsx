@@ -2,7 +2,7 @@ import Link from "next/link";
 import { PartyPopper } from "lucide-react";
 import { MonthlyIssueForm } from "./MonthlyIssueForm";
 import { getMonthOverview, getQualifiedList } from "@/lib/queries";
-import { RULES } from "@/lib/config";
+import { getPointRules } from "@/lib/queries";
 import { currentMonth, monthLabel, recentMonths } from "@/lib/utils";
 
 /**
@@ -16,6 +16,8 @@ import { currentMonth, monthLabel, recentMonths } from "@/lib/utils";
  * 所以舊書籤 `/admin/monthly?m=2026-10` 轉到新頁時月份不會掉）。
  */
 export async function MonthlyPanel({ month }: { month: string }) {
+  // ISSUE-02/16：月目標與月達標獎一律讀 DB，避免顯示值與實際發放值漂移
+  const rules = await getPointRules();
   const [qualified, overview] = await Promise.all([
     getQualifiedList(month),
     getMonthOverview(month),
@@ -27,8 +29,8 @@ export async function MonthlyPanel({ month }: { month: string }) {
     <div className="space-y-8">
       <div>
         <p className="text-sm text-white/70">
-          當月累積達 {RULES.MONTHLY_GOAL_KM} 公里（僅計已確認）的會員會出現在這裡。
-          達標時系統已自動發券並 +{RULES.MONTHLY_BONUS_POINTS} 分；若需補發，可用下方表單。
+          當月累積達 {rules.monthlyGoalKm} 公里（僅計已確認）的會員會出現在這裡。
+          達標時系統已自動發券並 +{rules.monthlyBonus} 分；若需補發，可用下方表單。
         </p>
 
         <div className="mt-4 flex flex-wrap gap-2">
@@ -65,7 +67,7 @@ export async function MonthlyPanel({ month }: { month: string }) {
         <div className="rounded-xl border border-dashed border-white/15 px-4 py-14 text-center">
           <PartyPopper size={30} className="mx-auto text-white/60" />
           <p className="mt-4 text-sm text-white/70">
-            {monthLabel(month)}尚無會員達標（≥ {RULES.MONTHLY_GOAL_KM} km）。
+            {monthLabel(month)}尚無會員達標（≥ {rules.monthlyGoalKm} km）。
           </p>
         </div>
       )}
@@ -96,9 +98,9 @@ export async function MonthlyPanel({ month }: { month: string }) {
                     </td>
                     <td className="py-3.5 pr-4 text-white/75">{r.runs}</td>
                     <td className="py-3.5 pr-4 text-white/75">
-                      {Number(r.total_km) >= RULES.MONTHLY_GOAL_KM
+                      {Number(r.total_km) >= rules.monthlyGoalKm
                         ? "已達標"
-                        : `還差 ${(RULES.MONTHLY_GOAL_KM - Number(r.total_km)).toFixed(1)} km`}
+                        : `還差 ${(rules.monthlyGoalKm - Number(r.total_km)).toFixed(1)} km`}
                     </td>
                   </tr>
                 ))}

@@ -2,7 +2,7 @@ import { getPendingCheckins } from "@/lib/queries";
 import { CheckinCard } from "../_components/CheckinCard";
 import { MovedNotice } from "../_components/MovedNotice";
 import { formatDate } from "@/lib/utils";
-import { RULES } from "@/lib/config";
+import { getPointRules } from "@/lib/queries";
 import { getAdminAccess } from "@/app/admin/_components/adminAccess";
 import { AdminDeniedCard } from "@/app/admin/_components/AdminDeniedCard";
 import { MODULE_LABELS, canView } from "@/components/adminModules";
@@ -25,7 +25,7 @@ export default async function AdminCheckinsPage() {
     return <AdminDeniedCard moduleLabel={MODULE_LABELS.review} />;
   }
 
-  const items = await getPendingCheckins();
+  const [items, rules] = await Promise.all([getPendingCheckins(), getPointRules()]);
 
   return (
     <div>
@@ -42,7 +42,7 @@ export default async function AdminCheckinsPage() {
 
       <h2 className="text-xl font-bold">訓練簽到確認</h2>
       <p className="mt-2 text-sm text-white/70">
-        確認後會員立即獲得 {RULES.CHECKIN_POINTS} 積分。
+        確認後會員獲得簽到 {rules.checkinPoints} 分＋活動出席 {rules.eventBonus} 分（合共 {rules.checkinPoints + rules.eventBonus} 分）。
       </p>
 
       <div className="mt-6 space-y-3">

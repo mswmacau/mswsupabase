@@ -1,22 +1,22 @@
 import { getPendingCheckins } from "@/lib/queries";
 import { CheckinCard } from "../../_components/CheckinCard";
-import { RULES } from "@/lib/config";
+import { getPointRules } from "@/lib/queries";
 
 /**
  * /admin/review?tab=checkins — 待審核中心的「簽到」分頁（Server Component）
  *
  * 重用：卡片 `CheckinCard`（與 /admin/checkins 同一支），動作
- * `CheckinReviewActions` → `/api/admin/review-checkin`（+RULES.CHECKIN_POINTS）。
+ * `CheckinReviewActions` → `/api/admin/review-checkin`（+簽到分＋活動出席分，值讀 DB）。
  * 沒有新邏輯。
  */
 export default async function CheckinsTab() {
-  const items = await getPendingCheckins();
+  const [items, rules] = await Promise.all([getPendingCheckins(), getPointRules()]);
 
   return (
     <div className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <p className="min-w-0 flex-1 text-sm leading-relaxed text-white/70">
-          確認後會員立即獲得 {RULES.CHECKIN_POINTS} 積分，駁回則不發分。
+          確認後會員獲得簽到 {rules.checkinPoints} 分＋活動出席 {rules.eventBonus} 分（合共 {rules.checkinPoints + rules.eventBonus} 分），駁回則不發分。
         </p>
         <p className="shrink-0 text-xs text-white/60">待確認 {items.length} 筆</p>
       </div>
