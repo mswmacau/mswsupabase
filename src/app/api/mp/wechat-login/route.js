@@ -22,11 +22,25 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const TOKEN_TTL = 60 * 60 * 24 * 7; // 7 天：小程序重开不用每次重新授权
+import { createHash } from 'node:crypto';
+
 const SHADOW_DOMAIN = 'mp.msw.local';
 
-/** openid 里可能有 - 和 _，做一次清洗保证 email 合法 */
+/**
+ * 影子帳號 email（ISSUE-101）。
+ *
+ * 原本是 `wx_<完整 openid>@mp.msw.local`——openid 是微信身分識別，
+ * 等於把「這個會員的微信帳號」明碼寫進 email，後台會員列表看得到。
+ * 改成 openid 的 SHA-256 前 24 碼：一樣唯一、一樣可重現（同一 openid 永遠同一個 email），
+ * 但無法從 email 反推 openid。
+ *
+ * 舊帳號不受影響：會員是靠 members.openid 找的，不是靠 email；
+ * 只有「自愈」（上次建了 auth 帳號但沒回填 openid）才會用 email 找，
+ * 那種情況只會發生在新格式帳號上。
+ */
 function shadowEmail(openid) {
-  return `wx_${String(openid).replace(/[^a-zA-Z0-9_-]/g, '')}@${SHADOW_DOMAIN}`;
+  const digest = createHash('sha256').update(String(openid)).digest('hex').slice(0, 24);
+  return `wx_${digest}@${SHADOW_DOMAIN}`;
 }
 
 /** 建一个不会被别人猜到的随机密码。我们永远不用密码登录，它只是 createUser 的必填项。 */
