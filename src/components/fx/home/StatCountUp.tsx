@@ -63,13 +63,21 @@ export function StatCountUp({
     return () => io.disconnect();
   }, [canAnimate]);
 
+  /*
+   * ISSUE-74：動畫期間 DOM 裡是「中途值」（例如 325.8 動畫中會短暫是 127）。
+   * 螢幕閱讀器、複製文字、以及任何讀 DOM 的工具都會抓到那些假數字。
+   * 做法：視覺層照舊動畫（aria-hidden），另外放一份 sr-only 的最終值給輔助技術。
+   */
   return (
     <span ref={hostRef} className={className}>
-      {armed ? (
-        <CountUp value={numeric} decimals={decimals} durationMs={DURATION_MS} />
-      ) : (
-        text
-      )}
+      <span aria-hidden={armed ? true : undefined}>
+        {armed ? (
+          <CountUp value={numeric} decimals={decimals} durationMs={DURATION_MS} />
+        ) : (
+          text
+        )}
+      </span>
+      {armed && <span className="sr-only">{text}</span>}
     </span>
   );
 }

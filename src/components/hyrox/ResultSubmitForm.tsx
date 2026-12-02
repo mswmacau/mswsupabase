@@ -735,7 +735,12 @@ export function ResultSubmitForm({
       }
       if (ocrUseHeader.division && h.divisionCode) {
         const dv = divisions.find((d) => d.code === h.divisionCode);
-        if (dv) setDivision(dv);
+        /*
+         * ISSUE-84：原本只 setDivision，沒有重建 athleteNames，
+         * 於是 OCR 把類別判成「雙人」時，隊友姓名欄位不會出現（陣列還是 1 格），
+         * 使用者只能手動切一次類別才會長出第二格。改用 pickDivision 一次做齊。
+         */
+        if (dv) pickDivision(dv);
       }
       if (ocrUseHeader.age && h.ageGroup) setAgeGroup(h.ageGroup);
       if (ocrUseHeader.date && h.dateISO) setRaceDate(h.dateISO);
