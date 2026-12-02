@@ -98,6 +98,15 @@ const nextConfig: NextConfig = {
         destination: "/run",
         permanent: true, // 308
       },
+      /**
+       * ISSUE-37：舊路徑 `/register` 一直 404（早期文案與外部連結用過）。
+       * 註冊頁現在是 `/signup`，用 308 把舊連結接住。
+       */
+      {
+        source: "/register",
+        destination: "/signup",
+        permanent: true, // 308
+      },
     ];
   },
 
