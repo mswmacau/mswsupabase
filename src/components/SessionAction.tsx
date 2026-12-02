@@ -21,19 +21,27 @@ export function SessionAction({
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // 班表報名遇到「收費活動」時，API 會回 register_url，直接給一個可點連結（2026-12-02）
+  const [registerUrl, setRegisterUrl] = useState<string | null>(null);
 
   async function act(action: "join" | "leave") {
     setPending(true);
     setError(null);
+    setRegisterUrl(null);
     try {
       const res = await fetch("/api/training/checkins", {
         method: action === "join" ? "POST" : "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ session_id: sessionId }),
       });
-      const data = (await res.json()) as { ok: boolean; error?: string };
+      const data = (await res.json()) as {
+        ok: boolean;
+        error?: string;
+        register_url?: string;
+      };
       if (!data.ok) {
         setError(data.error ?? "操作失敗。");
+        setRegisterUrl(data.register_url ?? null);
         return;
       }
       router.refresh();
@@ -115,6 +123,14 @@ export function SessionAction({
         )}
       </button>
       {error && <p className="text-center text-xs text-red-300">{error}</p>}
+      {registerUrl && (
+        <Link
+          href={registerUrl}
+          className="btn-base btn-vital mt-2 w-full text-sm"
+        >
+          前往活動報名
+        </Link>
+      )}
     </div>
   );
 }

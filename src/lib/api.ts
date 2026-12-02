@@ -20,6 +20,7 @@ export type ApiErrorCode =
   | "IN_USE"
   | "STORAGE"
   | "SCHEMA_OUTDATED"
+  | "EVENT_PAYMENT_REQUIRED"
   | "INTERNAL";
 
 /** 成功：一律帶 ok:true，其餘攤平在同一層 */
@@ -31,6 +32,8 @@ export type ApiErr = {
   error: string;
   code?: ApiErrorCode;
   fields?: Record<string, string>;
+  /** 需要改走另一個流程時附上目標路徑（例：班表報名 → 收費活動報名頁） */
+  register_url?: string;
 };
 
 function json(body: ApiOk | ApiErr, status: number) {
@@ -47,10 +50,11 @@ export function jsonErr(
   error: string,
   code: ApiErrorCode,
   status: number,
-  extra?: { fields?: Record<string, string> }
+  extra?: { fields?: Record<string, string>; register_url?: string }
 ) {
   const body: ApiErr = { ok: false, error, code };
   if (extra?.fields && Object.keys(extra.fields).length > 0) body.fields = extra.fields;
+  if (extra?.register_url) body.register_url = extra.register_url;
   return json(body, status);
 }
 

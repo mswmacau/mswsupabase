@@ -47,10 +47,41 @@ export async function POST(request: Request) {
     // NEW-P2-2：先查後寫，場次不存在 → 404（而不是讓 FK 錯誤變成 500）
     const { data: session } = await supabase
       .from("training_sessions")
-      .select("id")
+      .select("id, event_id")
       .eq("id", sessionId)
       .maybeSingle();
     if (!session) return jsonNotFound("找不到這個訓練場次。");
+
+    /*
+     * 2026-12-02 站主要求：同一活動的「活動報名」與「班表報名」要走同一套收費流程，
+     * 後台與數據分析只認 event_registrations 一份資料。
+     *
+     * 因此：若這個班次已連結到「收費活動」（training_sessions.event_id → events.fee_cents > 0），
+     * 就不在這裡建立免費的 training_checkins，而是要求會員到活動頁完成報名與付款。
+     * 回 409 + register_url，前端會顯示可點的連結直接帶過去。
+     *
+     * 免費活動（fee_cents = 0 或 null）維持原本行為，不影響一般班表報名。
+     */
+    const linkedEventId = (session as { event_id?: string | null }).event_id ?? null;
+    if (linkedEventId) {
+      const { data: linkedEvent } = await supabase
+        .from("events")
+        .select("id, fee_cents, status")
+        .eq("id", linkedEventId)
+        .maybeSingle();
+
+      const fee = Number(
+        (linkedEvent as { fee_cents?: number | null } | null)?.fee_cents ?? 0
+      );
+      if (fee > 0) {
+        return jsonErr(
+          "這堂課屬於收費活動，請在活動頁完成報名與付款。",
+          "EVENT_PAYMENT_REQUIRED",
+          409,
+          { register_url: `/hyrox/register?event=${linkedEventId}` }
+        );
+      }
+    }
 
     const { error } = await supabase.from("training_checkins").upsert(
       { session_id: sessionId, user_id: user.id, status: "pending" },
