@@ -231,6 +231,11 @@ export function Nav({
   rewardsEnabled = true,
 }: Props) {
   const [scrolled, setScrolled] = useState(false);
+  /*
+   * ISSUE-33：logo 圖存在 Supabase Storage，取不到時（Storage 故障／圖被刪）
+   * 原本會是破圖 + alt 文字撐開版面。加一層失敗兜底：改用既有的 MSW 字標。
+   */
+  const [logoFailed, setLogoFailed] = useState(false);
   // F-G1：向下碌收起、向上碌／碌返頂部重現（reduced-motion 時恆為 false）
   const hidden = useSmartNav();
   // 以「開啟時的路徑」推導選單狀態：換頁後自動關閉，不需要在 effect 裡 setState
@@ -308,7 +313,7 @@ export function Nav({
             44×44（WCAG 2.5.8 / Apple HIG）。Nav 高度固定 h-16 / md:h-20，
             所以不會造成任何版位位移。 */}
         <Link href="/" className="group flex min-h-11 min-w-11 items-center gap-3">
-          {logoUrl ? (
+          {logoUrl && !logoFailed ? (
             // width/height = 原圖 1015×1024 的固有尺寸：載入前就讓瀏覽器
             // 推出正確寬高比，避免 CLS；實際顯示仍由 h-10 w-auto 控制（40px 高）。
             // eslint-disable-next-line @next/next/no-img-element
@@ -319,6 +324,7 @@ export function Nav({
               height={1024}
               decoding="async"
               fetchPriority="high"
+              onError={() => setLogoFailed(true)}
               className="h-10 w-auto"
             />
           ) : (
