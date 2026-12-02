@@ -45,6 +45,8 @@ export function RunUploadForm({
   const [stage, setStage] = useState<Stage>("idle");
   const [slow, setSlow] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // ISSUE-71：錯誤區塊在表單頂部，使用者在底部按提交時看不到 → 自動捲回並聚焦
+  const errorRef = useRef<HTMLDivElement | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string>("");
@@ -122,14 +124,24 @@ export function RunUploadForm({
   const months = recentMonths(3);
   const thisMonth = currentMonth();
 
+  useEffect(() => {
+    if (!error) return;
+    const el = errorRef.current;
+    if (!el) return;
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    el.focus({ preventScroll: true });
+  }, [error]);
+
   return (
     <form ref={formRef} onSubmit={onSubmit} method="post" action="/run" className="space-y-5">
       {/* 錯誤：斜切徽章標頭 + 訊息，層次分明 */}
       {error && (
         <div
+          ref={errorRef}
+          tabIndex={-1}
           role="alert"
-          aria-live="polite"
-          className="slab border border-red-500/40 bg-red-500/10 px-4 py-3"
+          aria-live="assertive"
+          className="slab border border-red-500/40 bg-red-500/10 px-4 py-3 outline-none"
         >
           <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.18em] text-red-300">
             <AlertCircle size={14} /> 提交失敗
@@ -237,7 +249,13 @@ export function RunUploadForm({
           name="screenshot"
           type="file"
           accept={RULES.ALLOWED_IMAGE_TYPES.filter((t) => t !== "image/heic").join(",")}
-          required
+          /*
+            ISSUE-71 的真正原因：這個 input 是 hidden，卻又掛了 required。
+            瀏覽器驗證失敗時要對它顯示提示氣泡，但 hidden 元素無法聚焦，
+            於是整個提交被靜默擋住（console 只留 "An invalid form control with
+            name='screenshot' is not focusable."），使用者什麼都看不到。
+            移除 required，改由 onSubmit 內的 JS 驗證負責（會顯示並捲入視野）。
+          */
           className="hidden"
           onChange={(e) => {
             const f = e.target.files?.[0];
