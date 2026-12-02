@@ -44,9 +44,12 @@ begin
         'via_event',       count(*) filter (where s.via_event),
         'via_session',     count(*) filter (where s.via_session),
         'both',            count(*) filter (where s.via_event and s.via_session),
-        'paid',            count(*) filter (where r.payment_status = 'paid'),
-        'pending_payment', count(*) filter (where r.payment_status = 'pending'),
-        'waived',          count(*) filter (where r.payment_status = 'waived'),
+        -- payment_status 的實際允許值（migration-paid-events-1.sql:234）：
+        --   not_required / pending_review / confirmed / rejected
+        'paid',            count(*) filter (where r.payment_status = 'confirmed'),
+        'pending_payment', count(*) filter (where r.payment_status = 'pending_review'),
+        'payment_rejected', count(*) filter (where r.payment_status = 'rejected'),
+        'waived',          count(*) filter (where r.payment_status = 'not_required'),
         'no_payment',      count(*) filter (where s.user_id is not null and r.user_id is null),
         'session_approved', count(*) filter (where s.session_approved)
       ) as x

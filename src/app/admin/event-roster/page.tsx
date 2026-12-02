@@ -56,16 +56,21 @@ function sourceLabel(r: RosterRow): string {
   return "—";
 }
 
+/*
+ * 付款狀態的實際允許值（migration-paid-events-1.sql:234）：
+ *   not_required / pending_review / confirmed / rejected
+ * 2026-12-02 修正：原本寫成 paid/pending/waived，與 DB 對不上，全部顯示「無付款紀錄」。
+ */
 function paymentLabel(status: string | null): { text: string; cls: string } {
   switch (status) {
-    case "paid":
-      return { text: "已付款", cls: "text-emerald-300" };
-    case "pending":
-      return { text: "待付款", cls: "text-amber-300" };
-    case "waived":
+    case "confirmed":
+      return { text: "已確認付款", cls: "text-emerald-300" };
+    case "pending_review":
+      return { text: "待審付款", cls: "text-amber-300" };
+    case "rejected":
+      return { text: "付款被駁回", cls: "text-red-300" };
+    case "not_required":
       return { text: "免費", cls: "text-white/60" };
-    case "refunded":
-      return { text: "已退款", cls: "text-white/45" };
     default:
       return { text: "無付款紀錄", cls: "text-white/35" };
   }
