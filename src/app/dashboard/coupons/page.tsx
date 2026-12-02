@@ -59,18 +59,22 @@ export default async function CouponsPage() {
               月度任務達標後由後台發放，出示 QR Code 或券碼即可在 MSW 街健館兌換。
             </p>
 
-            {/* 過渡期提示：舊券照用，新的積分換領在另一頁 */}
+            {/*
+              ISSUE-65：原本寫「原有優惠券即將推出」，但下方就列著已發出的券，
+              自相矛盾（會員會以為券是假的）。改成不再宣稱「即將推出」，
+              只說清楚：下面是已獲發的券，積分換禮品在另一頁。
+            */}
             <div className="slab mt-6 flex items-start gap-2.5 border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm leading-relaxed text-amber-100">
               <Info size={17} className="mt-0.5 flex-none" />
               <p>
-                原有優惠券即將推出，積分換領請到{" "}
+                下面列出的是你已獲發的優惠券，出示券碼即可使用；積分換領請到{" "}
                 <Link
                   href="/dashboard/rewards"
                   className="whitespace-nowrap font-semibold text-vital-bright underline underline-offset-4"
                 >
                   禮品換領
                 </Link>
-                。下面已發出的優惠券仍可照常使用。
+                。
               </p>
             </div>
           </div>
