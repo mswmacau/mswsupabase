@@ -20,7 +20,7 @@ import { macauMonthDay } from "./format";
 type PendingAction = "publish" | "unpublish" | "copy" | null;
 
 const PILL_BASE =
-  "inline-flex min-h-11 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 md:min-h-0";
+  "btn-slab inline-flex min-h-11 items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 md:min-h-0";
 
 const PILL_PRIMARY = `${PILL_BASE} bg-vital text-white hover:bg-vital-bright`;
 const PILL_GHOST = `${PILL_BASE} border border-white/20 text-white/80 hover:border-white/45 hover:text-white`;

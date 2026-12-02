@@ -373,7 +373,7 @@ export function ScheduleManager({
           <button
             type="button"
             onClick={refreshAll}
-            className="mt-4 inline-flex min-h-11 items-center gap-1.5 rounded-full border border-amber-400/50 px-4 py-1.5 text-xs font-semibold text-amber-100 transition hover:border-amber-300 hover:text-white md:min-h-0"
+            className="btn-slab mt-4 inline-flex min-h-11 items-center gap-1.5 border border-amber-400/50 px-4 py-1.5 text-xs font-semibold text-amber-100 transition hover:border-amber-300 hover:text-white md:min-h-0"
           >
             <RotateCw size={13} />
             重新檢查
@@ -470,7 +470,7 @@ export function ScheduleManager({
                   ? "課程主檔還是空的，暫時無法排班"
                   : undefined
             }
-            className="inline-flex min-h-11 w-full shrink-0 items-center justify-center gap-1.5 rounded-full border border-white/20 px-4 py-2 text-sm font-semibold text-white/85 transition hover:border-white/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-55 sm:w-auto"
+            className="btn-slab inline-flex min-h-11 w-full shrink-0 items-center justify-center gap-1.5 border border-white/20 px-4 py-2 text-sm font-semibold text-white/85 transition hover:border-white/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-55 sm:w-auto"
           >
             <CalendarDays size={15} />
             批量生成
@@ -489,7 +489,7 @@ export function ScheduleManager({
                   ? "課程主檔還是空的，暫時無法排班"
                   : undefined
             }
-            className="inline-flex min-h-11 w-full shrink-0 items-center justify-center gap-1.5 rounded-full bg-vital px-4 py-2 text-sm font-semibold text-white transition hover:bg-vital-bright disabled:cursor-not-allowed disabled:opacity-55 sm:w-auto md:min-h-0"
+            className="btn-slab inline-flex min-h-11 w-full shrink-0 items-center justify-center gap-1.5 bg-vital px-4 py-2 text-sm font-semibold text-white transition hover:bg-vital-bright disabled:cursor-not-allowed disabled:opacity-55 sm:w-auto md:min-h-0"
           >
             <CalendarPlus size={15} />
             新增場次

@@ -51,7 +51,7 @@ export default async function PreviewPage() {
         <p className="mt-3 text-white/70">請以管理員帳號登入後再查看草稿預覽。</p>
         <Link
           href="/login"
-          className="mt-6 inline-block rounded-full bg-white px-6 py-2 text-sm font-semibold text-ink"
+          className="btn-slab mt-6 inline-block bg-white px-6 py-2 text-sm font-semibold text-ink"
         >
           前往登入
         </Link>

@@ -326,7 +326,7 @@ export function SlideCarousel({
                 type="button"
                 onClick={prev}
                 aria-label="上一張"
-                className="absolute left-2 top-1/2 hidden min-h-11 min-w-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/25 bg-black/45 text-white/90 backdrop-blur transition hover:bg-black/70 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white md:left-4 md:inline-flex"
+                className="clip-slab absolute left-2 top-1/2 hidden min-h-11 min-w-11 -translate-y-1/2 items-center justify-center border border-white/25 bg-black/45 text-white/90 backdrop-blur transition hover:bg-black/70 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white md:left-4 md:inline-flex"
               >
                 <ChevronLeft size={20} />
               </button>
@@ -334,7 +334,7 @@ export function SlideCarousel({
                 type="button"
                 onClick={next}
                 aria-label="下一張"
-                className="absolute right-2 top-1/2 hidden min-h-11 min-w-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/25 bg-black/45 text-white/90 backdrop-blur transition hover:bg-black/70 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white md:right-4 md:inline-flex"
+                className="clip-slab absolute right-2 top-1/2 hidden min-h-11 min-w-11 -translate-y-1/2 items-center justify-center border border-white/25 bg-black/45 text-white/90 backdrop-blur transition hover:bg-black/70 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white md:right-4 md:inline-flex"
               >
                 <ChevronRight size={20} />
               </button>

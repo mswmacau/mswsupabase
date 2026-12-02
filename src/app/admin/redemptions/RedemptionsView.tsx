@@ -131,7 +131,7 @@ export function RedemptionsView({
                       : "/admin/redemptions"
                     : `/admin/redemptions?status=${tab.key}${q ? `&q=${encodeURIComponent(q)}` : ""}`
                 }
-                className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
+                className={`btn-slab border px-3.5 py-1.5 text-xs font-semibold transition ${
                   active
                     ? "border-vital bg-vital text-white"
                     : "border-white/15 text-white/75 hover:border-white/40 hover:text-white"

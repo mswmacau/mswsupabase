@@ -39,7 +39,7 @@ export async function MonthlyPanel({ month }: { month: string }) {
               key={mm}
               href={`/admin/points?tab=monthly&m=${mm}`}
               aria-current={mm === month ? "page" : undefined}
-              className={`inline-flex min-h-11 items-center rounded-full border px-3.5 text-xs font-semibold transition sm:min-h-9 ${
+              className={`btn-slab inline-flex min-h-11 items-center border px-3.5 text-xs font-semibold transition sm:min-h-9 ${
                 mm === month
                   ? "border-vital bg-vital text-white"
                   : "border-white/15 text-white/75 hover:border-white/40 hover:text-white"
