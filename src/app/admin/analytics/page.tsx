@@ -20,6 +20,7 @@
  * T-26：新增第 8 支 RPC analytics_event_registrations（活動報名）。
  */
 
+import Link from "next/link";
 import { getAdminCounts } from "@/lib/queries";
 import { createClient, requireAdmin } from "@/lib/supabase/server";
 import { AnalyticsDashboard } from "./AnalyticsDashboard";
@@ -193,5 +194,22 @@ export default async function AdminAnalyticsPage({
     }
   }
 
-  return <AnalyticsDashboard data={payload} />;
+  /*
+   * 活動名單分析 ＋ HYROX 完賽明細另開一頁（2026-12-02）。
+   * AnalyticsDashboard 已 1200+ 行，站主明言公開後會升級本頁；
+   * 先把新區塊放 /admin/analytics/detail，升級時再整併，避免現在動大手術。
+   */
+  return (
+    <div className="min-w-0 space-y-4">
+      <div className="flex justify-end">
+        <Link
+          href="/admin/analytics/detail"
+          className="text-sm text-white/60 underline underline-offset-4 hover:text-white"
+        >
+          活動名單與 HYROX 明細 →
+        </Link>
+      </div>
+      <AnalyticsDashboard data={payload} />
+    </div>
+  );
 }
