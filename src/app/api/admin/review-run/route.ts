@@ -141,6 +141,12 @@ export async function POST(request: Request) {
     revalidatePath("/admin");
     revalidatePath("/admin/monthly");
     revalidatePath("/leaderboard");
+    /*
+     * ISSUE-78：核准／駁回後會員的 `/run` 頁（我的提交紀錄）原本不在失效名單內，
+     * 會員重整仍可能看到舊狀態（pending）。補上，讓狀態即時反映。
+     */
+    revalidatePath("/run");
+    revalidatePath("/dashboard");
 
     return jsonOk({ monthly_awarded: Boolean(row?.monthly_awarded) });
   } catch (err) {
