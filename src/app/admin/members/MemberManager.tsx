@@ -110,6 +110,7 @@ export function MemberManager({
   initialMemberId = null,
   initialAction = null,
   readOnly = false,
+  initialHasServiceRole = true,
 }: {
   /** 深連結：進來就要打開的會員（來自 /admin/review 的「更正里程」） */
   initialMemberId?: string | null;
@@ -123,6 +124,11 @@ export function MemberManager({
    * 而且一排灰按鈕在手機上很佔位。
    */
   readOnly?: boolean;
+  /**
+   * ISSUE-45：伺服器端已知道有沒有設 service key，直接當初始值，
+   * 避免「新增會員」按鈕先亮後灰的閃爍。
+   */
+  initialHasServiceRole?: boolean;
 } = {}) {
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
@@ -132,7 +138,7 @@ export function MemberManager({
 
   const [members, setMembers] = useState<MemberRow[]>([]);
   const [total, setTotal] = useState(0);
-  const [hasServiceRole, setHasServiceRole] = useState(true);
+  const [hasServiceRole, setHasServiceRole] = useState(initialHasServiceRole);
 
   const [loading, setLoading] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);

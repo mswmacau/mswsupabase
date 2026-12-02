@@ -1,4 +1,5 @@
 import { MemberManager } from "./MemberManager";
+import { isServiceRoleConfigured } from "@/lib/supabase/admin";
 import { getAdminAccess } from "@/app/admin/_components/adminAccess";
 import { canView, isReadOnly } from "@/components/adminModules";
 import { AdminDeniedCard } from "@/app/admin/_components/AdminDeniedCard";
@@ -61,6 +62,12 @@ export default async function AdminMembersPage({
         initialMemberId={memberId || null}
         initialAction={action}
         readOnly={readOnly}
+        /*
+         * ISSUE-45：原本 client 先假設 hasServiceRole=true，等 GET 回來才可能變 false，
+         * 於是「新增會員」按鈕會先亮起再變灰（閃一下）。
+         * 伺服器端本來就讀得到（同一個 isServiceRoleConfigured），直接當初始值傳下去。
+         */
+        initialHasServiceRole={isServiceRoleConfigured}
       />
     </div>
   );
