@@ -141,6 +141,28 @@ export async function POST(request: Request) {
       return jsonValidation({}, "截圖上傳失敗，請重新上傳後再提交。");
     }
 
+    /*
+     * ISSUE-20：同一張截圖可以重複提交，每筆批准都各得里程與積分。
+     * 上傳路徑帶時間戳時不會撞，但會員可以重送同一個 image_path。
+     * 這裡擋「同一會員、同一 image_path 已有 pending/approved」的情況；
+     * 被駁回的可以重新提交（合理的重試路徑）。
+     * 併發雙擊的最終防線是 DB 唯一索引（見 migration-20261202-run-dedupe.sql）。
+     */
+    const { data: dup } = await supabase
+      .from("run_submissions")
+      .select("id, status")
+      .eq("user_id", user.id)
+      .eq("image_path", imagePath)
+      .in("status", ["pending", "approved"])
+      .limit(1);
+
+    if (dup && dup.length > 0) {
+      return jsonValidation(
+        {},
+        "這張截圖已經提交過了，請上傳新的紀錄截圖。"
+      );
+    }
+
     /* --- note --- */
     const rawNote = body.note;
     let note: string | null = null;
@@ -157,7 +179,13 @@ export async function POST(request: Request) {
       status: "pending",
     });
 
-    if (insertError) return jsonInternal("POST /api/runs insert", insertError);
+    if (insertError) {
+      // 唯一索引擋下的併發重複（ISSUE-20）→ 回可讀訊息，不要當 500
+      if (insertError.code === "23505") {
+        return jsonValidation({}, "這張截圖已經提交過了，請上傳新的紀錄截圖。");
+      }
+      return jsonInternal("POST /api/runs insert", insertError);
+    }
 
     revalidatePath("/run");
     revalidatePath("/dashboard");
