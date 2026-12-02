@@ -166,7 +166,13 @@ export function SlideCarousel({
   /** 圖高：home 固定 px（首屏預算），hyrox 用比例（4:3 → 16:9） */
   const frameClass = isHyrox
     ? "relative aspect-[4/3] w-full md:aspect-[16/9]"
-    : "relative h-[176px] w-full sm:h-[210px] md:h-[240px] lg:h-[240px]";
+    /*
+     * ISSUE-28（2026-12-03，站主選 A）：桌面原本固定 240px 高，
+     * 1158px 寬只顯示 16:9 圖片的中間 37%，人臉常被切。
+     * 改成 21:9 容器（1158×496）：同樣寬度多看到 2 倍高度，
+     * 也與後台裁切框（21:9）一致。手機維持原本固定高度。
+     */
+    : "relative h-[176px] w-full sm:h-[210px] md:aspect-[21/9] md:h-auto";
 
   /**
    * HYROX 頁一律 object-cover + 居中：照片就是要填滿，
