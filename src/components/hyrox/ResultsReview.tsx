@@ -122,6 +122,65 @@ function isNear(prev: AdminResultRow, cur: AdminResultRow): boolean {
   );
 }
 
+/**
+ * 證明截圖縮圖（ISSUE-34 延伸）。
+ *
+ * 原本是純 <img> + bg-black/40：signed URL 還沒回來時整塊是純黑，
+ * 看起來像「圖壞了」。這裡補載入骨架與失敗退回，行為與付款審核卡一致。
+ */
+function ProofThumb({
+  url,
+  label,
+  alt,
+  ariaLabel,
+  caption,
+  onOpen,
+}: {
+  url: string | null | undefined;
+  label: string;
+  alt: string;
+  ariaLabel: string;
+  caption?: string;
+  onOpen: (v: { url: string; label: string }) => void;
+}) {
+  const [state, setState] = useState<"loading" | "ok" | "failed">("loading");
+  if (!url) return null;
+
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen({ url, label })}
+      className="slab group relative w-full flex-none overflow-hidden rounded-xl border border-white/15 bg-white/[0.04] md:w-32"
+      aria-label={ariaLabel}
+    >
+      {state !== "ok" && (
+        <span
+          aria-hidden
+          className="absolute inset-0 z-10 flex items-center justify-center text-[10px] text-white/40"
+        >
+          {state === "failed" ? "載入失敗" : "載入中…"}
+        </span>
+      )}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={url}
+        alt={alt}
+        loading="lazy"
+        onLoad={() => setState("ok")}
+        onError={() => setState("failed")}
+        className={`aspect-[16/9] w-full object-contain transition-opacity ${
+          state === "ok" ? "opacity-100" : "opacity-0"
+        }`}
+      />
+      {caption && (
+        <span className="block border-t border-white/10 bg-black/50 px-2 py-0.5 text-center text-[10px] font-semibold text-white/70">
+          {caption}
+        </span>
+      )}
+    </button>
+  );
+}
+
 /** 直接 fetch 名單（getHyrox 只包 GET，夠用） */
 async function fetchList(
   status: StatusFilter
@@ -669,47 +728,24 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
               <li key={row.id} className="card-dark min-h-[72px] p-4">
                 <div className="flex flex-col gap-4 md:flex-row">
                   {/* 證明截圖（signed URL，1 小時） */}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setLightbox({ url: row.proof_url, label: `${row.display_name ?? "會員"} 的完賽證明` })
-                    }
-                    className="slab group relative w-full flex-none overflow-hidden rounded-xl border border-white/15 bg-black/40 md:w-32"
-                    aria-label="查看完賽證明截圖大圖"
-                  >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={row.proof_url}
-                      alt={`${row.display_name ?? "會員"}的完賽證明截圖`}
-                      loading="lazy"
-                      className="aspect-[16/9] w-full object-contain"
-                    />
-                  </button>
+                  <ProofThumb
+                    url={row.proof_url}
+                    label={`${row.display_name ?? "會員"} 的完賽證明`}
+                    alt={`${row.display_name ?? "會員"}的完賽證明截圖`}
+                    ariaLabel="查看完賽證明截圖大圖"
+                    onOpen={setLightbox}
+                  />
 
                   {/* 第二張圖：項目時間證明（有才顯示，不放假圖） */}
                   {row.split_proof_url && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setLightbox({
-                          url: row.split_proof_url as string,
-                          label: `${row.display_name ?? "會員"} 的項目時間截圖`,
-                        })
-                      }
-                      className="slab group relative w-full flex-none overflow-hidden rounded-xl border border-white/15 bg-black/40 md:w-32"
-                      aria-label="查看項目時間截圖大圖"
-                    >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={row.split_proof_url}
-                        alt={`${row.display_name ?? "會員"}的項目時間截圖`}
-                        loading="lazy"
-                        className="aspect-[16/9] w-full object-contain"
-                      />
-                      <span className="block border-t border-white/10 bg-black/50 px-2 py-0.5 text-center text-[10px] font-semibold text-white/70">
-                        項目時間截圖
-                      </span>
-                    </button>
+                    <ProofThumb
+                      url={row.split_proof_url}
+                      label={`${row.display_name ?? "會員"} 的項目時間截圖`}
+                      alt={`${row.display_name ?? "會員"}的項目時間截圖`}
+                      ariaLabel="查看項目時間截圖大圖"
+                      caption="項目時間截圖"
+                      onOpen={setLightbox}
+                    />
                   )}
 
                   <div className="min-w-0 flex-1">
