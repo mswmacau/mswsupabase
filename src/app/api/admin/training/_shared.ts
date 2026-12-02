@@ -13,18 +13,14 @@
 import { revalidatePath, revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import { isSupabaseConfigured } from "@/lib/supabase/env";
 import {
   isUuid,
   jsonDbError,
   jsonErr,
-  jsonForbidden,
-  jsonNotConfigured,
-  jsonUnauthenticated,
 } from "@/lib/api";
 import { TRAINING_SCHEDULE_TAG } from "@/lib/queries";
 // 兩級管理員：training / sessions 全歸 schedule 模組（見 migration-admin-levels.sql）
-import { assertModuleAccess } from "@/lib/admin-guard";
+import { authorizeModule } from "@/lib/admin-guard";
 
 export type Supabase = NonNullable<Awaited<ReturnType<typeof createClient>>>;
 
@@ -36,28 +32,11 @@ export type Supabase = NonNullable<Awaited<ReturnType<typeof createClient>>>;
 export async function authorizeAdmin(opts: { write?: boolean } = {}): Promise<
   { supabase: Supabase; userId: string } | { res: Response }
 > {
-  if (!isSupabaseConfigured) return { res: jsonNotConfigured() };
-
-  const supabase = await createClient();
-  if (!supabase) return { res: jsonNotConfigured() };
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { res: jsonUnauthenticated() };
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", user.id)
-    .maybeSingle();
-  if (profile?.role !== "admin") return { res: jsonForbidden() };
-
-  // 兩級管理員：training / sessions 全歸 schedule 模組
-  const denied = await assertModuleAccess(supabase, "schedule", opts);
-  if (denied) return { res: denied };
-
-  return { supabase, userId: user.id };
+  // 權限判定統一由 src/lib/admin-guard.ts 的 authorizeModule 提供（ISSUE-47）；
+  // 函式名與回傳形狀刻意維持原樣，呼叫端一行都不用改。
+  const guard = await authorizeModule("schedule", { write: Boolean(opts.write) });
+  if (!guard.ok) return { res: guard.res } as const;
+  return { supabase: guard.supabase, userId: guard.actorId };
 }
 
 /* =============================================================

@@ -14,17 +14,12 @@
  */
 
 import { revalidatePath, revalidateTag } from "next/cache";
-import { assertModuleAccess } from "@/lib/admin-guard";
-import { createClient } from "@/lib/supabase/server";
-import { isSupabaseConfigured } from "@/lib/supabase/env";
+import { authorizeModule } from "@/lib/admin-guard";
 import { coerceSeo, DEFAULT_SEO, normalizeSeo, type SiteSeo } from "@/lib/seo";
 import {
   jsonBadJson,
-  jsonForbidden,
   jsonInternal,
-  jsonNotConfigured,
   jsonOk,
-  jsonUnauthenticated,
   jsonValidation,
   readJson,
 } from "@/lib/api";
@@ -36,28 +31,11 @@ const SITE_SEO_KEY = "site_seo";
 
 /** H4：Supabase 設定檢查 → 未登入 401 → 非管理員 403（复刻 site-pages） */
 async function authorizeAdmin(opts: { write?: boolean } = {}) {
-  if (!isSupabaseConfigured) return { res: jsonNotConfigured() } as const;
-
-  const supabase = await createClient();
-  if (!supabase) return { res: jsonNotConfigured() } as const;
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { res: jsonUnauthenticated() } as const;
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", user.id)
-    .maybeSingle();
-  if (profile?.role !== "admin") return { res: jsonForbidden() } as const;
-
-  const denied = await assertModuleAccess(supabase, "content", opts);
-  if (denied) return { res: denied } as const;
-
-  // T-15：actorId 一併回傳（操作日誌的 actor_id = 授權管理員 user.id）
-  return { supabase, actorId: user.id } as const;
+  // 權限判定統一由 src/lib/admin-guard.ts 的 authorizeModule 提供（ISSUE-47）；
+  // 函式名與回傳形狀刻意維持原樣，呼叫端一行都不用改。
+  const guard = await authorizeModule("content", { write: Boolean(opts.write) });
+  if (!guard.ok) return { res: guard.res } as const;
+  return { supabase: guard.supabase, actorId: guard.actorId } as const;
 }
 
 type Authorized = Awaited<ReturnType<typeof authorizeAdmin>>;

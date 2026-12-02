@@ -13,22 +13,18 @@
  */
 
 import { revalidatePath, revalidateTag } from "next/cache";
-import { assertModuleAccess } from "@/lib/admin-guard";
+import { authorizeModule } from "@/lib/admin-guard";
 import { createClient } from "@/lib/supabase/server";
-import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { writeAuditLog } from "@/lib/audit";
 import { PUBLISHED_EVENTS_TAG } from "@/lib/queries";
 import {
   jsonBadJson,
   jsonConflict,
-  jsonForbidden,
   jsonDbError,
   jsonInternal,
   jsonMethodNotAllowed,
   jsonNotFound,
-  jsonNotConfigured,
   jsonOk,
-  jsonUnauthenticated,
   jsonValidation,
   readJson,
 } from "@/lib/api";
@@ -52,27 +48,11 @@ function isRealDate(s: string): boolean {
 
 /** H4：IsSupabaseConfigured → 未登入 401 → 非管理員 403 */
 async function authorizeAdmin(opts: { write?: boolean } = {}) {
-  if (!isSupabaseConfigured) return { res: jsonNotConfigured() } as const;
-
-  const supabase = await createClient();
-  if (!supabase) return { res: jsonNotConfigured() } as const;
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { res: jsonUnauthenticated() } as const;
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", user.id)
-    .maybeSingle();
-  if (profile?.role !== "admin") return { res: jsonForbidden() } as const;
-
-  const denied = await assertModuleAccess(supabase, "events", opts);
-  if (denied) return { res: denied } as const;
-
-  return { supabase, admin: { id: user.id } } as const;
+  // 權限判定統一由 src/lib/admin-guard.ts 的 authorizeModule 提供（ISSUE-47）；
+  // 函式名與回傳形狀刻意維持原樣，呼叫端一行都不用改。
+  const guard = await authorizeModule("events", { write: Boolean(opts.write) });
+  if (!guard.ok) return { res: guard.res } as const;
+  return { supabase: guard.supabase, admin: { id: guard.actorId } } as const;
 }
 
 type Authorized = Awaited<ReturnType<typeof authorizeAdmin>>;

@@ -21,20 +21,15 @@
  */
 
 import { randomInt } from "crypto";
-import { assertModuleAccess } from "@/lib/admin-guard";
+import { authorizeModule } from "@/lib/admin-guard";
 import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
-import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { createAdminClient, isServiceRoleConfigured } from "@/lib/supabase/admin";
 import {
   isUuid,
   jsonBadJson,
-  jsonForbidden,
   jsonInternal,
-  jsonNotConfigured,
   jsonNotFound,
   jsonOk,
-  jsonUnauthenticated,
   jsonValidation,
   readJson,
 } from "@/lib/api";
@@ -83,27 +78,11 @@ function generateTempPassword(length = 12): string {
 
 /** Supabase 設定檢查 → 未登入 401 → 非管理員 403（复刻 /api/admin/members） */
 async function authorizeAdmin(opts: { write?: boolean } = {}) {
-  if (!isSupabaseConfigured) return { res: jsonNotConfigured() } as const;
-
-  const supabase = await createClient();
-  if (!supabase) return { res: jsonNotConfigured() } as const;
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { res: jsonUnauthenticated() } as const;
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", user.id)
-    .maybeSingle();
-  if (profile?.role !== "admin") return { res: jsonForbidden() } as const;
-
-  const denied = await assertModuleAccess(supabase, "members", opts);
-  if (denied) return { res: denied } as const;
-
-  return { supabase, actorId: user.id } as const;
+  // 權限判定統一由 src/lib/admin-guard.ts 的 authorizeModule 提供（ISSUE-47）；
+  // 函式名與回傳形狀刻意維持原樣，呼叫端一行都不用改。
+  const guard = await authorizeModule("members", { write: Boolean(opts.write) });
+  if (!guard.ok) return { res: guard.res } as const;
+  return { supabase: guard.supabase, actorId: guard.actorId } as const;
 }
 
 /** auth.users 查無此使用者（profile 是孤兒列）的錯誤判斷 */
