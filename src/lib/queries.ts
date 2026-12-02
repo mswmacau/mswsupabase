@@ -4,7 +4,10 @@ import { createClient } from "./supabase/server";
 import { RULES } from "./config";
 import { anonClient } from "./supabase/anon";
 // 站榜檢視是否存在（migration-20261129-station-splits.sql 未貼時回空榜，不 500）
-import { hasHyroxStationLeaderboard } from "./schema-probe";
+import {
+  hasHyroxPublicExtraMetrics,
+  hasHyroxStationLeaderboard,
+} from "./schema-probe";
 import { coerceTheme, DEFAULT_THEME, type SiteTheme } from "./theme";
 import { coerceSeo, DEFAULT_SEO, type SiteSeo } from "./seo";
 import {
@@ -2774,12 +2777,22 @@ export const getHyroxResultsBoard = unstable_cache(
     try {
       const supabase = anonClient();
       if (!supabase) return [];
+      /*
+       * ISSUE-85／ISSUE-86：這支查詢原本沒撈 athlete_name／age_group／extra_metrics，
+       * 但榜單頁會讀 row.athlete_name——結果永遠是 undefined、回落 display_name，
+       * 而且不會報錯（沉默的錯）。一併補齊，並用探測決定 extra_metrics 要不要撈
+       * （公開檢視未更新時整支查詢會 400，不能硬寫）。
+       */
+      const withMetrics = await hasHyroxPublicExtraMetrics(supabase);
+      const columns =
+        "id,division_code,division_label,team_size,race_name,race_date," +
+        "finish_seconds,team_name,teammates,display_name,public_code," +
+        "athlete_name,age_group" +
+        (withMetrics ? ",extra_metrics" : "");
+
       let query = supabase
         .from("hyrox_results_public")
-        .select(
-          "id,division_code,division_label,team_size,race_name,race_date," +
-            "finish_seconds,team_name,teammates,display_name,public_code"
-        )
+        .select(columns)
         .order("finish_seconds", { ascending: true })
         .order("id", { ascending: true })
         .limit(500);

@@ -306,6 +306,38 @@ export function hasHyroxAthleteName(supabase: SupabaseClient): Promise<boolean> 
   return hasHyroxResultColumn(supabase, "athlete_name");
 }
 
+/**
+ * 公開檢視是否已帶 extra_metrics（migration-20261202-public-extra-metrics.sql）。
+ *
+ * 為什麼要探**檢視**而不是底表：榜單是用 anon client 讀 hyrox_results_public，
+ * anon 對底表 hyrox_results 沒有 SELECT（探測只會拿到 42501，被當成「不能用」），
+ * 所以底表探測在這裡會永遠回 false。
+ */
+export function hasHyroxPublicExtraMetrics(
+  supabase: SupabaseClient
+): Promise<boolean> {
+  const key = "hyrox_results_public.extra_metrics.anon";
+  const hit = cache.get(key);
+  if (hit && hit.expiresAt > Date.now()) return hit.promise;
+
+  const pending = (async (): Promise<boolean> => {
+    try {
+      const { error } = await supabase
+        .from("hyrox_results_public")
+        .select("extra_metrics")
+        .limit(0);
+      if (!error) return true;
+      if (isMissingColumnError(error) || isMissingRelationError(error)) return false;
+      return false; // 其他錯誤一律當「現在不能用」，榜單照常出、只是少這一欄
+    } catch {
+      return false;
+    }
+  })();
+
+  cache.set(key, { promise: pending, expiresAt: Date.now() + NEGATIVE_TTL_MS });
+  return pending;
+}
+
 /** 完賽數據 jsonb（migration-20261202-extra-metrics.sql） */
 export function hasHyroxExtraMetrics(supabase: SupabaseClient): Promise<boolean> {
   return hasHyroxResultColumn(supabase, "extra_metrics");

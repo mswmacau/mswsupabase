@@ -400,6 +400,7 @@ export default async function HyroxResultsPage({
                         {formatFinish(row.finish_seconds)}
                       </span>
                       <RaceShort row={row} />
+                      <ExtraMetricsLine row={row} compact />
                     </li>
                   ))}
                 </ol>
@@ -450,6 +451,47 @@ const PODIUM_STYLES = [
 ] as const;
 
 /** 榜一列的「姓名／隊伍」顯示（Q-2 拍板：隊名主文字、隊友名第二行小字） */
+/**
+ * ISSUE-86：排名／時間構成／配速。
+ * 這些是會員自填、管理員核實的數字——**只顯示，不當排序依據**
+ * （榜單排序一律用 finish_seconds，避免自填排名變成可操作的排序鍵）。
+ * 沒有資料時整段不渲染，不留空行。
+ */
+function ExtraMetricsLine({
+  row,
+  compact = false,
+}: {
+  row: { extra_metrics?: Record<string, number> | null; age_group?: string | null };
+  compact?: boolean;
+}) {
+  const m = row.extra_metrics ?? {};
+  const parts: string[] = [];
+  if (m.ov_rank) parts.push(`總排名 ${m.ov_rank}`);
+  if (m.ag_rank) parts.push(`組別排名 ${m.ag_rank}`);
+  if (m.avg_pace_seconds_per_km) {
+    const s = m.avg_pace_seconds_per_km;
+    parts.push(`配速 ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}/km`);
+  }
+  if (!compact) {
+    if (m.running_seconds) parts.push(`跑步 ${formatFinish(m.running_seconds)}`);
+    if (m.functional_seconds) parts.push(`站點 ${formatFinish(m.functional_seconds)}`);
+    if (m.roxzone_seconds) parts.push(`Roxzone ${formatFinish(m.roxzone_seconds)}`);
+  }
+  if (parts.length === 0 && !row.age_group) return null;
+
+  return (
+    <span
+      className={`${
+        compact ? "w-full basis-full pl-12 text-[11px] text-white/45" : "text-xs text-white/55"
+      } tnum`}
+    >
+      {[row.age_group ? `組別 ${row.age_group}` : null, ...parts]
+        .filter(Boolean)
+        .join(" · ")}
+    </span>
+  );
+}
+
 function BoardName({
   row,
   big = false,

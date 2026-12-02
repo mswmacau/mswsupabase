@@ -701,6 +701,16 @@ export interface HyroxResultBoardRow {
   display_name: string | null;
   /** 不可逆公開代號（與里程榜同一演算法，非 user_id） */
   public_code: string;
+  /*
+   * 以下三欄是 2026-12-02 追加（ISSUE-85／ISSUE-86）。
+   * 公開檢視未更新時查詢不會撈它們 → 一律 optional，呼叫端必須容忍 undefined。
+   */
+  /** 運動員姓名（代人提交時填；null = 用 display_name） */
+  athlete_name?: string | null;
+  /** 年齡組別（NN-NN／U40／40+） */
+  age_group?: string | null;
+  /** 排名／時間構成／配速（6 個 key 的正整數，見 lib/hyrox-extra-metrics.ts） */
+  extra_metrics?: Record<string, number> | null;
 }
 
 /**
