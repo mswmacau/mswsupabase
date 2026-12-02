@@ -237,10 +237,37 @@ export function Nav({
   const [menuOpenPath, setMenuOpenPath] = useState<string | null>(null);
   const pathname = usePathname();
   const menuOpen = menuOpenPath !== null && menuOpenPath === pathname;
+  /*
+   * ISSUE-12：用戶選單原本只靠一層 fixed overlay 關閉，
+   * 實測 Escape 與「點主內容」都關不掉（overlay 被 header 的 stacking context 影響）。
+   * 改成 JS 層監聽：Escape 關閉、點擊容器外關閉，不再依賴 overlay 的層級。
+   */
+  const userMenuRef = useRef<HTMLDivElement>(null);
 
   // 2026-11-28 站主決定：導覽列不再放註冊 CTA（/signup）——
   // 註冊入口留在 hero 與 /login 頁的「立即註冊」，導覽列右側只留「會員登入」。
   // 原本只為那顆按鈕存在的 dimNavCta 已一併移除。
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setMenuOpenPath(null);
+    }
+    function onPointerDown(e: MouseEvent | TouchEvent) {
+      const el = userMenuRef.current;
+      if (el && e.target instanceof Node && !el.contains(e.target)) {
+        setMenuOpenPath(null);
+      }
+    }
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("touchstart", onPointerDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("touchstart", onPointerDown);
+    };
+  }, [menuOpen]);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 24);
@@ -321,7 +348,7 @@ export function Nav({
 
         <div className="flex items-center gap-2 md:gap-3">
           {isLoggedIn ? (
-            <div className="relative hidden md:block">
+            <div ref={userMenuRef} className="relative hidden md:block">
               <button
                 type="button"
                 aria-expanded={menuOpen}
