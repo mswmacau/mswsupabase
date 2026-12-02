@@ -42,6 +42,7 @@ import {
   readJson,
 } from "@/lib/api";
 import { RACES_TAG } from "@/lib/races";
+import { writeAuditLog } from "@/lib/audit";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -191,6 +192,15 @@ export async function POST(request: Request, ctx: Ctx) {
       return jsonInternal("POST /api/admin/events/[id]/album-links insert", insertErr);
     }
 
+    // ISSUE-97：相簿連結的新增原本完全沒有稽核紀錄，事後查不到是誰加了哪條連結
+    await writeAuditLog(
+      supabase,
+      auth.actorId,
+      "events",
+      "album_link_add",
+      `新增相簿連結（活動 ${eventId}）：${label} → ${url}`
+    );
+
     revalidateTag(RACES_TAG, { expire: 60 });
     revalidatePath("/events");
 
@@ -246,6 +256,15 @@ export async function DELETE(request: Request, ctx: Ctx) {
       if (isSchemaMissing(deleteErr)) return schemaOutdated();
       return jsonInternal("DELETE /api/admin/events/[id]/album-links delete", deleteErr);
     }
+
+    // ISSUE-97：刪除同樣補稽核（記錄被刪的是哪一筆）
+    await writeAuditLog(
+      supabase,
+      auth.actorId,
+      "events",
+      "album_link_delete",
+      `刪除相簿連結（活動 ${eventId}）：${linkId}`
+    );
 
     revalidateTag(RACES_TAG, { expire: 60 });
     revalidatePath("/events");

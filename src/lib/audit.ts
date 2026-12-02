@@ -32,12 +32,23 @@ export async function writeAuditLog(
   action: string,
   summary: string
 ): Promise<void> {
+  /*
+   * ISSUE-102：DB 對 module/action/summary 有長度檢查（40/20/500），
+   * 超長時整筆 insert 被拒 → 稽核靜默消失，只留一行 console（很容易沒人看）。
+   * 這裡先截斷再送，保證「寧可少幾個字，也要留下這一筆」。
+   * 截斷用 Array.from 以「字元」為單位，避免把中文或 emoji 切成半個。
+   */
+  const clamp = (v: string, max: number) => {
+    const chars = Array.from(v ?? "");
+    return chars.length <= max ? chars.join("") : chars.slice(0, max - 1).join("") + "…";
+  };
+
   try {
     const { error } = await supabase.from("admin_audit_log").insert({
       actor_id: actorId,
-      module,
-      action,
-      summary,
+      module: clamp(module, 40),
+      action: clamp(action, 20),
+      summary: clamp(summary, 500),
     });
     if (error) {
       // 只記錄、不拋出：日誌失敗不得影響管理員的主流程（見檔頭取捨）

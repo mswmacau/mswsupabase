@@ -27,6 +27,7 @@
  */
 
 import { authorizeModule } from "@/lib/admin-guard";
+import { writeAuditLog } from "@/lib/audit";
 import {
   isUuid,
   jsonInternal,
@@ -239,6 +240,18 @@ export async function GET(request: Request) {
     const stamp = macauStamp();
     const zhName = `${sanitizeFilePart(event.title, "HYROX")}-${TYPE_LABEL[type]}-${stamp}.csv`;
     const asciiName = `hyrox-registrations-${type}-${stamp}.csv`;
+
+    /*
+     * ISSUE-100：這是 PII 匯出（姓名、電話）。原本完全沒有讀取紀錄，
+     * 事後無法知道「誰在甚麼時候把整份名單帶走」。匯出成功時記一筆。
+     */
+    await writeAuditLog(
+      auth.supabase,
+      auth.actorId,
+      "events",
+      "export_registrations",
+      `匯出 HYROX 報名名單（${event.title}｜${TYPE_LABEL[type]}）：${rows.length} 列`
+    );
 
     return csvResponse({ csv, filenameZh: zhName, filenameAscii: asciiName });
   } catch (err) {

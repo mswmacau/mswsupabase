@@ -23,6 +23,7 @@
  */
 
 import { authorizeModule } from "@/lib/admin-guard";
+import { writeAuditLog } from "@/lib/audit";
 import {
   jsonErr,
   jsonInternal,
@@ -154,6 +155,15 @@ export async function GET(request: Request) {
     const stamp = macauStamp();
     const zhName = `HYROX-${TYPE_LABEL[type]}-${stamp}.csv`;
     const asciiName = `hyrox-results-${type}-${stamp}.csv`;
+
+    // ISSUE-100：完賽成績同樣含姓名，匯出時記一筆讀取稽核
+    await writeAuditLog(
+      auth.supabase,
+      auth.actorId,
+      "review",
+      "export_hyrox_results",
+      `匯出 HYROX 完賽成績（${TYPE_LABEL[type]}）：${board.length} 列`
+    );
 
     return csvResponse({ csv, filenameZh: zhName, filenameAscii: asciiName });
   } catch (err) {
