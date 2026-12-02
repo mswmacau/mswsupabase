@@ -2,6 +2,9 @@ import Link from "next/link";
 import { ArrowRight, ListOrdered } from "lucide-react";
 import { ScheduleManager } from "./ScheduleManager";
 import { currentMacauMonth, nowMillis } from "./format";
+import { getAdminAccess } from "@/app/admin/_components/adminAccess";
+import { AdminDeniedCard } from "@/app/admin/_components/AdminDeniedCard";
+import { MODULE_LABELS, canView } from "@/components/adminModules";
 
 /**
  * /admin/schedule — 班表管理（排課唯一入口）
@@ -21,7 +24,14 @@ import { currentMacauMonth, nowMillis } from "./format";
 export const metadata = { title: "班表" };
 export const dynamic = "force-dynamic";
 
-export default function AdminSchedulePage() {
+export default async function AdminSchedulePage() {
+  // ISSUE-44：這一頁原本沒有頁面層守衛，只有 client 取數時的 API 檢查，
+  // 第二級管理員直接打 URL 會看到整個排課外殼。補上與側欄一致的模組檢查。
+  const access = await getAdminAccess();
+  if (!canView(access, "schedule")) {
+    return <AdminDeniedCard moduleLabel={MODULE_LABELS.schedule} />;
+  }
+
   return (
     <div className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">

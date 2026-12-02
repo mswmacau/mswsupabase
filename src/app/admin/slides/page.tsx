@@ -1,5 +1,8 @@
 import { getAllSlides, isSlidesTableReady } from "@/lib/home-slides";
 import { SlidesManager } from "./SlidesManager";
+import { getAdminAccess } from "@/app/admin/_components/adminAccess";
+import { AdminDeniedCard } from "@/app/admin/_components/AdminDeniedCard";
+import { MODULE_LABELS, canView } from "@/components/adminModules";
 
 export const metadata = { title: "首頁輪播" };
 export const dynamic = "force-dynamic";
@@ -14,6 +17,11 @@ export const dynamic = "force-dynamic";
  * SlidesManager 掛載後仍會 GET /api/admin/slides 對帳，涵蓋其他錯誤（例如權限）。
  */
 export default async function AdminSlidesPage() {
+  const access = await getAdminAccess();
+  if (!canView(access, "slides")) {
+    return <AdminDeniedCard moduleLabel={MODULE_LABELS.slides} />;
+  }
+
   const [slides, tableReady] = await Promise.all([
     getAllSlides(),
     isSlidesTableReady(),

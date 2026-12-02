@@ -1,6 +1,9 @@
 import { CoachManager } from "./CoachManager";
 import { createClient } from "@/lib/supabase/server";
 import type { Coach } from "@/lib/queries";
+import { getAdminAccess } from "@/app/admin/_components/adminAccess";
+import { AdminDeniedCard } from "@/app/admin/_components/AdminDeniedCard";
+import { MODULE_LABELS, canView } from "@/components/adminModules";
 
 export const metadata = { title: "教練管理" };
 export const dynamic = "force-dynamic";
@@ -15,6 +18,11 @@ export const dynamic = "force-dynamic";
  *    這裡會回傳空陣列，頁面仍可正常顯示並提示，不會壞掉。
  */
 export default async function AdminCoachesPage() {
+  const access = await getAdminAccess();
+  if (!canView(access, "coaches")) {
+    return <AdminDeniedCard moduleLabel={MODULE_LABELS.coaches} />;
+  }
+
   const supabase = await createClient();
   let coaches: Coach[] = [];
 

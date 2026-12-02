@@ -4,6 +4,9 @@ import { PointRulesForm } from "../point-rules/PointRulesForm";
 import { loadPointRules } from "../point-rules/load";
 import { MonthlyPanel, resolveMonth } from "../monthly/MonthlyPanel";
 import { CouponsPanel } from "../coupons/CouponsPanel";
+import { getAdminAccess } from "@/app/admin/_components/adminAccess";
+import { AdminDeniedCard } from "@/app/admin/_components/AdminDeniedCard";
+import { MODULE_LABELS, canView } from "@/components/adminModules";
 
 export const metadata = { title: "積分與發券" };
 export const dynamic = "force-dynamic";
@@ -37,6 +40,11 @@ export default async function AdminPointsPage({
 }: {
   searchParams: Promise<{ tab?: string; m?: string }>;
 }) {
+  const access = await getAdminAccess();
+  if (!canView(access, "points")) {
+    return <AdminDeniedCard moduleLabel={MODULE_LABELS.points} />;
+  }
+
   const params = await searchParams;
   const active: TabKey = (TAB_KEYS as readonly string[]).includes(params.tab ?? "")
     ? (params.tab as TabKey)

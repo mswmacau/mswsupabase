@@ -4,6 +4,9 @@ import { EventManager } from "./EventManager";
 import { HyroxAdmin } from "../hyrox/HyroxAdmin";
 import { RacesAdmin } from "./RacesAdmin";
 import { getAdminRaces } from "./race-admin-data";
+import { getAdminAccess } from "@/app/admin/_components/adminAccess";
+import { AdminDeniedCard } from "@/app/admin/_components/AdminDeniedCard";
+import { MODULE_LABELS, canView } from "@/components/adminModules";
 
 export const metadata = { title: "活動管理" };
 export const dynamic = "force-dynamic";
@@ -33,6 +36,11 @@ export default async function AdminEventsPage({
 }: {
   searchParams: Promise<{ tab?: string }>;
 }) {
+  const access = await getAdminAccess();
+  if (!canView(access, "events")) {
+    return <AdminDeniedCard moduleLabel={MODULE_LABELS.events} />;
+  }
+
   const { tab } = await searchParams;
   const active =
     tab === "hyrox" ? "hyrox" : tab === "races" ? "races" : "events";
