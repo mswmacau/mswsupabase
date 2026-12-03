@@ -43,6 +43,7 @@ import { todayISO } from "@/lib/utils";
 import {
   isUuid,
   jsonBadJson,
+  jsonConflict,
   jsonDbError,
   jsonErr,
   jsonMethodNotAllowed,
@@ -179,14 +180,19 @@ export async function DELETE(request: Request) {
     const { eventId } = parsed;
 
     // 先查後刪：沒有報名記錄 → 404（§8.4「取消未報名的記錄」）
-    // 註：DELETE 不檢查活動狀態——活動已下架／過期也應該能取消自己的報名。
+    // B-09：已確認付款（payment_status = 'confirmed'）的付費報名不可由會員自刪，
+    // 避免抹掉收款與出席紀錄或重複報名洗積分（DB RLS 同步收緊）。
     const { data: existing } = await supabase
       .from("event_registrations")
-      .select("id")
+      .select("id, payment_status")
       .eq("event_id", eventId)
       .eq("user_id", user.id)
       .maybeSingle();
     if (!existing) return jsonNotFound("你尚未報名這個活動。");
+
+    if ((existing as { payment_status?: string | null }).payment_status === "confirmed") {
+      return jsonConflict("已確認付款的報名無法自行取消，如需協助請聯絡管理員。");
+    }
 
     const { error } = await supabase
       .from("event_registrations")

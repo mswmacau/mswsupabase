@@ -1,9 +1,11 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
+import { isSessionEnded } from "@/lib/utils";
 import {
   isUuid,
   jsonBadJson,
+  jsonConflict,
   jsonDbError,
   jsonErr,
   jsonMethodNotAllowed,
@@ -44,13 +46,32 @@ export async function POST(request: Request) {
     // NEW-P2-1：UUID 格式先驗，不讓 Postgres 22P02 變成 500
     if (!isUuid(sessionId)) return jsonValidation({ session_id: "編號格式錯誤。" });
 
-    // NEW-P2-2：先查後寫，場次不存在 → 404（而不是讓 FK 錯誤變成 500）
+    // NEW-P2-2 & B-08：先查後寫，驗證場次存在、狀態為 open、尚未結束且未額滿
     const { data: session } = await supabase
       .from("training_sessions")
-      .select("id, event_id")
+      .select("id, event_id, status, session_date, end_time, capacity")
       .eq("id", sessionId)
       .maybeSingle();
     if (!session) return jsonNotFound("找不到這個訓練場次。");
+
+    const sessionRow = session as {
+      id: string;
+      event_id?: string | null;
+      status?: string | null;
+      session_date: string;
+      end_time?: string | null;
+      capacity?: number | null;
+    };
+
+    if (sessionRow.status === "cancelled") {
+      return jsonConflict("此訓練場次已取消，無法報名。");
+    }
+    if (sessionRow.status !== "open") {
+      return jsonConflict("此訓練場次已截止報名。");
+    }
+    if (isSessionEnded(sessionRow.session_date, sessionRow.end_time)) {
+      return jsonConflict("此訓練場次已結束，無法報名。");
+    }
 
     /*
      * 2026-12-02 站主要求：同一活動的「活動報名」與「班表報名」要走同一套收費流程，
@@ -62,7 +83,7 @@ export async function POST(request: Request) {
      *
      * 免費活動（fee_cents = 0 或 null）維持原本行為，不影響一般班表報名。
      */
-    const linkedEventId = (session as { event_id?: string | null }).event_id ?? null;
+    const linkedEventId = sessionRow.event_id ?? null;
     if (linkedEventId) {
       const { data: linkedEvent } = await supabase
         .from("events")
@@ -83,6 +104,27 @@ export async function POST(request: Request) {
       }
     }
 
+    // B-08：若場次有設名額上限，檢查剩餘名額（先排除本人已報名，維持冪等）
+    if (sessionRow.capacity != null && sessionRow.capacity > 0) {
+      const { data: mineExisting } = await supabase
+        .from("training_checkins")
+        .select("id")
+        .eq("session_id", sessionId)
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+      if (!mineExisting) {
+        const { count } = await supabase
+          .from("training_checkins")
+          .select("id", { count: "exact", head: true })
+          .eq("session_id", sessionId)
+          .in("status", ["pending", "approved"]);
+        if (typeof count === "number" && count >= sessionRow.capacity) {
+          return jsonConflict("此訓練場次名額已滿。");
+        }
+      }
+    }
+
     const { error } = await supabase.from("training_checkins").upsert(
       { session_id: sessionId, user_id: user.id, status: "pending" },
       { onConflict: "session_id,user_id", ignoreDuplicates: true }
@@ -91,6 +133,7 @@ export async function POST(request: Request) {
     if (error) return jsonDbError("POST /api/training/checkins upsert", error);
 
     revalidatePath("/training");
+    revalidatePath(`/training/${sessionRow.session_date}`);
     revalidatePath("/dashboard");
 
     return jsonOk();

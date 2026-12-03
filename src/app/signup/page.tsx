@@ -4,38 +4,34 @@ import { redirect } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { SignupForm } from "./SignupForm";
 import { getCurrentProfile } from "@/lib/supabase/server";
-import { getSitePages } from "@/lib/queries";
-import { RULES } from "@/lib/config";
+import { getPointRules, getSitePages } from "@/lib/queries";
 
 export async function generateMetadata(): Promise<Metadata> {
   const pages = await getSitePages();
   return { title: pages.signup.page_title };
 }
 
-/** 左側宣言區的三聯事實 */
-const FACTS = [
-  { value: `+${RULES.POINTS_PER_KM}`, unit: "pt / km", label: "每公里入帳" },
-  { value: `+${RULES.CHECKIN_POINTS}`, unit: "pts", label: "訓練簽到一次" },
-  { value: `+${RULES.MONTHLY_BONUS_POINTS}`, unit: "pts", label: "月度達標獎勵" },
-] as const;
-
-/** 會員權益：節奏式排版 */
-const BENEFITS = [
-  { k: "訓練簽到", v: `每次 +${RULES.CHECKIN_POINTS} 積分` },
-  { k: "跑步里程", v: `每公里 +${RULES.POINTS_PER_KM} 積分` },
-  {
-    k: "月度任務",
-    v: `滿 ${RULES.MONTHLY_GOAL_KM}km 額外 +${RULES.MONTHLY_BONUS_POINTS} 分並獲優惠券`,
-  },
-] as const;
-
 export default async function SignupPage() {
-  const [profile, pages] = await Promise.all([
+  const [profile, pages, pointRules] = await Promise.all([
     getCurrentProfile(),
     getSitePages(),
+    getPointRules(),
   ]);
+  const FACTS = [
+    { value: `+${pointRules.pointsPerKm}`, unit: "pt / km", label: "每公里入帳" },
+    { value: `+${pointRules.checkinPoints}`, unit: "pts", label: "訓練簽到一次" },
+    { value: `+${pointRules.monthlyBonus}`, unit: "pts", label: "月度達標獎勵" },
+  ] as const;
+  const BENEFITS = [
+    { k: "訓練簽到", v: `每次 +${pointRules.checkinPoints} 積分` },
+    { k: "跑步里程", v: `每公里 +${pointRules.pointsPerKm} 積分` },
+    {
+      k: "月度任務",
+      v: `滿 ${pointRules.monthlyGoalKm}km 額外 +${pointRules.monthlyBonus} 分並獲優惠券`,
+    },
+  ] as const;
   const t = pages.signup;
-  if (profile) redirect("/dashboard");
+  if (profile && (profile.status ?? "active") === "active") redirect("/dashboard");
 
   // min-h-screen-safe：微信／iOS Safari 改用 svh，避免網址列遮住底部（定義見 globals.css）
   return (

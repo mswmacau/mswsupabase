@@ -4,21 +4,13 @@ import { redirect } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { LoginForm } from "./LoginForm";
 import { getCurrentProfile } from "@/lib/supabase/server";
-import { getSitePages } from "@/lib/queries";
-import { RULES } from "@/lib/config";
+import { getPointRules, getSitePages } from "@/lib/queries";
 import { safeNext } from "@/lib/safe-next";
 
 export async function generateMetadata(): Promise<Metadata> {
   const pages = await getSitePages();
   return { title: pages.login.page_title };
 }
-
-/** 左側宣言區的三聯事實：大數字主導，不用小圖標堆砌 */
-const FACTS = [
-  { value: `+${RULES.CHECKIN_POINTS}`, unit: "pts", label: "訓練簽到一次" },
-  { value: `+${RULES.POINTS_PER_KM}`, unit: "pt / km", label: "每公里入帳" },
-  { value: String(RULES.MONTHLY_GOAL_KM), unit: "km", label: "月度目標" },
-] as const;
 
 export default async function LoginPage({
   searchParams,
@@ -28,18 +20,38 @@ export default async function LoginPage({
   const { next, error } = await searchParams;
   // 防開放重定向：與 api/auth/login、auth/callback、LoginForm 用同一套白名單
   //（自行用 startsWith("/") 會放行 //evil.com 與 /\evil.com）
-  const target = safeNext(next, "/dashboard");
+  // B-06：保留「是否顯式帶 ?next=」，未帶時傳空字串給 LoginForm，
+  // 讓管理員預設進 /admin、會員預設進 /dashboard；有帶 /admin/... 亦完整保留。
+  const explicitNext = safeNext(next, "");
 
-  // /auth/callback 換 session 失敗時導回 /login?error=oauth（見 src/app/auth/callback/route.ts）
+  // /auth/callback 換 session 失敗或停權／停用被 proxy 導回時顯示對應提示（B-07）
   const oauthError =
-    error === "oauth" ? "Google 登入失敗，請再試一次或改用 Email。" : null;
+    error === "oauth"
+      ? "Google 登入失敗，請再試一次或改用 Email。"
+      : error === "inactive"
+        ? "此帳號已停用或停權，請聯絡管理員。"
+        : null;
 
-  const [profile, pages] = await Promise.all([
+  const [profile, pages, pointRules] = await Promise.all([
     getCurrentProfile(),
     getSitePages(),
+    getPointRules(),
   ]);
+  const FACTS = [
+    { value: `+${pointRules.checkinPoints}`, unit: "pts", label: "訓練簽到一次" },
+    { value: `+${pointRules.pointsPerKm}`, unit: "pt / km", label: "每公里入帳" },
+    { value: String(pointRules.monthlyGoalKm), unit: "km", label: "月度目標" },
+  ] as const;
   const t = pages.login;
-  if (profile) redirect(profile.role === "admin" ? "/admin" : target);
+  if (profile && (profile.status ?? "active") === "active") {
+    const dest =
+      profile.role === "admin"
+        ? explicitNext || "/admin"
+        : explicitNext && !explicitNext.startsWith("/admin")
+          ? explicitNext
+          : "/dashboard";
+    redirect(dest);
+  }
 
   // min-h-screen-safe：微信／iOS Safari 改用 svh，避免網址列遮住底部（定義見 globals.css）
   return (
@@ -109,14 +121,14 @@ export default async function LoginPage({
 
           {/* ===== 右：表單（去膠囊，斜切角 + 玻璃底） ===== */}
           <div className="clip-notch-br border border-[var(--line-fine)] bg-[var(--glass-bg-strong)] p-7 backdrop-blur-xl md:p-9">
-            {target.startsWith("/admin") && (
+            {explicitNext.startsWith("/admin") && (
               <p className="slab mt-5 border border-cobalt/40 bg-cobalt/10 px-3 py-2.5 text-xs leading-relaxed text-blue-200">
                 {t.admin_notice}
               </p>
             )}
 
             <div className="mt-7">
-              <LoginForm next={target} labels={t} oauthError={oauthError} />
+              <LoginForm next={explicitNext} labels={t} oauthError={oauthError} />
             </div>
           </div>
         </div>

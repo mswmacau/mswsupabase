@@ -209,6 +209,7 @@ export function SignupForm({
           gender: values.gender,
           phone: normalizePhone(values.phone),
           id_last4: values.idLast4.trim(),
+          next,
         }),
       });
       const data = (await res.json()) as {
@@ -279,8 +280,8 @@ export function SignupForm({
       {/* OAuth 走整頁導向，刻意放在 <form> 之外，不混進 submit 流程 */}
       <GoogleAuthButton next={next} emailFallbackLabel="註冊" />
 
-      {/* method/action 同登入頁：防止未 hydrate 時原生 GET 把密碼帶進網址 */}
-      <form onSubmit={onSubmit} onBlur={handleBlur} method="post" action="/signup" className="space-y-5">
+      {/* method/action 同登入頁：防止未 hydrate 時原生 GET 把密碼帶進網址；B-11 加 noValidate 讓自訂繁中錯誤生效 */}
+      <form onSubmit={onSubmit} onBlur={handleBlur} method="post" action="/signup" noValidate className="space-y-5">
         {error && (
           <div
             role="alert"

@@ -181,6 +181,8 @@ export interface Profile {
   avatar_url: string | null;
   phone: string | null;
   role: Role;
+  /** 帳號狀態（active / inactive / suspended；舊環境未補欄時視為 active） */
+  status?: string | null;
   points: number;
   total_km: number;
   created_at: string;

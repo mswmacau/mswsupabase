@@ -32,6 +32,22 @@ export function todayISO(d: Date = new Date()): string {
   return toMacau(d).toISOString().slice(0, 10);
 }
 
+/** 以澳門時區判斷某場次是否已結束（日期早於今日，或今日且已過結束時間） */
+export function isSessionEnded(
+  sessionDate: string,
+  endTime?: string | null,
+  d: Date = new Date()
+): boolean {
+  const t = toMacau(d);
+  const today = t.toISOString().slice(0, 10);
+  if (sessionDate < today) return true;
+  if (sessionDate > today) return false;
+  const end = shortTime(endTime);
+  if (!end) return false;
+  const nowHHMM = `${pad2(t.getUTCHours())}:${pad2(t.getUTCMinutes())}`;
+  return end <= nowHHMM;
+}
+
 
 /** 目前月份 key，格式 'YYYY-MM'（以澳門時區為準） */
 export function currentMonth(d: Date = new Date()): string {

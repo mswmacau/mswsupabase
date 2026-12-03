@@ -137,9 +137,14 @@ export async function POST(request: Request) {
     }
 
     // 防開放重定向：只放行單一斜線開頭的站內相對路徑，擋 //evil.com、/\evil.com、/api/*
+    // B-06：管理員預設進 /admin 且保留顯式 /admin/... 深連結；一般會員阻擋 /admin 路徑。
     const requested = safeNext(next, "");
-    let target = requested && !requested.startsWith("/admin") ? requested : "/dashboard";
-    if (!next && profile?.role === "admin") target = "/admin";
+    const isAdmin = profile?.role === "admin";
+    const target = isAdmin
+      ? requested || "/admin"
+      : requested && !requested.startsWith("/admin")
+        ? requested
+        : "/dashboard";
 
     return NextResponse.json({ ok: true, next: target });
   } catch (err) {

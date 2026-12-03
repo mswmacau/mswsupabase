@@ -110,6 +110,7 @@ export function DateSessionList({
   const [mine, setMine] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [registerUrl, setRegisterUrl] = useState<string | null>(null);
 
   /** 重試用的遞增 key；每次 +1 就重跑 effect */
   const [attempt, setAttempt] = useState(0);
@@ -194,15 +195,23 @@ export function DateSessionList({
     async (sessionId: string, action: "join" | "leave") => {
       setBusy(sessionId);
       setActionError(null);
+      setRegisterUrl(null);
       try {
         const res = await fetch("/api/training/checkins", {
           method: action === "join" ? "POST" : "DELETE",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ session_id: sessionId }),
         });
-        const data = (await res.json()) as { ok: boolean; error?: string };
+        const data = (await res.json()) as {
+          ok: boolean;
+          error?: string;
+          register_url?: string;
+        };
         if (!data.ok) {
           setActionError(data.error ?? "操作失敗，請稍後再試。");
+          if (typeof data.register_url === "string" && data.register_url.startsWith("/")) {
+            setRegisterUrl(data.register_url);
+          }
           return;
         }
         setMine((prev) => {
@@ -250,10 +259,18 @@ export function DateSessionList({
       {actionError && (
         <div
           role="alert"
-          className="flex items-center gap-2 border-l-2 border-red-500/70 bg-red-500/[0.08] px-4 py-2.5 text-sm text-red-200"
+          className="flex flex-wrap items-center gap-x-3 gap-y-2 border-l-2 border-red-500/70 bg-red-500/[0.08] px-4 py-2.5 text-sm text-red-200"
         >
           <X size={15} className="shrink-0" aria-hidden />
-          {actionError}
+          <span>{actionError}</span>
+          {registerUrl && (
+            <Link
+              href={registerUrl}
+              className="inline-flex min-h-11 items-center gap-1 font-semibold text-white underline decoration-white/40 underline-offset-4 hover:text-vital-bright"
+            >
+              前往活動報名 <ArrowRight size={14} aria-hidden />
+            </Link>
+          )}
         </div>
       )}
 
@@ -368,6 +385,8 @@ export function DateSessionList({
                   <SessionActionArea
                     phase={phase}
                     isPast={isPast}
+                    sessionStatus={session.status}
+                    remaining={session.remaining}
                     authenticated={authenticated}
                     status={status}
                     busy={isBusy}
@@ -401,6 +420,8 @@ export function DateSessionList({
 function SessionActionArea({
   phase,
   isPast,
+  sessionStatus,
+  remaining,
   authenticated,
   status,
   busy,
@@ -411,6 +432,8 @@ function SessionActionArea({
 }: {
   phase: Phase;
   isPast: boolean;
+  sessionStatus: "open" | "closed" | "cancelled";
+  remaining: number | null;
   authenticated: boolean;
   status: string | null;
   busy: boolean;
@@ -463,6 +486,29 @@ function SessionActionArea({
           </button>
         )}
       </div>
+    );
+  }
+
+  // B-08：場次已取消／截止／額滿時不再給可按的報名按鈕
+  if (sessionStatus === "cancelled") {
+    return (
+      <p className="inline-flex min-h-11 items-center text-sm text-red-300/80">
+        此場次已取消
+      </p>
+    );
+  }
+  if (sessionStatus === "closed") {
+    return (
+      <p className="inline-flex min-h-11 items-center text-sm text-white/50">
+        報名已截止
+      </p>
+    );
+  }
+  if (remaining !== null && remaining <= 0) {
+    return (
+      <p className="inline-flex min-h-11 items-center text-sm text-amber-300/85">
+        名額已滿
+      </p>
     );
   }
 

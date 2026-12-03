@@ -89,9 +89,18 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: false, error: msg }, { status: 400 });
     }
 
-    // 站台若關閉電郵驗證，會直接拿到 session
+    // 站台若關閉電郵驗證，會直接拿到 session（P3-5：保留安全的 ?next= 回跳，但擋掉 /admin）
     if (data.session) {
-      return NextResponse.json({ ok: true, next: "/dashboard", needConfirm: false });
+      const rawNext = typeof body.next === "string" ? body.next.trim() : "";
+      const target =
+        rawNext.startsWith("/") &&
+        !rawNext.startsWith("//") &&
+        !rawNext.startsWith("/\\") &&
+        !rawNext.startsWith("/api") &&
+        !rawNext.startsWith("/admin")
+          ? rawNext
+          : "/dashboard";
+      return NextResponse.json({ ok: true, next: target, needConfirm: false });
     }
 
     return NextResponse.json({

@@ -23,7 +23,9 @@ export function LoginForm({
   const [error, setError] = useState<string | null>(oauthError);
   /** 只有非預設 next 才附上 query，避免無謂參數 */
   const signupHref =
-    next === "/dashboard" ? "/signup" : `/signup?next=${encodeURIComponent(next)}`;
+    !next || next === "/dashboard"
+      ? "/signup"
+      : `/signup?next=${encodeURIComponent(next)}`;
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -91,14 +93,15 @@ export function LoginForm({
       </div>
 
       {/* OAuth 走整頁導向，刻意放在 <form> 之外，不混進 submit 流程 */}
-      <GoogleAuthButton next={next} />
+      <GoogleAuthButton next={next || "/dashboard"} />
 
       {/*
         method/action 是安全屬性，不是裝飾：
         未 hydrate（手機慢網）時按登入，瀏覽器會走原生提交，
         沒有 method 就等於 GET → 密碼會出現在網址、歷史紀錄與 Referer。
+        B-11：加 noValidate 讓 onSubmit 的繁中錯誤提示實際生效，不被瀏覽器原生氣泡攔截。
       */}
-      <form onSubmit={onSubmit} method="post" action="/login" className="space-y-5">
+      <form onSubmit={onSubmit} method="post" action="/login" noValidate className="space-y-5">
         {error && (
           <div
             role="alert"

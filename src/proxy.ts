@@ -76,11 +76,18 @@ export default async function proxy(request: NextRequest) {
       .maybeSingle();
 
     if (!statusError && profile && profile.status !== "active") {
+      // B-07：停權／停用帳號必須主動清掉 session cookie，否則導去 /login 後
+      // /login 見到既有 session 又導回 /dashboard，陷入無限重導迴圈。
+      await supabase.auth.signOut();
       const url = request.nextUrl.clone();
       url.pathname = "/login";
       url.search = "";
       url.searchParams.set("error", "inactive");
-      return NextResponse.redirect(url);
+      const redirectRes = NextResponse.redirect(url);
+      response.cookies.getAll().forEach((c) => {
+        redirectRes.cookies.set(c);
+      });
+      return redirectRes;
     }
   }
 
