@@ -354,3 +354,101 @@
   outline-offset: 2px;
   box-shadow: inset 0 0 0 2px var(--color-white);
 }
+
+/* =====================================================================
+ * HYROX 完賽榜篩選軌（比賽類別 / 8 站單項榜）
+ *
+ * 桌面（≥768px）：直接排成整齊格線，徹底消除刺眼的橫向原生捲軸。
+ * 手機（<768px）：保留單行觸控橫滑、隱藏原生捲軸，並以 CSS scroll-driven
+ * edge fade mask（含 IntersectionObserver 降級）提示左右仍有更多選項。
+ * ===================================================================== */
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes chip-rail-fade-start {
+  to {
+    --fade-start: var(--fade-size);
+  }
+}
+
+@keyframes chip-rail-fade-end {
+  from {
+    --fade-end: var(--fade-size);
+  }
+}
+
+.chip-rail {
+  scrollbar-width: none;
+  scroll-snap-type: inline proximity;
+  scroll-padding-inline: 2rem;
+  --fade-size: 2.25rem;
+  --fade-dir: right;
+  --fade-start-pos: 0;
+  --fade-end-pos: 100%;
+  mask:
+    linear-gradient(black, black) no-clip subtract,
+    linear-gradient(to var(--fade-dir), black, transparent) var(--fade-start-pos) 0 / var(--fade-start) 100% no-repeat no-clip,
+    linear-gradient(to var(--fade-dir), transparent, black) var(--fade-end-pos) 0 / var(--fade-end) 100% no-repeat no-clip;
+  animation: chip-rail-fade-start linear both, chip-rail-fade-end linear both;
+  animation-timeline: scroll(self inline);
+  animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+}
+
+.chip-rail.more-start {
+  --fade-start: var(--fade-size);
+}
+
+.chip-rail.more-end {
+  --fade-end: var(--fade-size);
+}
+
+@supports not (animation-timeline: scroll()) {
+  .chip-rail {
+    animation: none;
+    transition: --fade-start 0.2s, --fade-end 0.2s;
+  }
+}
+
+@supports not (scrollbar-color: auto) {
+  .chip-rail {
+    scrollbar-width: auto;
+  }
+  .chip-rail::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+}
+
+@media (min-width: 768px) {
+  .chip-rail {
+    mask: none;
+    animation: none;
+    scroll-snap-type: none;
+  }
+}
+
+/* 選中態底部紅線指示（WCAG 1.4.1：不只靠背景色區分，強迫色彩模式亦可見） */
+.hyrox-filter-pill {
+  position: relative;
+  scroll-snap-align: start;
+}
+
+.hyrox-filter-pill[aria-current="true"]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0.75rem;
+  inset-block-end: 0;
+  border-block-end: 2.5px solid var(--color-vital-bright);
+  border-radius: 9999px;
+  pointer-events: none;
+}

@@ -211,92 +211,169 @@ export default async function HyroxResultsPage({
         </section>
       )}
 
-      {/* ===== 類別 chips（橫向滑動；無 JS 也可切換的 ?d= 連結） ===== */}
-      <section className="container-msw">
-        {/* ChipScroller：390 上用 ?d= 直入時把當前類別捲進畫面（純增強，無 JS 不影響） */}
-        <ChipScroller>
-          {divisions.map((dv) => {
-            const isActive = active?.code === dv.code;
-            const count = countByDivision.get(dv.code) ?? 0;
-            return (
-              <Link
-                key={dv.code}
-                href={`/hyrox/results?d=${dv.code}`}
-                aria-current={isActive ? "true" : undefined}
-                aria-label={`${dv.label}，${count} 筆已確認成績`}
-                className={`stat-figure flex min-h-11 shrink-0 items-center gap-1.5 px-4 py-2.5 text-sm transition ${
-                  isActive
-                    ? "slab bg-vital text-white"
-                    : "text-white/60 hover:text-white"
-                }`}
-              >
-                {dv.label}
-                {/* 該類別已核可筆數（新文案格式，站主已授權「照建議」）：
-                    0 筆用弱色，避免八個 chips 全部搶眼 */}
-                <span
-                  aria-hidden
-                  className={`tnum text-xs font-bold ${
-                    isActive
-                      ? "text-white/80"
-                      : count > 0
-                        ? "text-vital-bright"
-                        : "text-white/30"
-                  }`}
-                >
-                  {count}
-                </span>
-              </Link>
-            );
-          })}
-        </ChipScroller>
-      </section>
+      {/* ===== 統一篩選控制台（比賽類別 ＋ 總完賽榜／8 站單項榜） =====
+          桌面直接展開為整齊格線（零橫向捲軸），手機則為無捲軸觸控橫滑＋左右漸層提示；
+          所有選項皆為純 `<Link>`（無 JS 亦可切換）。 */}
+      <section className="container-msw mt-2">
+        <div className="card-dark space-y-5 p-4 md:p-5">
+          {/* 1) 比賽類別（12 組別） */}
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-white/50">
+                比賽類別
+              </p>
+              <span className="text-[11px] text-white/35 md:hidden">
+                左右滑動切換組別
+              </span>
+              <span className="hidden text-[11px] text-white/35 md:inline">
+                共 {divisions.length} 個組別 · 點選篩選
+              </span>
+            </div>
 
-      {/* ===== 8 站榜：8 個 pill（一次顯示一站；?s= 連結，無 JS 可切換） =====
-          站名用 anon 可讀的白名單（src/lib/hyrox-stations.ts），不從 DB 撈，
-          所以檢視還沒建時 pill 照樣在，點下去顯示「此站暫無資料」而不是空白。 */}
-      <section className="container-msw mt-5">
-        <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-white/40">
-          8 站榜
-        </p>
-        <ChipScroller label="8 站榜">
-          {HYROX_STATIONS.map((station) => {
-            const isActive = activeStation?.code === station.code;
-            const count = stationCounts.get(station.code) ?? 0;
-            const offHref = stationDivision?.code
-              ? `/hyrox/results?d=${stationDivision.code}`
-              : "/hyrox/results";
-            return (
-              <Link
-                key={station.code}
-                href={isActive ? offHref : stationHref(station.code)}
-                aria-current={isActive ? "true" : undefined}
-                aria-label={`${station.en} ${station.zh}，${count} 筆成績`}
-                className={`flex min-h-11 shrink-0 items-center gap-1.5 px-3 py-2.5 text-sm transition ${
-                  isActive ? "slab bg-vital text-white" : "text-white/60 hover:text-white"
-                }`}
-              >
-                <span className="font-semibold">{station.en}</span>
-                <span
-                  className={`text-[11px] ${isActive ? "text-white/75" : "text-white/40"}`}
-                >
-                  {station.zh}
-                </span>
-                <span
-                  aria-hidden
-                  className={`tnum text-xs font-bold ${
-                    isActive
-                      ? "text-white/80"
-                      : count > 0
-                        ? "text-vital-bright"
-                        : "text-white/30"
+            <ChipScroller label="比賽類別" variant="divisions">
+              {divisions.map((dv) => {
+                const isActive = active?.code === dv.code;
+                const count = countByDivision.get(dv.code) ?? 0;
+                const en = divisionEn(dv.code, dv.label);
+                return (
+                  <Link
+                    key={dv.code}
+                    href={
+                      activeStation
+                        ? `/hyrox/results?d=${dv.code}&s=${activeStation.code}`
+                        : `/hyrox/results?d=${dv.code}`
+                    }
+                    aria-current={isActive ? "true" : undefined}
+                    aria-label={`${dv.label}，${count} 筆已確認成績`}
+                    className={`hyrox-filter-pill group flex min-h-12 shrink-0 flex-col justify-between rounded-xl border px-3 py-2 text-left transition md:min-w-0 ${
+                      isActive
+                        ? "border-vital/80 bg-vital/15 text-white shadow-[0_8px_24px_-12px_rgba(227,0,27,0.75)]"
+                        : count > 0
+                          ? "border-white/12 bg-white/[0.03] text-white/85 hover:border-white/30 hover:bg-white/[0.06] hover:text-white"
+                          : "border-white/[0.07] bg-white/[0.015] text-white/50 hover:border-white/20 hover:bg-white/[0.04] hover:text-white/80"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-sm font-bold leading-snug">
+                        {dv.label}
+                      </span>
+                      <span
+                        aria-hidden
+                        className={`tnum shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-bold leading-none ${
+                          isActive
+                            ? "bg-vital text-white"
+                            : count > 0
+                              ? "bg-vital/15 text-vital-bright"
+                              : "bg-white/[0.06] text-white/30"
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    </div>
+                    {en && (
+                      <span
+                        className={`mt-0.5 truncate text-[10px] font-medium tracking-wide ${
+                          isActive ? "text-white/75" : "text-white/35 group-hover:text-white/55"
+                        }`}
+                      >
+                        {en}
+                      </span>
+                    )}
+                  </Link>
+                );
+              })}
+            </ChipScroller>
+          </div>
+
+          {/* 2) 總完賽榜 / 8 站單項榜 */}
+          <div className="space-y-2.5 border-t border-white/10 pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-white/50">
+                  8 站單項榜
+                </p>
+                <Link
+                  href={active?.code ? `/hyrox/results?d=${active.code}` : "/hyrox/results"}
+                  aria-current={!activeStation ? "true" : undefined}
+                  className={`inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                    !activeStation
+                      ? "border-vital/80 bg-vital text-white"
+                      : "border-white/15 bg-white/[0.04] text-white/70 hover:border-white/35 hover:text-white"
                   }`}
                 >
-                  {count}
-                </span>
-              </Link>
-            );
-          })}
-        </ChipScroller>
+                  <Trophy size={12} aria-hidden />
+                  總完賽榜
+                </Link>
+              </div>
+              <span className="text-[11px] text-white/40">
+                {activeStation
+                  ? `目前查看：${activeStation.en} ${activeStation.zh}`
+                  : "點任一站點查看單站排名"}
+              </span>
+            </div>
+
+            <ChipScroller label="8 站榜" variant="stations">
+              {HYROX_STATIONS.map((station) => {
+                const isActive = activeStation?.code === station.code;
+                const count = stationCounts.get(station.code) ?? 0;
+                const offHref = stationDivision?.code
+                  ? `/hyrox/results?d=${stationDivision.code}`
+                  : "/hyrox/results";
+                const idxLabel = String(station.order).padStart(2, "0");
+                return (
+                  <Link
+                    key={station.code}
+                    href={isActive ? offHref : stationHref(station.code)}
+                    aria-current={isActive ? "true" : undefined}
+                    aria-label={`${station.en} ${station.zh}，${count} 筆成績`}
+                    className={`hyrox-filter-pill group flex min-h-12 shrink-0 flex-col justify-between rounded-xl border px-3 py-2 text-left transition md:min-w-0 ${
+                      isActive
+                        ? "border-vital/80 bg-vital/15 text-white shadow-[0_8px_24px_-12px_rgba(227,0,27,0.75)]"
+                        : count > 0
+                          ? "border-white/12 bg-white/[0.03] text-white/85 hover:border-white/30 hover:bg-white/[0.06] hover:text-white"
+                          : "border-white/[0.07] bg-white/[0.015] text-white/50 hover:border-white/20 hover:bg-white/[0.04] hover:text-white/80"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex min-w-0 items-baseline gap-1.5">
+                        <span
+                          aria-hidden
+                          className={`tnum text-[10px] font-bold ${
+                            isActive ? "text-vital-bright" : "text-white/30"
+                          }`}
+                        >
+                          {idxLabel}
+                        </span>
+                        <span className="truncate text-xs font-bold tracking-tight sm:text-sm">
+                          {station.en}
+                        </span>
+                      </span>
+                      <span
+                        aria-hidden
+                        className={`tnum shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-bold leading-none ${
+                          isActive
+                            ? "bg-vital text-white"
+                            : count > 0
+                              ? "bg-vital/15 text-vital-bright"
+                              : "bg-white/[0.06] text-white/30"
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    </div>
+                    <span
+                      className={`mt-0.5 truncate text-[11px] ${
+                        isActive ? "text-white/80" : "text-white/45 group-hover:text-white/65"
+                      }`}
+                    >
+                      {station.zh}
+                    </span>
+                  </Link>
+                );
+              })}
+            </ChipScroller>
+          </div>
+        </div>
       </section>
 
       <div className="container-msw mt-8">
