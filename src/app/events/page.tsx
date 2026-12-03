@@ -14,6 +14,7 @@ import {
   getHyroxEvents,
   getMyEventRegistrations,
   getClassNamesByColor,
+  getPointRules,
   getRaceCalendarMonths,
   getRaceEventsForMonth,
   getScheduleLegend,
@@ -44,23 +45,6 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: pages.events.page_title };
 }
 
-/** Hero 大數字三聯 */
-const HERO_FACTS = [
-  { value: "03", unit: "Programs", label: "三條參與路線", accent: false },
-  {
-    value: String(RULES.MONTHLY_GOAL_KM),
-    unit: "km / Month",
-    label: "月度跑步目標",
-    accent: true,
-  },
-  {
-    value: `+${RULES.MONTHLY_BONUS_POINTS}`,
-    unit: "Bonus",
-    label: "達標額外獎分",
-    accent: false,
-  },
-];
-
 /**
  * Hero 大數字三聯。
  *
@@ -77,12 +61,35 @@ const HERO_FACTS = [
  * 兩份寫法在無障礙樹上是安全的，但 DOM 裡就是兩份，維護時很容易改到
  * 其中一份而漏掉另一份。
  */
-function HeroFacts({ className = "" }: { className?: string }) {
+function HeroFacts({
+  className = "",
+  monthlyGoalKm = RULES.MONTHLY_GOAL_KM,
+  monthlyBonus = RULES.MONTHLY_BONUS_POINTS,
+}: {
+  className?: string;
+  monthlyGoalKm?: number;
+  monthlyBonus?: number;
+}) {
+  const facts = [
+    { value: "03", unit: "Programs", label: "三條參與路線", accent: false },
+    {
+      value: String(monthlyGoalKm),
+      unit: "km / Month",
+      label: "月度跑步目標",
+      accent: true,
+    },
+    {
+      value: `+${monthlyBonus}`,
+      unit: "Bonus",
+      label: "達標額外獎分",
+      accent: false,
+    },
+  ];
   return (
     <div className={`relative z-10 ${className}`}>
       <div className="container-msw">
         <div className="grid grid-cols-1 divide-y divide-white/10 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-          {HERO_FACTS.map((f) => (
+          {facts.map((f) => (
             <div key={f.label} className="py-8 sm:px-8 sm:first:pl-0">
               <div className="flex items-start gap-2">
                 <span
@@ -333,6 +340,7 @@ export default async function EventsPage({
     legend,
     upcomingEvents,
     classesByColor,
+    pointRules,
   ] = await Promise.all([
     // 已發布且已到生效時間的「班表」月份（語意不變：training_months 仍是唯一真相）
     getAvailableMonths(),
@@ -349,6 +357,7 @@ export default async function EventsPage({
     getCachedPublishedEvents(),
     // 色票鍵 → 課程名：圖例文字以課程名為準（通稱「跑步／力量」看不出是哪一堂）
     getClassNamesByColor(),
+    getPointRules(),
   ]);
 
   // 會員已報名的 activity id（未登入不查）。查詢失敗回 [] → 全部顯示「站內報名」。
@@ -793,7 +802,11 @@ export default async function EventsPage({
           上方接 #schedule（它自己有 border-y border-ink-line），下方接
           「三種參與方式」，所以這裡只需要一條底線收邊，不要再加 border-t
           ——加了會和 #schedule 的底線疊成雙線。 */}
-      <HeroFacts className="border-b border-ink-line" />
+      <HeroFacts
+        className="border-b border-ink-line"
+        monthlyGoalKm={pointRules.monthlyGoalKm}
+        monthlyBonus={pointRules.monthlyBonus}
+      />
 
       {/* ================= 2. 三張分類卡（常駐，無活動時也顯示） ================= */}
       <section className="container-msw section-pad">

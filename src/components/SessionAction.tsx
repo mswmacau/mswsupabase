@@ -12,11 +12,13 @@ export function SessionAction({
   myStatus,
   isLoggedIn,
   sessionStatus,
+  checkinPoints = RULES.CHECKIN_POINTS,
 }: {
   sessionId: string;
   myStatus: string | null;
   isLoggedIn: boolean;
   sessionStatus: string;
+  checkinPoints?: number;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -82,7 +84,7 @@ export function SessionAction({
         >
           {myStatus === "approved" ? (
             <>
-              <Check size={16} /> 已確認（+{RULES.CHECKIN_POINTS} 分）
+              <Check size={16} /> 已確認（+{checkinPoints} 分）
             </>
           ) : myStatus === "rejected" ? (
             "已駁回"

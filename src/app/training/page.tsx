@@ -5,6 +5,7 @@ import { getCurrentProfile } from "@/lib/supabase/server";
 import {
   getCachedAllSessions,
   getNextSession,
+  getPointRules,
   getUserCheckins,
   getSitePages,
   getSiteTheme,
@@ -12,9 +13,14 @@ import {
 import { SessionAction } from "@/components/SessionAction";
 import { NextSessionCard } from "@/components/fx/NextSessionCard";
 import { SessionFilter } from "@/components/fx/SessionFilter";
-import { RULES } from "@/lib/config";
 import type { SitePageTraining } from "@/lib/content";
-import { formatDate, formatTimeRange, todayISO, weekdayLabel } from "@/lib/utils";
+import {
+  formatDate,
+  formatTimeRange,
+  isSessionEnded,
+  todayISO,
+  weekdayLabel,
+} from "@/lib/utils";
 import type { TrainingSession } from "@/lib/types";
 
 /** T-19：頁面標題改讀 site_pages.training（DB 無值 → 回落預設＝現有硬編碼） */
@@ -27,17 +33,19 @@ export const dynamic = "force-dynamic";
 
 export default async function TrainingPage() {
   // FE-17：profile 與 sessions 平行發出，wall-clock 由加總變最大值
-  const [profile, supabaseSessions, theme, pages, nextSession] = await Promise.all([
-    getCurrentProfile(),
-    // ISSUE-64：上限 200 且只取今天起（見 queries.ts 說明）
-    getCachedAllSessions(200),
-    getSiteTheme(),
-    getSitePages(),
-    // 「下場訓練」卡改讀與首頁同一份資料（getNextSession）：
-    // 原本用 upcoming[0]，但 getCachedAllSessions 是 session_date 降冪，
-    // upcoming[0] 其實是「本月最後一堂」，卡片因此寫成 11/30 而不是 11/14。
-    getNextSession(),
-  ]);
+  const [profile, supabaseSessions, theme, pages, nextSession, pointRules] =
+    await Promise.all([
+      getCurrentProfile(),
+      // ISSUE-64：上限 200 且只取今天起（見 queries.ts 說明）
+      getCachedAllSessions(200),
+      getSiteTheme(),
+      getSitePages(),
+      // 「下場訓練」卡改讀與首頁同一份資料（getNextSession）：
+      // 原本用 upcoming[0]，但 getCachedAllSessions 是 session_date 降冪，
+      // upcoming[0] 其實是「本月最後一堂」，卡片因此寫成 11/30 而不是 11/14。
+      getNextSession(),
+      getPointRules(),
+    ]);
   const checkins = profile ? await getUserCheckins(profile.id, 60) : [];
 
   const t = pages.training;
@@ -50,11 +58,13 @@ export default async function TrainingPage() {
    * 改用 todayISO()（固定以 Asia/Macau 取日）。
    */
   const today = todayISO();
-  // P2-1：getCachedAllSessions 是 session_date 降冪，直接 filter 出來會變成
-  // 「最遠的一堂排最前」。這裡改成升冪，手機「先顯示最近 5 場」才有意義。
   const upcoming = supabaseSessions
     .filter((s) => s.session_date >= today && s.status !== "cancelled")
-    .sort((a, b) => a.session_date.localeCompare(b.session_date));
+    .sort(
+      (a, b) =>
+        a.session_date.localeCompare(b.session_date) ||
+        (a.start_time ?? "").localeCompare(b.start_time ?? "")
+    );
 
   return (
     <>
@@ -124,6 +134,7 @@ export default async function TrainingPage() {
                   myStatus={myMap.get(s.id) ?? null}
                   isLoggedIn={Boolean(profile)}
                   labels={t}
+                  checkinPoints={pointRules.checkinPoints}
                 />
               ),
             }))}
@@ -246,7 +257,7 @@ export default async function TrainingPage() {
                 訓練之外，還有月度跑步挑戰
               </h2>
               <p className="mt-6 max-w-xl text-base leading-relaxed text-white/70">
-                每週練一次不夠？每月累積 {RULES.MONTHLY_GOAL_KM} 公里，上傳紀錄就能持續把汗水換成積分與優惠券。
+                每週練一次不夠？每月累積 {pointRules.monthlyGoalKm} 公里，上傳紀錄就能持續把汗水換成積分與優惠券。
               </p>
             </div>
             <div className="flex flex-col items-start gap-4 lg:col-span-5 lg:pl-10">
@@ -269,17 +280,21 @@ function SessionCard({
   myStatus,
   isLoggedIn,
   labels,
+  checkinPoints,
 }: {
   session: TrainingSession;
   myStatus: string | null;
   isLoggedIn: boolean;
   /** 場次卡文字（site_pages.training） */
   labels: SitePageTraining;
+  checkinPoints: number;
 }) {
   const d = new Date(session.session_date + "T00:00:00");
   const day = d.getDate();
   const monthNum = d.getMonth() + 1;
-  const isOpen = session.status === "open";
+  const ended = isSessionEnded(session.session_date, session.end_time);
+  const effectiveStatus = ended ? "closed" : session.status;
+  const isOpen = effectiveStatus === "open";
 
   return (
     <article className="group relative overflow-hidden border border-white/10 bg-ink-soft p-6 z-raise">
@@ -348,7 +363,8 @@ function SessionCard({
             sessionId={session.id}
             myStatus={myStatus}
             isLoggedIn={isLoggedIn}
-            sessionStatus={session.status}
+            sessionStatus={effectiveStatus}
+            checkinPoints={checkinPoints}
           />
         </div>
       </div>

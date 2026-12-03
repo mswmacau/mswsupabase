@@ -411,7 +411,7 @@ export function SessionFormDialog({
           label="備註"
           htmlFor={fieldId("note")}
           error={fieldErrors.note}
-          hint="上限 500 字，前台不顯示，只給後台看"
+          hint="上限 500 字，會顯示於前台定期訓練卡片上"
         >
           <textarea
             id={fieldId("note")}

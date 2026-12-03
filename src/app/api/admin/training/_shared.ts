@@ -238,17 +238,23 @@ export function jsonTrainingDbError(
  */
 export function revalidateTrainingSchedule(): void {
   try {
-    revalidateTag(TRAINING_SCHEDULE_TAG, { expire: 60 });
+    // B-13：改用 expire: 0 立即失效（避免 Next 16 SWR 首刷仍讀到舊快取）
+    revalidateTag(TRAINING_SCHEDULE_TAG, { expire: 0 });
   } catch (err) {
     // 在非請求情境（例如指令碼）呼叫時 revalidateTag 會拋錯，不影響已完成的 DB 寫入
     console.warn("[training] revalidateTag 失敗（不影響主流程）：", err);
   }
 
-  for (const path of ["/events", "/admin/schedule"]) {
+  for (const path of ["/", "/events", "/training", "/admin/schedule"]) {
     try {
       revalidatePath(path);
     } catch (err) {
       console.warn(`[training] revalidatePath(${path}) 失敗（不影響主流程）：`, err);
     }
+  }
+  try {
+    revalidatePath("/training/[date]", "page");
+  } catch (err) {
+    console.warn("[training] revalidatePath(/training/[date]) 失敗（不影響主流程）：", err);
   }
 }

@@ -893,17 +893,14 @@ async function batchMonth(
   const today = todayISO();
   const candidates = datesForMonth(year, month, uniqueWeekdays, includePast, today);
 
-  /* 9. 去重：該月既有的 (session_date, start_time)
+  /* 9. 去重：該月既有的 (class_id, session_date, start_time)
    *
-   * 為什麼不用 upsert onConflict：session_date 的單欄唯一約束已被
-   * migration-training-schedule.sql:127 移除，現在只有
-   * uq_sessions_class_date_time (class_id, session_date, start_time) 部分索引，
-   * 而且站主的規則更嚴——「同一天同一時段」不管哪門課都算已佔用，
-   * 所以先讀既有列自己比對，命中的列入 skipped_dates。
-   * 讀到的是 'HH:MM:SS'，統一只比前 5 碼（'HH:MM'），舊資料的 null 也安全。 */
+   * B-21（對齊 DECISIONS D-01）：不同活動／課程在同一時段並行是允許的，
+   * 只跳過「同一課程＋同一日期＋同一開始時間」的重複場次，與
+   * uq_sessions_class_date_time 唯一索引口徑完全一致。 */
   const { data: existingData, error: existingError } = await supabase
     .from("training_sessions")
-    .select("session_date, start_time")
+    .select("class_id, session_date, start_time")
     .gte("session_date", range.from)
     .lte("session_date", range.to);
 
@@ -918,15 +915,19 @@ async function batchMonth(
   const startHHMM = start.slice(0, 5);
   const endHHMM = end.slice(0, 5);
   const taken = new Set(
-    ((existingData ?? []) as { session_date: string; start_time: string | null }[]).map(
-      (row) => `${row.session_date}|${(row.start_time ?? "").slice(0, 5)}`
-    )
+    (
+      (existingData ?? []) as {
+        class_id: string | null;
+        session_date: string;
+        start_time: string | null;
+      }[]
+    ).map((row) => `${row.class_id ?? ""}|${row.session_date}|${(row.start_time ?? "").slice(0, 5)}`)
   );
 
   const toInsert: string[] = [];
   const skippedDates: string[] = [];
   for (const date of candidates) {
-    if (taken.has(`${date}|${startHHMM}`)) skippedDates.push(date);
+    if (taken.has(`${classId}|${date}|${startHHMM}`)) skippedDates.push(date);
     else toInsert.push(date);
   }
 

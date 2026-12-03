@@ -1035,7 +1035,7 @@ export function getCachedUpcomingSessions(limit = 4): Promise<TrainingSession[]>
       return (data as TrainingSession[]) ?? [];
     }),
     ["upcoming-sessions", String(limit)],
-    { revalidate: 60 }
+    { revalidate: 60, tags: [TRAINING_SCHEDULE_TAG] }
   )();
 }
 
@@ -1063,7 +1063,7 @@ export function getCachedAllSessions(limit = 200): Promise<TrainingSession[]> {
       return (data as TrainingSession[]) ?? [];
     }),
     ["all-sessions", String(limit)],
-    { revalidate: 60 }
+    { revalidate: 60, tags: [TRAINING_SCHEDULE_TAG] }
   )();
 }
 

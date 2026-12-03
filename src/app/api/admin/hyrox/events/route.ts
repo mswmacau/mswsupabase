@@ -304,11 +304,13 @@ async function countRegistrations(
   return map;
 }
 
-/** 寫入後讓前台／後台快取失效（與 queries.ts 的 tag 對齊） */
+/** 寫入後讓前台／後台快取立即失效（B-13：補齊首頁／活動／日頁與 expire:0） */
 function revalidateHyrox() {
-  revalidatePath("/hyrox");
-  revalidatePath("/admin/hyrox");
-  revalidateTag(HYROX_EVENTS_TAG, { expire: 60 });
+  revalidateTag(HYROX_EVENTS_TAG, { expire: 0 });
+  for (const p of ["/", "/events", "/hyrox", "/admin/hyrox", "/admin/events"]) {
+    revalidatePath(p);
+  }
+  revalidatePath("/training/[date]", "page");
 }
 
 /* =============================================================
