@@ -27,7 +27,7 @@ export default async function RacesPage() {
   const races = await listRaces();
 
   return (
-    <main className="pub-shell container-msw pt-24 pb-16 md:pt-32 md:pb-20">
+    <div className="pub-shell container-msw pt-24 pb-16 md:pt-32 md:pb-20">
       <div className="max-w-5xl">
         <header>
           <span className="eyebrow">HYROX</span>
@@ -96,6 +96,6 @@ export default async function RacesPage() {
           </ul>
         )}
       </div>
-    </main>
+    </div>
   );
 }

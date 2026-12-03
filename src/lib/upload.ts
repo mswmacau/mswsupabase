@@ -168,7 +168,8 @@ export async function uploadSlideImage(file: File): Promise<string> {
     throw new ImgError(uploadTooLargeMessage(file.size));
   }
 
-  const blob = await compressImage(file);
+  // P3-6：保留 1680×720 裁切解析度，同時維持 MAX_UPLOAD_BYTES (1.2MB) 上限（守 H2）
+  const blob = await compressImage(file, { maxEdge: 1680 });
   const ext = extFromMime(blob.type || "image/jpeg");
   const path = `home/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
 

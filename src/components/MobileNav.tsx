@@ -283,19 +283,19 @@ export function MobileNav({
             <div className="mt-6 flex flex-col gap-3 pb-10">
               {isLoggedIn ? (
                 <>
-                  <Link href="/dashboard" className="btn-base btn-cobalt btn-slab min-h-11">
+                  <Link href="/dashboard" onClick={() => setOpenPath(null)} className="btn-base btn-cobalt btn-slab min-h-11">
                     <User size={17} /> 我的帳戶
                   </Link>
-                  <Link href="/dashboard/coupons" className="btn-base btn-ghost btn-slab min-h-11">
+                  <Link href="/dashboard/coupons" onClick={() => setOpenPath(null)} className="btn-base btn-ghost btn-slab min-h-11">
                     <Ticket size={17} /> 我的優惠券
                   </Link>
                   {rewardsEnabled && (
-                    <Link href="/dashboard/rewards" className="btn-base btn-ghost btn-slab min-h-11">
+                    <Link href="/dashboard/rewards" onClick={() => setOpenPath(null)} className="btn-base btn-ghost btn-slab min-h-11">
                       <Gift size={17} /> 禮品換領
                     </Link>
                   )}
                   {isAdmin && (
-                    <Link href="/admin" className="btn-base btn-ghost btn-slab min-h-11">
+                    <Link href="/admin" onClick={() => setOpenPath(null)} className="btn-base btn-ghost btn-slab min-h-11">
                       <Shield size={17} /> 後台管理
                     </Link>
                   )}
@@ -304,7 +304,7 @@ export function MobileNav({
               ) : (
                 /* 未登入：只有「會員登入」。原註冊 CTA（/signup）已於
                    2026-11-28 由站主決定從導覽下架，不在這裡重複出現。 */
-                <Link href="/login" className="btn-base btn-ghost btn-slab min-h-11">
+                <Link href="/login" onClick={() => setOpenPath(null)} className="btn-base btn-ghost btn-slab min-h-11">
                   會員登入
                 </Link>
               )}

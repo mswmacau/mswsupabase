@@ -13,6 +13,7 @@
  */
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { Check, Loader2, Sparkles } from "lucide-react";
 
 type State =
@@ -22,6 +23,7 @@ type State =
   | { kind: "error"; message: string };
 
 export function ClaimDailyLoginButton() {
+  const router = useRouter();
   const [state, setState] = useState<State>({ kind: "idle" });
 
   async function claim() {
@@ -48,6 +50,7 @@ export function ClaimDailyLoginButton() {
           ? "今天的分數已經領過了。"
           : `已領取今日登入 +${data.points ?? 0} 分。`,
       });
+      if (!data.skipped) router.refresh();
     } catch {
       setState({ kind: "error", message: "網路不穩，請稍後再試。" });
     }

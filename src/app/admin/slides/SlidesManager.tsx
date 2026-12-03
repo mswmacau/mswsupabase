@@ -217,23 +217,25 @@ export function SlidesManager({ initialSlides }: { initialSlides: HomeSlide[] })
     }
   }, [applyList, placement]);
 
-  // 掛載後對帳一次：表面上是多打一次 API，實際上是把「表還沒建」這類
-  // 伺服器端才知道的問題顯示給管理員（initialSlides 只會是空陣列）。
-  // 注意：所有 setState 都放在 promise 回呼裡，effect body 本身不碰 state。
+  // 掛載與切換位置時對帳（P3-6：用 cancelled 守衛避免快速切換 首頁↔HYROX 舊回應覆蓋新清單）
   useEffect(() => {
+    let cancelled = false;
     requestJson<{ slides?: HomeSlide[] }>(
       `/api/admin/slides?placement=${placement}`,
       { method: "GET" }
     )
       .then((data) => {
-        if (aliveRef.current) applyList(data.slides ?? []);
+        if (!cancelled && aliveRef.current) applyList(data.slides ?? []);
       })
       .catch((err: unknown) => {
-        if (aliveRef.current) setError(errorMessage(err));
+        if (!cancelled && aliveRef.current) setError(errorMessage(err));
       })
       .finally(() => {
-        if (aliveRef.current) setLoading(false);
+        if (!cancelled && aliveRef.current) setLoading(false);
       });
+    return () => {
+      cancelled = true;
+    };
   }, [applyList, placement]);
 
   // 超過 3 秒給文字說明，而不是只有轉圈
@@ -488,7 +490,7 @@ export function SlidesManager({ initialSlides }: { initialSlides: HomeSlide[] })
           </button>
         </div>
         <p className="mt-2 text-xs leading-relaxed text-white/60">
-          建議 10–20 張，1600×900（16:9），單張壓縮後 &lt;300KB。{UPLOAD_LIMIT_HINT}；
+          建議 10–20 張，電腦版 1680×720（21:9）／手機版 1200×900（4:3），單張壓縮後 &lt;300KB。{UPLOAD_LIMIT_HINT}；
           iPhone 相片請先轉 JPG，或在相機設定改為「相容性最佳」。
         </p>
       </div>
@@ -566,10 +568,12 @@ export function SlidesManager({ initialSlides }: { initialSlides: HomeSlide[] })
         </div>
       )}
 
-      {/* ===== 空狀態 ===== */}
-      {!loading && slides.length === 0 && !error && placement === "home" && (
+      {/* ===== 空狀態（P3-6：首頁與 HYROX 頁各自顯示對應說明） ===== */}
+      {!loading && slides.length === 0 && !error && (
         <p className="rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-5 text-center text-xs leading-relaxed text-white/60">
-          還沒有輪播圖。上傳 10–20 張首頁形象圖，就會自動顯示在首頁主視覺下方。
+          {placement === "home"
+            ? "還沒有輪播圖。上傳首頁形象圖，就會自動顯示在首頁主視覺下方。"
+            : "HYROX 頁目前還沒有輪播圖。上傳後會顯示在 /hyrox 頁面頂部。"}
         </p>
       )}
 

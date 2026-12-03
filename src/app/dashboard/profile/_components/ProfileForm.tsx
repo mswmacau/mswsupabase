@@ -10,6 +10,7 @@
  */
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
@@ -22,6 +23,7 @@ export function ProfileForm({
   displayName: string;
   phone: string;
 }) {
+  const router = useRouter();
   const [name, setName] = useState(displayName);
   const [tel, setTel] = useState(phone);
   const [profileMsg, setProfileMsg] = useState<string | null>(null);
@@ -63,6 +65,7 @@ export function ProfileForm({
         return;
       }
       setProfileMsg("已儲存。");
+      router.refresh();
     } catch {
       setProfileErr("網路中斷，請檢查連線後再試。");
     } finally {

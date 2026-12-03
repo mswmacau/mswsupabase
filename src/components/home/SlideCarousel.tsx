@@ -163,9 +163,9 @@ export function SlideCarousel({
 
   const isHyrox = variant === "hyrox";
 
-  /** 圖高：home 固定 px（首屏預算），hyrox 用比例（4:3 → 16:9） */
+  /** B-17（2026-12-03 站主拍板 21:9）：HYROX 桌面容器統一改為 21:9，與後台雙框裁切器（1680×720）完全對齊 */
   const frameClass = isHyrox
-    ? "relative aspect-[4/3] w-full md:aspect-[16/9]"
+    ? "relative aspect-[4/3] w-full md:aspect-[21/9]"
     /*
      * ISSUE-28（2026-12-03，站主選 A）：桌面原本固定 240px 高，
      * 1158px 寬只顯示 16:9 圖片的中間 37%，人臉常被切。
