@@ -252,6 +252,13 @@ export function ResultSubmitForm({
    */
   const [ocrPhase, setOcrPhase] = useState<"idle" | "running" | "done" | "confirm" | "fail">("idle");
   const [ocr, setOcr] = useState<OcrOutcome | null>(null);
+  /**
+   * 這份 ocr 結果是哪一顆按鈕跑出來的（2026-12-03）：
+   *   proof = 完賽證明截圖（完賽時間／賽事／類別／年齡組＋分段）
+   *   split = 項目時間截圖（只有分段；不碰完賽時間與頁首四欄）
+   * 只記「最後一次」的結果：兩顆各自只寫自己的欄位，不互相清空。
+   */
+  const [ocrScope, setOcrScope] = useState<"proof" | "split">("proof");
   const [ocrUseFinish, setOcrUseFinish] = useState(true);
   const [ocrUseStations, setOcrUseStations] = useState(true);
   const [ocrUseRuns, setOcrUseRuns] = useState(true);
@@ -705,23 +712,39 @@ export function ResultSubmitForm({
     }
   }
 
-  /** 把辨識到的值寫進表單（只寫不送出；使用者仍要自己按提交） */
+  /**
+   * 把辨識到的值寫進表單（只寫不送出；使用者仍要自己按提交）。
+   * scope = "split"（只辨第二張圖）時**絕不碰**完賽時間與頁首四欄
+   * （地點／賽事／類別／年齡組／日期）——第二張圖沒有這些資訊，
+   * 寫 null 會把使用者原本填好的值清掉。
+   */
   function applyOcrValues(
     useFinish: boolean,
     useStations: boolean,
-    useRuns: boolean = true
+    useRuns: boolean = true,
+    scope: "proof" | "split" = "proof",
+    /** 「全部採用」：忽略逐項開關，直接用全部有值的項目（仍受 scope 限制） */
+    takeAll: boolean = false
   ) {
     if (!ocr) return;
-    if (useFinish && ocr.finishSeconds !== null) {
+    const isProof = scope === "proof";
+    const takeFinish = takeAll ? isProof : useFinish;
+    const takeStations = takeAll ? true : useStations;
+    const takeRuns = takeAll ? true : useRuns;
+    /** 頁首四欄的採用開關（takeAll 時全開；split 時整段不執行） */
+    const hdr = takeAll
+      ? { place: true, division: true, age: true, date: true }
+      : ocrUseHeader;
+    if (isProof && takeFinish && ocr.finishSeconds !== null) {
       setHh(Math.floor(ocr.finishSeconds / 3600));
       setMm(Math.floor((ocr.finishSeconds % 3600) / 60));
       setSs(ocr.finishSeconds % 60);
       setFieldErrors((prev) => ({ ...prev, finish_time: undefined }));
     }
-    // 頁首四欄：只在使用者勾「採用」時寫入對應欄位
-    const h = ocr.header;
+    // 頁首四欄：只在使用者勾「採用」時寫入對應欄位（僅完賽證明圖有這些資訊）
+    const h = isProof ? ocr.header : null;
     if (h) {
-      if (ocrUseHeader.place && h.place) {
+      if (hdr.place && h.place) {
         const matched = raceMatch
           ? (races ?? []).find((r) => r.id === raceMatch.id) ?? null
           : (races ?? []).find((r) => r.name === h.place);
@@ -733,7 +756,7 @@ export function ResultSubmitForm({
           setRaceName(h.place);
         }
       }
-      if (ocrUseHeader.division && h.divisionCode) {
+      if (hdr.division && h.divisionCode) {
         const dv = divisions.find((d) => d.code === h.divisionCode);
         /*
          * ISSUE-84：原本只 setDivision，沒有重建 athleteNames，
@@ -742,11 +765,11 @@ export function ResultSubmitForm({
          */
         if (dv) pickDivision(dv);
       }
-      if (ocrUseHeader.age && h.ageGroup) setAgeGroup(h.ageGroup);
-      if (ocrUseHeader.date && h.dateISO) setRaceDate(h.dateISO);
+      if (hdr.age && h.ageGroup) setAgeGroup(h.ageGroup);
+      if (hdr.date && h.dateISO) setRaceDate(h.dateISO);
     }
 
-    if (useRuns && ocr.runs.length > 0) {
+    if (takeRuns && ocr.runs.length > 0) {
       // 允許部分填寫：有幾段填幾段（後端只驗每段範圍與合計）
       setRunInput((prev) => {
         const next = { ...prev };
@@ -760,7 +783,7 @@ export function ResultSubmitForm({
       setRunOpen(true);
       setFieldErrors((prev) => ({ ...prev, run_splits: undefined }));
     }
-    if (useStations && Object.keys(ocr.stations).length > 0) {
+    if (takeStations && Object.keys(ocr.stations).length > 0) {
       setStationInput((prev) => {
         const next = { ...prev };
         for (const [code, secs] of Object.entries(ocr.stations)) {
@@ -854,10 +877,20 @@ export function ResultSubmitForm({
     return hits.sort((a, b) => b.name.length - a.name.length)[0];
   }
 
-  /** 按「自動辨識」：動態載入 tesseract（首次才下載約 6MB 資產） */
-  async function runOcrNow() {
-    if ((!selectedFile && !splitFile) || ocrPhase === "running") return;
+  /**
+   * 按「自動辨識」：動態載入 tesseract（首次才下載約 6MB 資產）。
+   *
+   * scope（2026-12-03）：兩張圖各自一顆按鈕——
+   *   "proof" → runOcr(selectedFile, null)，只辨完賽證明
+   *   "split" → runOcr(null, splitFile)，只辨項目時間截圖
+   * 只傳一張的原因：使用者要能單獨重辨某一張；兩張一起送時，
+   * 第二張的結果會把第一張的完賽時間／賽事欄位一起洗掉。
+   */
+  async function runOcrNow(scope: "proof" | "split" = "proof") {
+    const source = scope === "proof" ? selectedFile : splitFile;
+    if (!source || ocrPhase === "running") return;
     setOcrPhase("running");
+    setOcrScope(scope);
     setOcr(null);
     try {
       const mod = await import("@/lib/hyrox/ocr");
@@ -865,13 +898,17 @@ export function ResultSubmitForm({
         setOcrPhase("fail");
         return;
       }
-      let result = await mod.runOcr(selectedFile, splitFile);
+      const runOnce = () =>
+        scope === "proof"
+          ? mod.runOcr(selectedFile, null)
+          : mod.runOcr(null, splitFile);
+      let result = await runOnce();
       /*
        * worker 偶發失敗（實測 20 張裡有 1 張）→ 只重試一次；仍失敗就維持手動填。
        * 不做無限重試，避免使用者卡在「辨識中」。
        */
       if (result.status === "failed" && result.reason !== "no-simd") {
-        result = await mod.runOcr(selectedFile, splitFile);
+        result = await runOnce();
       }
       if (result.status === "failed") {
         setOcrPhase("fail");
@@ -882,21 +919,27 @@ export function ResultSubmitForm({
       /*
        * ISSUE-80：先拿地點去對後台賽事名單。命中就直接選該賽事（含 race_id），
        * 面板顯示「已對應賽事：…」；沒命中才留給使用者手動輸入。
+       * 只有完賽證明那顆才做——第二張圖（分段表）沒有賽事地點。
        */
-      const hit = matchRaceByPlace(result.header?.place ?? null, races);
-      setRaceMatch(hit ? { id: hit.id, name: hit.name } : null);
-      if (hit) {
-        setRaceId(hit.id);
-        setRaceName(hit.name);
-        if (hit.held_on && raceDate.trim() === "") setRaceDate(hit.held_on);
+      if (scope === "proof") {
+        const hit = matchRaceByPlace(result.header?.place ?? null, races);
+        setRaceMatch(hit ? { id: hit.id, name: hit.name } : null);
+        if (hit) {
+          setRaceId(hit.id);
+          setRaceName(hit.name);
+          if (hit.held_on && raceDate.trim() === "") setRaceDate(hit.held_on);
+        }
       }
-      setOcrUseFinish(result.finishSeconds !== null);
+      setOcrUseFinish(scope === "proof" && result.finishSeconds !== null);
       setOcrUseStations(Object.keys(result.stations).length > 0);
       setOcrUseRuns(result.runs.length > 0);
       setOcrPhase(result.status === "ok" ? "done" : "confirm");
-      // 交叉驗證通過就即時填入；needs-confirm 只填完賽時間，分段留給人工
-      if (result.status === "ok") applyOcrValues(true, true, true);
-      else if (result.finishSeconds !== null) applyOcrValues(true, false, false);
+      // 交叉驗證通過就即時填入；needs-confirm 只填完賽時間（分段留給人工）
+      if (result.status === "ok") {
+        applyOcrValues(scope === "proof", true, true, scope);
+      } else if (scope === "proof" && result.finishSeconds !== null) {
+        applyOcrValues(true, false, false, scope);
+      }
     } catch (e) {
       console.warn("[ocr] 失敗", e);
       setOcrPhase("fail");
@@ -930,6 +973,327 @@ export function ResultSubmitForm({
     setSplitFileName("");
     if (fileRef.current) fileRef.current.value = "";
     if (splitRef.current) splitRef.current.value = "";
+  }
+
+  /**
+   * OCR 結果面板（2026-12-03）：依 scope 分辨來源，兩個區塊各自渲染自己的面板。
+   *   proof → 完賽時間／賽事／類別／年齡組／日期＋分段
+   *   split → 只有分段（Avg Run／8 站／Roxzone／8 段跑步）
+   * 第二張圖沒有完賽時間與頁首四欄，所以 split 面板**不顯示**那幾列，
+   * 套用時也絕不寫入 finishSeconds／race／division／age。
+   */
+  function renderOcrPanel(scope: "proof" | "split") {
+    if (ocrScope !== scope || !ocr) return null;
+    if (ocrPhase !== "done" && ocrPhase !== "confirm") return null;
+    return (
+              <div className="slab border border-cobalt/30 bg-cobalt/[0.04] p-3">
+                <p className="text-xs leading-relaxed text-white/75">
+                  {ocrPhase === "done"
+                    ? scope === "proof"
+                      ? "已填入以下項目，請逐項確認：完賽時間／Avg Run／8 站／8 段跑步"
+                      : "已填入以下項目，請逐項確認：Avg Run／8 站／8 段跑步"
+                    : "需確認"}
+                </p>
+
+                <ul className="mt-2 space-y-2">
+                  {/* 完賽時間（只在真的偵測到時顯示，不留空殼） */}
+                  {scope === "proof" && ocr.finish !== null && (
+                  <li className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
+                    <span className="min-w-0 break-words text-xs text-white/70">
+                      完賽時間＝{ocr.finish ?? "—"}
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setOcrUseFinish((v) => !v)}
+                        aria-pressed={ocrUseFinish}
+                        className={`clip-slab min-h-9 border px-2.5 text-[11px] ${ocrUseFinish ? "border-cobalt bg-cobalt/20 text-white" : "border-white/20 text-white/60"}`}
+                      >
+                        採用
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          document.getElementById("finish-hh")?.focus();
+                        }}
+                        className="clip-slab min-h-9 border border-white/20 px-2.5 text-[11px] text-white/70"
+                      >
+                        修改
+                      </button>
+                    </span>
+                  </li>
+                  )}
+
+                  {/* Avg Run（只有偵測到才顯示） */}
+                  {ocr.avgRun !== null && (
+                  <li className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
+                    <span className="min-w-0 break-words text-xs text-white/70">
+                      Avg Run＝{ocr.avgRun !== null ? formatStationTime(ocr.avgRun) : "—"}
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          document.getElementById("station-splits-panel")?.scrollIntoView({ block: "center" });
+                        }}
+                        className="clip-slab min-h-9 border border-white/20 px-2.5 text-[11px] text-white/70"
+                      >
+                        修改
+                      </button>
+                    </span>
+                  </li>
+                  )}
+
+                  {/* 8 站（只有偵測到才顯示） */}
+                  {Object.keys(ocr.stations).length > 0 && (
+                  <li className="flex flex-wrap items-start justify-between gap-2 border-t border-white/10 pt-2">
+                    <span className="min-w-0 flex-1 break-words text-xs leading-relaxed text-white/70">
+                      8 站＝
+                      {Object.keys(ocr.stations).length === 0
+                        ? "—"
+                        : HYROX_STATIONS.filter((st) => ocr.stations[st.code] !== undefined)
+                            .map((st) => `${st.en} ${formatStationTime(ocr.stations[st.code])}`)
+                            .join("・")}
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      {ocr.checks.stations.state !== "unknown" && (
+                        <span
+                          className={`text-[10px] font-semibold ${ocr.checks.stations.state === "ok" ? "text-emerald-300" : "text-amber-300"}`}
+                        >
+                          {ocr.checks.stations.state === "ok"
+                            ? "可採用"
+                            : `需確認（尚差 ${Math.abs(ocr.checks.stations.diff ?? 0)} 秒）`}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setOcrUseStations((v) => !v)}
+                        aria-pressed={ocrUseStations}
+                        className={`clip-slab min-h-9 border px-2.5 text-[11px] ${ocrUseStations ? "border-cobalt bg-cobalt/20 text-white" : "border-white/20 text-white/60"}`}
+                      >
+                        採用
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStationOpen(true);
+                          document.getElementById("station-splits-panel")?.scrollIntoView({ block: "center" });
+                        }}
+                        className="clip-slab min-h-9 border border-white/20 px-2.5 text-[11px] text-white/70"
+                      >
+                        修改
+                      </button>
+                    </span>
+                  </li>
+                  )}
+
+                  {/* Roxzone（只在偵測到時顯示；與 ROXZONE 分項比對） */}
+                  {ocr.roxzone !== null && (
+                  <li className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
+                    <span className="min-w-0 break-words text-xs text-white/70">
+                      Roxzone＝{formatStationTime(ocr.roxzone)}
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      {ocr.checks.roxzone.state !== "unknown" && (
+                        <span
+                          className={`text-[10px] font-semibold ${ocr.checks.roxzone.state === "ok" ? "text-emerald-300" : "text-amber-300"}`}
+                        >
+                          {ocr.checks.roxzone.state === "ok"
+                            ? "可採用"
+                            : `需確認（尚差 ${Math.abs(ocr.checks.roxzone.diff ?? 0)} 秒）`}
+                        </span>
+                      )}
+                    </span>
+                  </li>
+                  )}
+
+                  {/* 頁首四欄預填（站主 2026-12-02 批准）：只預填＋需按套用 */}
+                  {scope === "proof" && ocr.header?.place && (
+                    <li className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
+                      <span className="min-w-0 break-words text-xs text-white/70">
+                        {raceMatch ? `已對應賽事：${raceMatch.name}` : `賽事名稱＝${ocr.header.place}`}
+                      </span>
+                      <span className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setOcrUseHeader((v) => ({ ...v, place: !v.place }))}
+                          aria-pressed={ocrUseHeader.place}
+                          className={`clip-slab min-h-9 border px-2.5 text-[11px] ${ocrUseHeader.place ? "border-cobalt bg-cobalt/20 text-white" : "border-white/20 text-white/60"}`}
+                        >
+                          採用
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => document.getElementById("race_name")?.focus()}
+                          className="clip-slab min-h-9 border border-white/20 px-2.5 text-[11px] text-white/70"
+                        >
+                          修改
+                        </button>
+                      </span>
+                    </li>
+                  )}
+
+                  {scope === "proof" && ocr.header?.divisionText && (
+                    <li className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
+                      <span className="min-w-0 break-words text-xs text-white/70">
+                        比賽類別＝{ocr.header.divisionText}
+                        {ocr.header.divisionCode ? "" : "（需確認）"}
+                      </span>
+                      <span className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setOcrUseHeader((v) => ({ ...v, division: !v.division }))}
+                          aria-pressed={ocrUseHeader.division}
+                          disabled={!ocr.header.divisionCode}
+                          className={`clip-slab min-h-9 border px-2.5 text-[11px] disabled:opacity-40 ${ocrUseHeader.division ? "border-cobalt bg-cobalt/20 text-white" : "border-white/20 text-white/60"}`}
+                        >
+                          採用
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => document.getElementById("division-" + (ocr.header?.divisionCode ?? ""))?.focus()}
+                          className="clip-slab min-h-9 border border-white/20 px-2.5 text-[11px] text-white/70"
+                        >
+                          修改
+                        </button>
+                      </span>
+                    </li>
+                  )}
+
+                  {scope === "proof" && ocr.header?.ageGroup && (
+                    <li className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
+                      <span className="min-w-0 break-words text-xs text-white/70">
+                        年齡組別＝{ocr.header.ageGroup}
+                      </span>
+                      <span className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setOcrUseHeader((v) => ({ ...v, age: !v.age }))}
+                          aria-pressed={ocrUseHeader.age}
+                          className={`clip-slab min-h-9 border px-2.5 text-[11px] ${ocrUseHeader.age ? "border-cobalt bg-cobalt/20 text-white" : "border-white/20 text-white/60"}`}
+                        >
+                          採用
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => document.getElementById("age_group")?.focus()}
+                          className="clip-slab min-h-9 border border-white/20 px-2.5 text-[11px] text-white/70"
+                        >
+                          修改
+                        </button>
+                      </span>
+                    </li>
+                  )}
+
+                  {scope === "proof" && ocr.header?.dateISO && (
+                    <li className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
+                      <span className="min-w-0 break-words text-xs text-white/70">
+                        比賽日期＝{ocr.header.dateISO}
+                      </span>
+                      <span className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setOcrUseHeader((v) => ({ ...v, date: !v.date }))}
+                          aria-pressed={ocrUseHeader.date}
+                          className={`clip-slab min-h-9 border px-2.5 text-[11px] ${ocrUseHeader.date ? "border-cobalt bg-cobalt/20 text-white" : "border-white/20 text-white/60"}`}
+                        >
+                          採用
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => document.getElementById("race_date")?.focus()}
+                          className="clip-slab min-h-9 border border-white/20 px-2.5 text-[11px] text-white/70"
+                        >
+                          修改
+                        </button>
+                      </span>
+                    </li>
+                  )}
+
+                  {/* 8 段跑步（只有偵測到才顯示） */}
+                  {ocr.runs.length > 0 && (
+                  <li className="flex flex-wrap items-start justify-between gap-2 border-t border-white/10 pt-2">
+                    <span className="min-w-0 flex-1 break-words text-xs leading-relaxed text-white/70">
+                      8 段跑步＝
+                      {ocr.runs.length === 0
+                        ? "—"
+                        : ocr.runs
+                            .map(
+                              (v, i) =>
+                                `${RUN_SPLIT_LABELS[RUN_SPLIT_CODES[i]]?.en ?? `Run ${i + 1}`} ${formatRunTime(v)}`
+                            )
+                            .join("・")}
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      {ocr.checks.runs.state !== "unknown" && (
+                        <span
+                          className={`text-[10px] font-semibold ${ocr.checks.runs.state === "ok" ? "text-emerald-300" : "text-amber-300"}`}
+                        >
+                          {ocr.checks.runs.state === "ok"
+                            ? "可採用"
+                            : `需確認（尚差 ${Math.abs(ocr.checks.runs.diff ?? 0)} 秒）`}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setOcrUseRuns((v) => !v)}
+                        aria-pressed={ocrUseRuns}
+                        className={`clip-slab min-h-9 border px-2.5 text-[11px] ${ocrUseRuns ? "border-cobalt bg-cobalt/20 text-white" : "border-white/20 text-white/60"}`}
+                      >
+                        採用
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRunOpen(true);
+                          document.getElementById("run-splits-panel")?.scrollIntoView({ block: "center" });
+                        }}
+                        className="clip-slab min-h-9 border border-white/20 px-2.5 text-[11px] text-white/70"
+                      >
+                        修改
+                      </button>
+                    </span>
+                  </li>
+                  )}
+                </ul>
+
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      applyOcrValues(scope === "proof" && ocrUseFinish, ocrUseStations, ocrUseRuns, scope)
+                    }
+                    className="clip-slab inline-flex min-h-10 items-center border border-cobalt/55 bg-cobalt/15 px-3 text-xs font-semibold text-white/85"
+                  >
+                    套用
+                  </button>
+                  {/* 全部採用：忽略逐項開關，把這張圖能給的欄位一次寫入。
+                      split 時不會碰到完賽時間／賽事／類別／年齡組。 */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOcrUseFinish(scope === "proof");
+                      setOcrUseStations(true);
+                      setOcrUseRuns(true);
+                      if (scope === "proof") {
+                        setOcrUseHeader({ place: true, division: true, age: true, date: true });
+                      }
+                      applyOcrValues(scope === "proof", true, true, scope, true);
+                    }}
+                    className="clip-slab inline-flex min-h-10 items-center border border-cobalt/55 bg-cobalt/15 px-3 text-xs font-semibold text-white/85"
+                  >
+                    全部採用
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void runOcrNow(scope)}
+                    className="clip-slab inline-flex min-h-10 items-center border border-white/20 px-3 text-xs text-white/70"
+                  >
+                    重新辨識
+                  </button>
+                </div>
+              </div>
+    );
   }
 
   const soloDivisions = divisions.filter((d) => d.team_size === 1);
@@ -1681,325 +2045,38 @@ export function ResultSubmitForm({
         </div>
 
 
-        {/* ===== OCR 自動辨識（2026-12-01）：次要按鈕 + 小面板 =====
+        {/* ===== OCR 自動辨識：完賽證明（2026-12-01／2026-12-03 拆成兩顆按鈕） =====
             圖片完全不外傳：tesseract.js 在瀏覽器內用 WASM 跑，
-            資產自架在 /public/tesseract。按鈕只在「已選圖」後出現。 */}
-        {/* ISSUE-90：原本只在「完賽證明」已選時才出現辨識按鈕，
-            只上傳「項目時間截圖」的人完全看不到這個功能。
-            現在任一張圖已選就顯示；runOcrNow 內部已支援只傳第二張。 */}
-        {(selectedFile || splitFile) && (
-          <div className="space-y-3">
+            資產自架在 /public/tesseract。按鈕只在「已選完賽證明」後出現；
+            這顆只送第一張（runOcr(selectedFile, null)），不會碰到項目時間截圖。 */}
+        {selectedFile && (
+          <div className="mt-3 space-y-3">
             <button
               type="button"
-              onClick={() => void runOcrNow()}
+              onClick={() => void runOcrNow("proof")}
               disabled={ocrPhase === "running"}
+              aria-label="自動辨識完賽證明截圖：完賽時間、賽事、類別、年齡組與分段"
               className="clip-slab inline-flex min-h-11 items-center gap-2 border border-cobalt/45 bg-cobalt/[0.06] px-4 text-sm font-semibold text-white/85 transition hover:border-cobalt hover:bg-cobalt/15 disabled:opacity-60"
             >
-              {ocrPhase === "running" ? <Loader2 size={15} className="animate-spin" /> : null}
-              自動辨識（完賽時間與分段）
+              {ocrPhase === "running" && ocrScope === "proof" ? (
+                <Loader2 size={15} className="animate-spin" />
+              ) : null}
+              自動辨識（完賽時間）
             </button>
 
-            {ocrPhase === "running" && (
+            {ocrPhase === "running" && ocrScope === "proof" && (
               <p className="text-xs text-white/60">
                 辨識中…（首次需下載約 6MB，之後會快取）
               </p>
             )}
 
-            {ocrPhase === "fail" && (
+            {ocrPhase === "fail" && ocrScope === "proof" && (
               <p className="text-xs text-white/60">無法辨識，請手動填寫</p>
             )}
 
-            {(ocrPhase === "done" || ocrPhase === "confirm") && ocr && (
-              <div className="slab border border-cobalt/30 bg-cobalt/[0.04] p-3">
-                <p className="text-xs leading-relaxed text-white/75">
-                  {ocrPhase === "done"
-                    ? "已填入以下項目，請逐項確認：完賽時間／Avg Run／8 站／8 段跑步"
-                    : "需確認"}
-                </p>
-
-                <ul className="mt-2 space-y-2">
-                  {/* 完賽時間（只在真的偵測到時顯示，不留空殼） */}
-                  {ocr.finish !== null && (
-                  <li className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
-                    <span className="min-w-0 break-words text-xs text-white/70">
-                      完賽時間＝{ocr.finish ?? "—"}
-                    </span>
-                    <span className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setOcrUseFinish((v) => !v)}
-                        aria-pressed={ocrUseFinish}
-                        className={`clip-slab min-h-9 border px-2.5 text-[11px] ${ocrUseFinish ? "border-cobalt bg-cobalt/20 text-white" : "border-white/20 text-white/60"}`}
-                      >
-                        採用
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          document.getElementById("finish-hh")?.focus();
-                        }}
-                        className="clip-slab min-h-9 border border-white/20 px-2.5 text-[11px] text-white/70"
-                      >
-                        修改
-                      </button>
-                    </span>
-                  </li>
-                  )}
-
-                  {/* Avg Run（只有偵測到才顯示） */}
-                  {ocr.avgRun !== null && (
-                  <li className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
-                    <span className="min-w-0 break-words text-xs text-white/70">
-                      Avg Run＝{ocr.avgRun !== null ? formatStationTime(ocr.avgRun) : "—"}
-                    </span>
-                    <span className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          document.getElementById("station-splits-panel")?.scrollIntoView({ block: "center" });
-                        }}
-                        className="clip-slab min-h-9 border border-white/20 px-2.5 text-[11px] text-white/70"
-                      >
-                        修改
-                      </button>
-                    </span>
-                  </li>
-                  )}
-
-                  {/* 8 站（只有偵測到才顯示） */}
-                  {Object.keys(ocr.stations).length > 0 && (
-                  <li className="flex flex-wrap items-start justify-between gap-2 border-t border-white/10 pt-2">
-                    <span className="min-w-0 flex-1 break-words text-xs leading-relaxed text-white/70">
-                      8 站＝
-                      {Object.keys(ocr.stations).length === 0
-                        ? "—"
-                        : HYROX_STATIONS.filter((st) => ocr.stations[st.code] !== undefined)
-                            .map((st) => `${st.en} ${formatStationTime(ocr.stations[st.code])}`)
-                            .join("・")}
-                    </span>
-                    <span className="flex items-center gap-1.5">
-                      {ocr.checks.stations.state !== "unknown" && (
-                        <span
-                          className={`text-[10px] font-semibold ${ocr.checks.stations.state === "ok" ? "text-emerald-300" : "text-amber-300"}`}
-                        >
-                          {ocr.checks.stations.state === "ok"
-                            ? "可採用"
-                            : `需確認（尚差 ${Math.abs(ocr.checks.stations.diff ?? 0)} 秒）`}
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setOcrUseStations((v) => !v)}
-                        aria-pressed={ocrUseStations}
-                        className={`clip-slab min-h-9 border px-2.5 text-[11px] ${ocrUseStations ? "border-cobalt bg-cobalt/20 text-white" : "border-white/20 text-white/60"}`}
-                      >
-                        採用
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setStationOpen(true);
-                          document.getElementById("station-splits-panel")?.scrollIntoView({ block: "center" });
-                        }}
-                        className="clip-slab min-h-9 border border-white/20 px-2.5 text-[11px] text-white/70"
-                      >
-                        修改
-                      </button>
-                    </span>
-                  </li>
-                  )}
-
-                  {/* Roxzone（只在偵測到時顯示；與 ROXZONE 分項比對） */}
-                  {ocr.roxzone !== null && (
-                  <li className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
-                    <span className="min-w-0 break-words text-xs text-white/70">
-                      Roxzone＝{formatStationTime(ocr.roxzone)}
-                    </span>
-                    <span className="flex items-center gap-1.5">
-                      {ocr.checks.roxzone.state !== "unknown" && (
-                        <span
-                          className={`text-[10px] font-semibold ${ocr.checks.roxzone.state === "ok" ? "text-emerald-300" : "text-amber-300"}`}
-                        >
-                          {ocr.checks.roxzone.state === "ok"
-                            ? "可採用"
-                            : `需確認（尚差 ${Math.abs(ocr.checks.roxzone.diff ?? 0)} 秒）`}
-                        </span>
-                      )}
-                    </span>
-                  </li>
-                  )}
-
-                  {/* 頁首四欄預填（站主 2026-12-02 批准）：只預填＋需按套用 */}
-                  {ocr.header?.place && (
-                    <li className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
-                      <span className="min-w-0 break-words text-xs text-white/70">
-                        {raceMatch ? `已對應賽事：${raceMatch.name}` : `賽事名稱＝${ocr.header.place}`}
-                      </span>
-                      <span className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setOcrUseHeader((v) => ({ ...v, place: !v.place }))}
-                          aria-pressed={ocrUseHeader.place}
-                          className={`clip-slab min-h-9 border px-2.5 text-[11px] ${ocrUseHeader.place ? "border-cobalt bg-cobalt/20 text-white" : "border-white/20 text-white/60"}`}
-                        >
-                          採用
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => document.getElementById("race_name")?.focus()}
-                          className="clip-slab min-h-9 border border-white/20 px-2.5 text-[11px] text-white/70"
-                        >
-                          修改
-                        </button>
-                      </span>
-                    </li>
-                  )}
-
-                  {ocr.header?.divisionText && (
-                    <li className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
-                      <span className="min-w-0 break-words text-xs text-white/70">
-                        比賽類別＝{ocr.header.divisionText}
-                        {ocr.header.divisionCode ? "" : "（需確認）"}
-                      </span>
-                      <span className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setOcrUseHeader((v) => ({ ...v, division: !v.division }))}
-                          aria-pressed={ocrUseHeader.division}
-                          disabled={!ocr.header.divisionCode}
-                          className={`clip-slab min-h-9 border px-2.5 text-[11px] disabled:opacity-40 ${ocrUseHeader.division ? "border-cobalt bg-cobalt/20 text-white" : "border-white/20 text-white/60"}`}
-                        >
-                          採用
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => document.getElementById("division-" + (ocr.header?.divisionCode ?? ""))?.focus()}
-                          className="clip-slab min-h-9 border border-white/20 px-2.5 text-[11px] text-white/70"
-                        >
-                          修改
-                        </button>
-                      </span>
-                    </li>
-                  )}
-
-                  {ocr.header?.ageGroup && (
-                    <li className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
-                      <span className="min-w-0 break-words text-xs text-white/70">
-                        年齡組別＝{ocr.header.ageGroup}
-                      </span>
-                      <span className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setOcrUseHeader((v) => ({ ...v, age: !v.age }))}
-                          aria-pressed={ocrUseHeader.age}
-                          className={`clip-slab min-h-9 border px-2.5 text-[11px] ${ocrUseHeader.age ? "border-cobalt bg-cobalt/20 text-white" : "border-white/20 text-white/60"}`}
-                        >
-                          採用
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => document.getElementById("age_group")?.focus()}
-                          className="clip-slab min-h-9 border border-white/20 px-2.5 text-[11px] text-white/70"
-                        >
-                          修改
-                        </button>
-                      </span>
-                    </li>
-                  )}
-
-                  {ocr.header?.dateISO && (
-                    <li className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
-                      <span className="min-w-0 break-words text-xs text-white/70">
-                        比賽日期＝{ocr.header.dateISO}
-                      </span>
-                      <span className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setOcrUseHeader((v) => ({ ...v, date: !v.date }))}
-                          aria-pressed={ocrUseHeader.date}
-                          className={`clip-slab min-h-9 border px-2.5 text-[11px] ${ocrUseHeader.date ? "border-cobalt bg-cobalt/20 text-white" : "border-white/20 text-white/60"}`}
-                        >
-                          採用
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => document.getElementById("race_date")?.focus()}
-                          className="clip-slab min-h-9 border border-white/20 px-2.5 text-[11px] text-white/70"
-                        >
-                          修改
-                        </button>
-                      </span>
-                    </li>
-                  )}
-
-                  {/* 8 段跑步（只有偵測到才顯示） */}
-                  {ocr.runs.length > 0 && (
-                  <li className="flex flex-wrap items-start justify-between gap-2 border-t border-white/10 pt-2">
-                    <span className="min-w-0 flex-1 break-words text-xs leading-relaxed text-white/70">
-                      8 段跑步＝
-                      {ocr.runs.length === 0
-                        ? "—"
-                        : ocr.runs
-                            .map(
-                              (v, i) =>
-                                `${RUN_SPLIT_LABELS[RUN_SPLIT_CODES[i]]?.en ?? `Run ${i + 1}`} ${formatRunTime(v)}`
-                            )
-                            .join("・")}
-                    </span>
-                    <span className="flex items-center gap-1.5">
-                      {ocr.checks.runs.state !== "unknown" && (
-                        <span
-                          className={`text-[10px] font-semibold ${ocr.checks.runs.state === "ok" ? "text-emerald-300" : "text-amber-300"}`}
-                        >
-                          {ocr.checks.runs.state === "ok"
-                            ? "可採用"
-                            : `需確認（尚差 ${Math.abs(ocr.checks.runs.diff ?? 0)} 秒）`}
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setOcrUseRuns((v) => !v)}
-                        aria-pressed={ocrUseRuns}
-                        className={`clip-slab min-h-9 border px-2.5 text-[11px] ${ocrUseRuns ? "border-cobalt bg-cobalt/20 text-white" : "border-white/20 text-white/60"}`}
-                      >
-                        採用
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRunOpen(true);
-                          document.getElementById("run-splits-panel")?.scrollIntoView({ block: "center" });
-                        }}
-                        className="clip-slab min-h-9 border border-white/20 px-2.5 text-[11px] text-white/70"
-                      >
-                        修改
-                      </button>
-                    </span>
-                  </li>
-                  )}
-                </ul>
-
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => applyOcrValues(ocrUseFinish, ocrUseStations, ocrUseRuns)}
-                    className="clip-slab inline-flex min-h-10 items-center border border-cobalt/55 bg-cobalt/15 px-3 text-xs font-semibold text-white/85"
-                  >
-                    套用
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void runOcrNow()}
-                    className="clip-slab inline-flex min-h-10 items-center border border-white/20 px-3 text-xs text-white/70"
-                  >
-                    重新辨識
-                  </button>
-                </div>
-              </div>
-            )}
+            {renderOcrPanel("proof")}
           </div>
         )}
-
 
         {/* 第二張圖：項目時間截圖（選填，2026-12-01 A2）
             與完賽證明同一個上傳器、同一個私有桶；用途是讓管理員核對分段原圖，
@@ -2067,6 +2144,38 @@ export function ResultSubmitForm({
               <span className="text-xs text-white/60">{UPLOAD_LIMIT_HINT}</span>
             </button>
           )}
+          {/* ===== OCR 自動辨識：項目時間截圖（2026-12-03 新增） =====
+              只送第二張（runOcr(null, splitFile)）：只寫分段相關欄位，
+              不會覆寫完賽證明那顆辨識到的完賽時間／賽事／類別／年齡組。 */}
+          {splitFile && (
+            <div className="mt-3 space-y-3">
+              <button
+                type="button"
+                onClick={() => void runOcrNow("split")}
+                disabled={ocrPhase === "running"}
+                aria-label="自動辨識項目時間截圖：均速、8 站分段、Roxzone 與 8 段跑步"
+                className="clip-slab inline-flex min-h-11 items-center gap-2 border border-cobalt/45 bg-cobalt/[0.06] px-4 text-sm font-semibold text-white/85 transition hover:border-cobalt hover:bg-cobalt/15 disabled:opacity-60"
+              >
+                {ocrPhase === "running" && ocrScope === "split" ? (
+                  <Loader2 size={15} className="animate-spin" />
+                ) : null}
+                自動辨識（項目時間與分段）
+              </button>
+
+              {ocrPhase === "running" && ocrScope === "split" && (
+                <p className="text-xs text-white/60">
+                  辨識中…（首次需下載約 6MB，之後會快取）
+                </p>
+              )}
+
+              {ocrPhase === "fail" && ocrScope === "split" && (
+                <p className="text-xs text-white/60">無法辨識，請手動填寫</p>
+              )}
+
+              {renderOcrPanel("split")}
+            </div>
+          )}
+
         </div>
 
       {/* 隊伍＋隊友（team_size>1 才渲染）：站主指定搬到 06 截圖區塊內、
