@@ -6,9 +6,10 @@
  * Owner：方砚（需求 2 前端）。對齊主理人 20261128 工單：
  *  - 文案凍結：本檔只出現「裁剪圖片」「拖曳選取範圍；系統會同時輸出電腦與手機兩個尺寸」
  *    「完成裁剪」「取消」四條；另加 aria-label（不算可見文案）。
- *  - 操作模型：多個固定框 **共用同一個中心點與同一個縮放值**
- *    （不是兩個獨立裁切框）——管理員拖一次就看到所有尺寸的真實結果。
- *  - 輸出：dual → 1600×900 ＋ 1200×900；square → 1200×1200；jpeg q0.9
+ *  - 操作模型：**每個框各自一份中心點與縮放值**（2026-12-03 ISSUE-28 改）。
+ *    21:9 與 4:3 需要的取景本來就不同，共用一組 view 會讓其中一個框永遠取不到想要的範圍，
+ *    而且當某軸「已填滿」時拖曳沒有反應、使用者會以為壞掉。現在各拖各的、各縮各的。
+ *  - 輸出：dual → 1680×720 ＋ 1200×900；square → 1200×1200；jpeg q0.9
  *    （原圖有透明通道改 png）。
  *
  * 【為什麼預覽不用 object-fit: cover + transform，而用「絕對定位＋百分比尺寸」】
@@ -25,21 +26,23 @@
  *   左 = frameW/2 − cx × 圖片寬     上 = frameH/2 − cy × 圖片高
  *
  * 預覽把 frameW/frameH 換成百分比（width: 100×zoom×relW %、left: 50 − cx×該值 %），
- * canvas 直接用目標像素（1600/900 等）。兩者是同一條式子的等比例縮放，
+ * canvas 直接用目標像素（1680/720 等）。兩者是同一條式子的等比例縮放，
  * 所以「看到的就是輸出的」。物件定位（left/top 百分比）在 x 軸以框寬為基準、
  * y 軸以框高為基準，正好對應上面分開算的圖片寬／高。
  *
- * 【共用的中心點要對「每一個框」都成立】
- * 各框的 relW/relH 不同 → 可平移範圍不同。取所有框裡最嚴的那一組界線：
- *   cx ∈ [ max(halfW), 1 − max(halfW) ]，halfW = 1 / (2 × zoom × relW)
- * 這樣任何一個框都不會露出空白邊（cover 語意）。
+ * 【可平移範圍只看「自己那個框」】
+ * 每個框的 relW/relH 不同 → 可平移範圍不同，所以夾取也用該框自己的界線：
+ *   cx ∈ [ halfW, 1 − halfW ]，halfW = 1 / (2 × zoom × relW)
+ * 當 zoom = 1 且 relW = 1（例如 21:9 的框裝 16:9 的圖）時 halfW = 0.5，
+ * 該軸「完全沒有可移動空間」——這不是 bug，是 cover 語意的必然結果。
+ * 這種軸會給回饋：游標變成 not-allowed、框下顯示一行提示（放大後就能動）。
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { AdminModal } from "@/components/admin/ui";
 
-/** "dual"：16:9＋4:3 兩張；"square"：1:1 一張（Logo 用） */
+/** "dual"：21:9＋4:3 兩張；"square"：1:1 一張（Logo 用） */
 export type ImageCropMode = "dual" | "square";
 
 /** 裁剪結果；desktop 一律有值，mobile 只有 dual 才有 */
@@ -55,6 +58,8 @@ interface FrameSpec {
   h: number;
   /** 讀屏用；不是可見文案 */
   label: string;
+  /** 讀屏用短名（滑桿 aria-label）；不是可見文案 */
+  short: string;
 }
 
 const DUAL_FRAMES: readonly FrameSpec[] = [
@@ -63,20 +68,39 @@ const DUAL_FRAMES: readonly FrameSpec[] = [
    * 裁切框同步改成 21:9，站主在後台框到的範圍＝前台實際看到的範圍。
    * 舊圖仍是 16:9，前台會被上下再裁一點，重新上傳／重裁一次即可對齊。
    */
-  { key: "desktop", w: 1680, h: 720, label: "電腦版 21:9 選取範圍" },
-  { key: "mobile", w: 1200, h: 900, label: "手機版 4:3 選取範圍" },
+  { key: "desktop", w: 1680, h: 720, label: "電腦版 21:9 選取範圍", short: "電腦版" },
+  { key: "mobile", w: 1200, h: 900, label: "手機版 4:3 選取範圍", short: "手機版" },
 ];
 
 const SQUARE_FRAMES: readonly FrameSpec[] = [
-  { key: "square", w: 1200, h: 1200, label: "1:1 選取範圍" },
+  { key: "square", w: 1200, h: 1200, label: "1:1 選取範圍", short: "1:1" },
 ];
 
 /** 縮放範圍：1×（剛好填滿）～3× */
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 3;
 
+/** 浮點容差：可用位移小於這個值就當成「該軸已填滿」 */
+const EPS = 1e-6;
+
 /** 圖片讀取／輸出失敗時的提示。刻意沿用 AssetUploader 既有的同一句，不新增文案。 */
 const CROP_FAILED = "上傳失敗，請稍後再試。";
+
+/** 單一裁切框的視角：cx/cy = 圖片中心（normalized 0–1）、zoom = 相對 cover 的倍率 */
+interface View {
+  cx: number;
+  cy: number;
+  zoom: number;
+}
+
+const INITIAL_VIEW: View = { cx: 0.5, cy: 0.5, zoom: MIN_ZOOM };
+
+/** 每個框一份初始視角（各自 zoom = 1、置中） */
+function initialViews(frames: readonly FrameSpec[]): Record<string, View> {
+  const out: Record<string, View> = {};
+  for (const frame of frames) out[frame.key] = { ...INITIAL_VIEW };
+  return out;
+}
 
 /** 圖片與框的相對倍率（見檔頭公式） */
 function coverRatio(
@@ -92,21 +116,21 @@ function coverRatio(
     : { relW: 1, relH: arFrame / arImg };
 }
 
-/** 所有框共同允許的中心點範圍（取最嚴的一組） */
-function centerBounds(
-  frames: readonly FrameSpec[],
+/**
+ * 該框在該 zoom 下的「半個可平移範圍」。
+ * halfW = 0.5 表示 cx 被鎖死在 0.5（該軸已填滿、無法左右移動）。
+ */
+function frameHalf(
+  frame: FrameSpec,
   imgW: number,
   imgH: number,
   zoom: number
 ): { halfW: number; halfH: number } {
-  let halfW = 0;
-  let halfH = 0;
-  for (const f of frames) {
-    const { relW, relH } = coverRatio(imgW, imgH, f.w, f.h);
-    halfW = Math.max(halfW, 1 / (2 * zoom * relW));
-    halfH = Math.max(halfH, 1 / (2 * zoom * relH));
-  }
-  return { halfW, halfH };
+  const { relW, relH } = coverRatio(imgW, imgH, frame.w, frame.h);
+  return {
+    halfW: 1 / (2 * zoom * relW),
+    halfH: 1 / (2 * zoom * relH),
+  };
 }
 
 function clamp(n: number, min: number, max: number): number {
@@ -252,8 +276,40 @@ export function ImageCropDialog({
     };
   }, [src]);
 
-  /** 共用視角：cx/cy = 圖片中心（normalized 0–1）、zoom = 相對 cover 的倍率 */
-  const [view, setView] = useState({ cx: 0.5, cy: 0.5, zoom: MIN_ZOOM });
+  /**
+   * 每個框各自一份視角（ISSUE-28）。key 為 frame.key：
+   * dual → { desktop, mobile }；square → { square }。
+   */
+  const [views, setViews] = useState<Record<string, View>>(() =>
+    initialViews(frames)
+  );
+
+  const viewOf = useCallback(
+    (frame: FrameSpec): View => views[frame.key] ?? INITIAL_VIEW,
+    [views]
+  );
+
+  /** 只改「這一個框」的視角，並用該框自己的界線夾取（不影響另一個框） */
+  const setFrameView = useCallback(
+    (frame: FrameSpec, next: View) => {
+      const zoom = clamp(next.zoom, MIN_ZOOM, MAX_ZOOM);
+      let cx = next.cx;
+      let cy = next.cy;
+      if (meta) {
+        const { halfW, halfH } = frameHalf(frame, meta.w, meta.h, zoom);
+        cx = clamp(next.cx, halfW, 1 - halfW);
+        cy = clamp(next.cy, halfH, 1 - halfH);
+      }
+      setViews((prev) => {
+        const current = prev[frame.key] ?? INITIAL_VIEW;
+        if (current.cx === cx && current.cy === cy && current.zoom === zoom) {
+          return prev;
+        }
+        return { ...prev, [frame.key]: { cx, cy, zoom } };
+      });
+    },
+    [meta]
+  );
 
   /**
    * 圖片解碼完成、按鈕可按時把焦點放到「完成裁剪」。
@@ -265,26 +321,10 @@ export function ImageCropDialog({
     if (meta) confirmRef.current?.focus();
   }, [meta]);
 
-  const applyView = useCallback(
-    (next: { cx: number; cy: number; zoom: number }) => {
-      const zoom = clamp(next.zoom, MIN_ZOOM, MAX_ZOOM);
-      if (!meta) {
-        setView({ cx: 0.5, cy: 0.5, zoom });
-        return;
-      }
-      const { halfW, halfH } = centerBounds(frames, meta.w, meta.h, zoom);
-      setView({
-        cx: clamp(next.cx, halfW, 1 - halfW),
-        cy: clamp(next.cy, halfH, 1 - halfH),
-        zoom,
-      });
-    },
-    [frames, meta]
-  );
-
-  /* ---------------- 拖曳平移（任一框內拖＝兩個框同步） ---------------- */
+  /* ---------------- 拖曳平移（只動被拖的那個框） ---------------- */
   const dragRef = useRef<{
     pointerId: number;
+    key: string;
     startX: number;
     startY: number;
     cx: number;
@@ -294,6 +334,15 @@ export function ImageCropDialog({
     boxH: number;
     relW: number;
     relH: number;
+    /** 該軸是否已填滿（移動不會有任何效果） */
+    lockX: boolean;
+    lockY: boolean;
+  } | null>(null);
+
+  /** 拖曳當下的「無效方向」回饋：哪個框、哪一軸（null＝目前拖的方向有效） */
+  const [blocked, setBlocked] = useState<{
+    key: string;
+    axis: "x" | "y";
   } | null>(null);
 
   function onPointerDown(
@@ -304,8 +353,10 @@ export function ImageCropDialog({
     const rect = event.currentTarget.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
     const { relW, relH } = coverRatio(meta.w, meta.h, frame.w, frame.h);
+    const view = viewOf(frame);
     dragRef.current = {
       pointerId: event.pointerId,
+      key: frame.key,
       startX: event.clientX,
       startY: event.clientY,
       cx: view.cx,
@@ -315,19 +366,47 @@ export function ImageCropDialog({
       boxH: rect.height,
       relW,
       relH,
+      lockX: 1 - 1 / (view.zoom * relW) <= EPS,
+      lockY: 1 - 1 / (view.zoom * relH) <= EPS,
     };
+    setBlocked(null);
     event.currentTarget.setPointerCapture(event.pointerId);
   }
 
   function onPointerMove(event: React.PointerEvent<HTMLDivElement>) {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    // 圖片在這個框內的實際像素尺寸（與預覽同一條式子：frameW × zoom × relW）
+
+    const dx = event.clientX - drag.startX;
+    const dy = event.clientY - drag.startY;
+
+    // 回饋：主要拖曳方向剛好落在「已填滿」的軸 → 游標改成 not-allowed，
+    // 讓使用者知道「不是壞了，是這個比例沒有空間」，而不是默默沒反應。
+    let axis: "x" | "y" | null = null;
+    if (drag.lockX && drag.lockY) {
+      axis = Math.abs(dx) >= Math.abs(dy) ? "x" : "y";
+    } else if (drag.lockX && Math.abs(dx) > Math.abs(dy)) {
+      axis = "x";
+    } else if (drag.lockY && Math.abs(dy) > Math.abs(dx)) {
+      axis = "y";
+    }
+    setBlocked((prev) => {
+      const nextBlocked = axis ? { key: drag.key, axis } : null;
+      if (!prev && !nextBlocked) return prev;
+      if (prev && nextBlocked && prev.key === nextBlocked.key && prev.axis === nextBlocked.axis) {
+        return prev;
+      }
+      return nextBlocked;
+    });
+
+    const frame = frames.find((f) => f.key === drag.key);
+    if (!frame) return;
+    // 圖片在「這個框」內的實際像素尺寸（與預覽同一條式子：boxW × zoom × relW）
     const dw = drag.boxW * drag.zoom * drag.relW;
     const dh = drag.boxH * drag.zoom * drag.relH;
-    applyView({
-      cx: drag.cx - (event.clientX - drag.startX) / dw,
-      cy: drag.cy - (event.clientY - drag.startY) / dh,
+    setFrameView(frame, {
+      cx: drag.cx - dx / dw,
+      cy: drag.cy - dy / dh,
       zoom: drag.zoom,
     });
   }
@@ -336,21 +415,22 @@ export function ImageCropDialog({
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     dragRef.current = null;
+    setBlocked(null);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
   }
 
   /** 鍵盤也能平移：拖曳的替代操作（焦點在框上按方向鍵，Shift ＝大步） */
-  function onKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+  function onKeyDown(event: React.KeyboardEvent<HTMLDivElement>, frame: FrameSpec) {
     if (!meta) return;
     const step = event.shiftKey ? 0.05 : 0.01;
     const dx = event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0;
     const dy = event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0;
     if (dx === 0 && dy === 0) return;
     event.preventDefault();
-    // 步長以「圖片自身的寬／高比例」計，所以兩個框按同一鍵的相對位移一致
-    applyView({ cx: view.cx + dx, cy: view.cy + dy, zoom: view.zoom });
+    const view = viewOf(frame);
+    setFrameView(frame, { cx: view.cx + dx, cy: view.cy + dy, zoom: view.zoom });
   }
 
   /* ---------------- 完成裁剪：輸出 File 交給呼叫端上傳 ---------------- */
@@ -366,7 +446,15 @@ export function ImageCropDialog({
 
       const outputs: File[] = [];
       for (const frame of frames) {
-        const canvas = renderFrame(img, frame, view.cx, view.cy, view.zoom, !meta.alpha);
+        const view = viewOf(frame);
+        const canvas = renderFrame(
+          img,
+          frame,
+          view.cx,
+          view.cy,
+          view.zoom,
+          !meta.alpha
+        );
         const out = await canvasToFile(
           canvas,
           mime,
@@ -386,11 +474,25 @@ export function ImageCropDialog({
 
   /* ---------------- 預覽框 ---------------- */
   function renderBox(frame: FrameSpec) {
+    const view = viewOf(frame);
     const rel = meta
       ? coverRatio(meta.w, meta.h, frame.w, frame.h)
       : { relW: 1, relH: 1 };
     const widthPct = 100 * view.zoom * rel.relW;
     const heightPct = 100 * view.zoom * rel.relH;
+
+    const half = meta
+      ? frameHalf(frame, meta.w, meta.h, view.zoom)
+      : { halfW: 0.5, halfH: 0.5 };
+    const lockX = 1 - 2 * half.halfW <= EPS;
+    const lockY = 1 - 2 * half.halfH <= EPS;
+    const blockedHere = blocked?.key === frame.key;
+
+    const cursorClass = blockedHere
+      ? "cursor-not-allowed active:cursor-not-allowed"
+      : lockX && lockY
+        ? "cursor-not-allowed active:cursor-not-allowed"
+        : "cursor-grab active:cursor-grabbing";
 
     return (
       <div key={frame.key} className="min-w-0">
@@ -399,12 +501,12 @@ export function ImageCropDialog({
           tabIndex={0}
           aria-label={frame.label}
           style={{ aspectRatio: `${frame.w} / ${frame.h}`, touchAction: "none" }}
-          className="relative w-full cursor-grab overflow-hidden rounded-lg border border-ink-line bg-black/60 active:cursor-grabbing"
+          className={`relative w-full overflow-hidden rounded-lg border border-ink-line bg-black/60 ${cursorClass}`}
           onPointerDown={(event) => onPointerDown(event, frame)}
           onPointerMove={onPointerMove}
           onPointerUp={endDrag}
           onPointerCancel={endDrag}
-          onKeyDown={onKeyDown}
+          onKeyDown={(event) => onKeyDown(event, frame)}
         >
           {meta ? (
             /* eslint-disable-next-line @next/next/no-img-element */
@@ -430,6 +532,32 @@ export function ImageCropDialog({
             </div>
           )}
         </div>
+
+        {/* 該軸已填滿時的說明：拖了沒反應不是壞掉，是這個比例沒有空間 */}
+        {meta && (lockX || lockY) && (
+          <p className="mt-1 text-[11px] leading-snug text-white/45">
+            {lockX && lockY
+              ? "此比例下已填滿，無法左右或上下移動（可先放大）"
+              : lockX
+                ? "此比例下已填滿，無法左右移動（可先放大）"
+                : "此比例下已填滿，無法上下移動（可先放大）"}
+          </p>
+        )}
+
+        {/* 每個框自己的縮放滑桿：只縮放這個框 */}
+        <input
+          type="range"
+          min={MIN_ZOOM}
+          max={MAX_ZOOM}
+          step={0.01}
+          value={view.zoom}
+          disabled={!meta || busy}
+          aria-label={`${frame.short}縮放`}
+          onChange={(event) =>
+            setFrameView(frame, { ...view, zoom: Number(event.target.value) })
+          }
+          className="mt-1.5 block h-11 w-full accent-[var(--color-vital)]"
+        />
       </div>
     );
   }
@@ -478,20 +606,6 @@ export function ImageCropDialog({
         >
           {frames.map(renderBox)}
         </div>
-
-        <input
-          type="range"
-          min={MIN_ZOOM}
-          max={MAX_ZOOM}
-          step={0.01}
-          value={view.zoom}
-          disabled={!ready || busy}
-          aria-label="縮放"
-          onChange={(event) =>
-            applyView({ ...view, zoom: Number(event.target.value) })
-          }
-          className="block h-11 w-full accent-[var(--color-vital)]"
-        />
 
         {(error || loadFailed) && (
           <p role="alert" className="text-xs leading-relaxed text-red-300">
