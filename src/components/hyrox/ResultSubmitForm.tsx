@@ -60,7 +60,6 @@ import {
 import { EXTRA_METRIC_KEYS, EXTRA_METRIC_LABELS, type ExtraMetricKey } from "@/lib/hyrox-extra-metrics";
 import {
   EXTRA_METRIC_HINTS,
-  EXTRA_METRIC_PLACEHOLDERS,
   formatDurationInput,
   parseDurationInput,
   parseExtraMetricsDraft,
@@ -1791,7 +1790,7 @@ export function ResultSubmitForm({
               value={ageGroup}
               onChange={(e) => setAgeGroup(e.target.value)}
               maxLength={5}
-              placeholder="35-39"
+              placeholder="格式 NN-NN"
               aria-invalid={!!fieldErrors.age_group}
               aria-describedby={fieldErrors.age_group ? "err-age_group" : undefined}
               className={`field min-h-11 ${fieldErrors.age_group ? "border-vital" : ""}`}
@@ -1873,7 +1872,7 @@ export function ResultSubmitForm({
                     setStationInput((prev) => ({ ...prev, [s.code]: e.target.value }))
                   }
                   onBlur={() => normalizeStationField(s.code)}
-                  placeholder="4:21"
+                  placeholder=""
                   className="field tnum h-11 w-[86px] flex-none px-2 text-center text-sm"
                 />
               </div>
@@ -1955,7 +1954,7 @@ export function ResultSubmitForm({
                   if (parsed.seconds < RUN_MIN_SECONDS || parsed.seconds > RUN_MAX_SECONDS) return;
                   setAvgRunInput(formatStationTime(parsed.seconds));
                 }}
-                placeholder="4:15"
+                placeholder=""
                 className="field tnum h-11 w-[86px] flex-none px-2 text-center text-sm"
               />
             </div>
@@ -1992,7 +1991,7 @@ export function ResultSubmitForm({
                       setRunInput((prev) => ({ ...prev, [code]: e.target.value }))
                     }
                     onBlur={() => normalizeRunField(code)}
-                    placeholder="4:15"
+                    placeholder=""
                     className="field tnum h-11 w-[86px] flex-none px-2 text-center text-sm"
                   />
                 </div>
@@ -2083,7 +2082,9 @@ export function ResultSubmitForm({
                         setMetricInput((prev) => ({ ...prev, [key]: e.target.value }))
                       }
                       onBlur={() => normalizeMetricField(key)}
-                      placeholder={EXTRA_METRIC_PLACEHOLDERS[key]}
+                      /* 2026-12-03 站主：不要用範例數字假裝有值，未填就是空的；
+                         格式說明改由下方 EXTRA_METRIC_HINTS 那行小字負責。 */
+                      placeholder=""
                       maxLength={isRank ? 6 : 9}
                       aria-invalid={err ? true : undefined}
                       aria-describedby={err ? `err-metric-${key}` : undefined}
