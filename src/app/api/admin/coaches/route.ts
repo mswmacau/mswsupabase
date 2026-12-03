@@ -1,17 +1,12 @@
 import { revalidatePath } from "next/cache";
-import { assertModuleAccess } from "@/lib/admin-guard";
-import { createClient } from "@/lib/supabase/server";
-import { isSupabaseConfigured } from "@/lib/supabase/env";
+import { authorizeModule } from "@/lib/admin-guard";
 import { writeAuditLog } from "@/lib/audit";
 import {
   jsonBadJson,
   jsonDbError,
   jsonErr,
-  jsonForbidden,
   jsonMethodNotAllowed,
-  jsonNotConfigured,
   jsonOk,
-  jsonUnauthenticated,
   jsonValidation,
   readJson,
 } from "@/lib/api";
@@ -44,30 +39,18 @@ function clampInt(value: unknown, fallback: number, min: number, max: number): n
   return Math.min(max, Math.max(min, Math.trunc(n)));
 }
 
+/**
+ * ISSUE-47（殘留）：原本這裡自己複製了一份「未設定→401→非管理員→模組權限」，
+ * 與 lib/admin-guard.ts 的 authorizeModule 完全同構，只是回傳形狀是 `{ error }`。
+ * 現在改成委派共用實作，**保留 `{ error }` 形狀**，呼叫端一行都不用改。
+ */
 async function requireAdmin(opts: { write?: boolean } = {}) {
-  if (!isSupabaseConfigured) return { error: jsonNotConfigured() as Response } as const;
-
-  const supabase = await createClient();
-  if (!supabase) return { error: jsonErr("客戶端初始化失敗。", "INTERNAL", 500) as Response } as const;
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { error: jsonUnauthenticated() as Response } as const;
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", user.id)
-    .maybeSingle();
-  if (profile?.role !== "admin") return { error: jsonForbidden() as Response } as const;
-
-  const denied = await assertModuleAccess(supabase, "coaches", opts);
-  if (denied) return { error: denied as Response } as const;
+  const guard = await authorizeModule("coaches", { write: Boolean(opts.write) });
+  if (!guard.ok) return { error: guard.res } as const;
 
   // actorId 給 admin_audit_log 用：教練資料直接顯示在公開的 /coaches
   // （含頁尾的「關於我們」區塊；/about 已下架為永久轉址，不必再 revalidate）
-  return { supabase, actorId: user.id } as const;
+  return { supabase: guard.supabase, actorId: guard.actorId } as const;
 }
 
 function revalidateCoachPages() {

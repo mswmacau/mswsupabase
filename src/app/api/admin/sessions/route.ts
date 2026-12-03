@@ -1,7 +1,6 @@
 import { revalidatePath } from "next/cache";
-import { assertModuleAccess } from "@/lib/admin-guard";
+import { authorizeModule } from "@/lib/admin-guard";
 import { createClient } from "@/lib/supabase/server";
-import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { writeAuditLog } from "@/lib/audit";
 import {
   isUuid,
@@ -9,12 +8,9 @@ import {
   jsonConflict,
   jsonDbError,
   jsonErr,
-  jsonForbidden,
   jsonMethodNotAllowed,
-  jsonNotConfigured,
   jsonNotFound,
   jsonOk,
-  jsonUnauthenticated,
   jsonValidation,
   readJson,
 } from "@/lib/api";
@@ -168,28 +164,12 @@ function mapWriteError(where: string, error: unknown, classBound: boolean): Resp
 async function requireAdmin(opts: { write?: boolean } = {}): Promise<
   { supabase: Supabase; actorId: string } | { res: Response }
 > {
-  if (!isSupabaseConfigured) return { res: jsonNotConfigured() };
-
-  const supabase = await createClient();
-  if (!supabase) return { res: jsonErr("客戶端初始化失敗。", "INTERNAL", 500) };
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { res: jsonUnauthenticated() };
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", user.id)
-    .maybeSingle();
-  if (profile?.role !== "admin") return { res: jsonForbidden() };
-
-  const denied = await assertModuleAccess(supabase, "schedule", opts);
-  if (denied) return { res: denied };
+  // ISSUE-47（殘留）：委派共用實作，保留原本 `{ res }` 形狀（呼叫端不需改）
+  const guard = await authorizeModule("schedule", { write: Boolean(opts.write) });
+  if (!guard.ok) return { res: guard.res };
 
   // actorId 給 admin_audit_log 用（場次變動會直接影響公開的 /schedule）
-  return { supabase, actorId: user.id };
+  return { supabase: guard.supabase, actorId: guard.actorId };
 }
 
 /** capacity：未提供／空字串／null → 30；否則必須是 1–999 的有限數字 */
