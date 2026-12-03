@@ -42,16 +42,21 @@ export interface OcrOutcome {
   finishSeconds: number | null;
   /** 8 站（code → 秒）；對不出來的站不會出現 */
   stations: Record<string, number>;
-  /** Run 1–8（秒），只放有值的 */
+  /** Run 1–8（秒），只放有值的（相容舊呼叫端） */
   runs: number[];
+  /** B-02：Run 1–8 保留槽位（run1..run8 → 秒），漏段時不位移後續編號 */
+  runSlots: Record<string, number>;
   avgRun: number | null;
   roxzone: number | null;
   /** ok = 交叉驗證通過；needs-confirm = 有值但加總對不上／有空格 */
   status: "ok" | "needs-confirm" | "failed";
-  /** 完賽頁的三個分項（RUNNING / FUNCTIONAL / ROXZONE），用於分組驗算 */
+  /** 完賽頁的摘要指標（RUNNING / FUNCTIONAL / ROXZONE / #OV / #AG / AVG PACE） */
   runningSeconds: number | null;
   functionalSeconds: number | null;
   roxTargetSeconds: number | null;
+  ovRank: number | null;
+  agRank: number | null;
+  avgPaceSeconds: number | null;
   /**
    * 三個子集合的驗算結果（各自獨立）：
    *  · runs：sum(run1..8) vs RUNNING
@@ -67,7 +72,7 @@ export interface OcrOutcome {
   header: {
     place: string | null;
     divisionText: string | null;
-    /** 對應到現有 8 個 division code；對不上為 null（不猜） */
+    /** 對應到現有 12 個 division code；對不上為 null（不猜） */
     divisionCode: string | null;
     ageGroup: string | null;
     dateISO: string | null;
@@ -152,7 +157,7 @@ export function supportsWasmSimd(): boolean {
   }
 }
 
-/** 建立（並快取）worker：資產全部同源，路徑寫死避免任何外部請求 */
+/** 建立（並快取）worker：資產全部同源，路徑寫死避免任何外部請求；失敗時清快取允許重試 */
 async function getWorker(): Promise<TesseractWorker> {
   if (workerPromise) return workerPromise;
   workerPromise = (async () => {
@@ -174,7 +179,10 @@ async function getWorker(): Promise<TesseractWorker> {
       gzip: true,
       logger: () => {},
     });
-  })();
+  })().catch((err) => {
+    workerPromise = null;
+    throw err;
+  });
   return workerPromise;
 }
 
@@ -322,25 +330,48 @@ export function parseHeader(text: string): NonNullable<OcrOutcome["header"]> | n
   const norm = line.replace(/[·•‧・«»°•]/g, " - ").replace(/\s+/g, " ").trim();
   const segs = norm.split(/\s+-\s+/).map((x) => x.trim()).filter(Boolean);
 
-  // 地點：第一段去掉國旗／emoji／標點，只留字母
+  // 地點：第一段去掉國旗／emoji／標點與可能黏在一起的類別名稱，只留城市／地點
+  const rawPlace = (segs[0] ?? "")
+    .replace(/[\u{1F1E6}-\u{1F1FF}]/gu, " ")
+    .replace(/[^\p{L}\s'-]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^(?:[a-z]{1,3}\s+)+/, "")
+    .trim();
   const place =
-    (segs[0] ?? "")
-      .replace(/[\u{1F1E6}-\u{1F1FF}]/gu, " ")
-      .replace(/[^\p{L}\s'-]/gu, " ")
-      .replace(/\s+/g, " ")
-      .trim()
-      .replace(/^(?:[a-z]{1,3}\s+)+/, "")
-      .trim() || null;
-
-  const divisionText =
-    segs.find((x) => /(open|pro|doubles?|relay|mixed)\s*(men|women|doubles?)/i.test(x)) ??
-    segs.find((x) => /^(men|women|mixed)\b/i.test(x)) ??
+    rawPlace
+      .replace(
+        /\s+(?:(?:open|pro)\s+)?(?:doubles?|relay)\s*(?:men|women|mixed|pro)?$/i,
+        ""
+      )
+      .replace(/\s+(?:open|pro|mixed)\s+(?:men|women|doubles?|relay)$/i, "")
+      .trim() ||
+    rawPlace ||
     null;
 
-  const ageMatch = line.match(/\b(\d{2})\s*[-–]\s*(\d{2})\b/);
-  const ageGroup = ageMatch ? `${ageMatch[1]}-${ageMatch[2]}` : null;
+  // B-01：補齊 Mixed 群組，涵蓋 Doubles Mixed / Relay Mixed / Pro Doubles Men 等全部 12 類
+  const divisionText =
+    segs.find((x) =>
+      /(?:(?:open|pro)\s+)?(?:doubles?|relay)\s*(?:men|women|mixed|pro)|(?:open|pro|mixed)\s*(?:men|women|doubles?|relay)/i.test(
+        x
+      )
+    ) ??
+    segs.find((x) => /^(men|women|mixed|doubles?|relay)\b/i.test(x)) ??
+    null;
 
-  // 日期：`16 8月 26` 或 `21 Nov 26`（英文月份）；兩種都容錯
+  // B-01：與 hyrox-age-group.ts 同步，支援 NN-NN、U40、40+ 三種合法寫法
+  const ageRangeMatch = line.match(/\b(\d{2})\s*[-–]\s*(\d{2})\b/);
+  const ageUnderMatch = line.match(/\b(U\d{2})\b/i);
+  const agePlusMatch = line.match(/(?:^|[\s·•‧・\-–])(\d{2}\+)(?=$|[\s·•‧・\-–])/);
+  const ageGroup = ageRangeMatch
+    ? `${ageRangeMatch[1]}-${ageRangeMatch[2]}`
+    : ageUnderMatch
+      ? ageUnderMatch[1].toUpperCase()
+      : agePlusMatch
+        ? agePlusMatch[1]
+        : null;
+
+  // 日期：`16 8月 26`、`28 11月 26` 或 `21 Nov 26`；eng 語言包會把「月」誤辨為 1–4 字非數字亂碼
   const MONTHS = ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"];
   let dateISO: string | null = null;
   const en = line.match(/(\d{1,2})\s*([A-Za-z]{3,9})\.?\s*(\d{2,4})\b/);
@@ -350,7 +381,7 @@ export function parseHeader(text: string): NonNullable<OcrOutcome["header"]> | n
     const mm = Number(m);
     let yy = Number(y);
     if (yy < 100) yy += 2000;
-    return mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31
+    return yy >= 2020 && yy <= 2035 && mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31
       ? `${yy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`
       : null;
   };
@@ -358,6 +389,14 @@ export function parseHeader(text: string): NonNullable<OcrOutcome["header"]> | n
   else if (en) {
     const mi = MONTHS.indexOf(en[2].slice(0, 3).toLowerCase());
     if (mi >= 0) dateISO = build(en[1], String(mi + 1), en[3]);
+  }
+  if (!dateISO) {
+    // 容錯：英文 OCR 讀中文「9 5月 26」→「9 5A 26」／「28 11 FA 26」，先比最後一段再比整行末尾
+    const tailSeg = segs[segs.length - 1] ?? line;
+    const fuzzyZh =
+      tailSeg.match(/\b(\d{1,2})\s+(\d{1,2})\s*[^\d\s]{1,5}\s*(\d{2,4})\b/) ??
+      line.match(/\b(\d{1,2})\s+(\d{1,2})\s*[^\d\s]{1,5}\s*(\d{2,4})\s*$/);
+    if (fuzzyZh) dateISO = build(fuzzyZh[1], fuzzyZh[2], fuzzyZh[3]);
   }
 
   return {
@@ -380,25 +419,29 @@ interface Row {
 /**
  * tsv → 行（level 5 = word）。
  * 同一行的判定：與上一行的 top 相差 ≤ 14px（1080 高的截圖行距約 50px）。
+ * B-01：同行內必須再依 left 座標排序，避免 RUNNING / FUNCTIONAL / ROXZONE 三欄順序錯亂。
  */
-function rowsFromTsv(tsv: string | undefined): Row[] {
+function rowsFromTsv(tsv: string | undefined, maxLeft?: number): Row[] {
   if (!tsv) return [];
-  const words: { text: string; top: number }[] = [];
+  const words: { text: string; top: number; left: number }[] = [];
   for (const line of tsv.split("\n")) {
     const c = line.split("\t");
     if (c.length < 12 || c[0] !== "5") continue;
     const text = (c[11] ?? "").trim();
     if (!text) continue;
-    words.push({ text, top: Number(c[7]) || 0 });
+    const left = Number(c[6]) || 0;
+    if (maxLeft !== undefined && left > maxLeft) continue;
+    words.push({ text, top: Number(c[7]) || 0, left });
   }
   if (!words.length) return [];
 
-  words.sort((a, b) => a.top - b.top);
+  words.sort((a, b) => a.top - b.top || a.left - b.left);
   const rows: Row[] = [];
   let cur: typeof words = [];
   let curTop = words[0].top;
   const flush = () => {
     if (!cur.length) return;
+    cur.sort((a, b) => a.left - b.left);
     const text = cur.map((w) => w.text).join(" ");
     const y = cur.reduce((s, w) => s + w.top, 0) / cur.length;
     rows.push({
@@ -450,26 +493,57 @@ function pickFinish(rows: Row[]): number | null {
   return null;
 }
 
+/** 解析單一時間字串（支援 H:MM:SS 與 MM:SS）→ 秒 */
+function parseTimeToken(token: string): number | null {
+  const parts = token.split(":").map(Number);
+  if (parts.some((n) => !Number.isFinite(n))) return null;
+  if (parts.length === 3) {
+    const [h, m, s] = parts;
+    if (m > 59 || s > 59) return null;
+    return h * 3600 + m * 60 + s;
+  }
+  if (parts.length === 2) {
+    const [m, s] = parts;
+    if (s > 59) return null;
+    return m * 60 + s;
+  }
+  return null;
+}
+
 /**
  * 完賽頁的分項列：`RUNNING  FUNCTIONAL  ROXZONE` 三個標籤同一行，
- * 下一行就是 `46:25  59:17  09:11`。取這三個值做分組驗算。
+ * 下一行就是 `46:25  59:17  09:11`（或含 `1:05:12` 的 H:MM:SS）。
+ * 容錯：暗底灰字標籤偶爾缺一詞（例如 RUNNING 漏辨），先比對含任一標籤的鄰近行，
+ * 再退回摘要區唯一含 3 個合理時間（且不含 /km）的同列數值。
  */
 function pickTriple(
   rows: Row[]
 ): { running: number; functional: number; roxzone: number } | null {
+  const tryRow = (text: string): { running: number; functional: number; roxzone: number } | null => {
+    if (/\/\s*km\b/i.test(text)) return null;
+    const times = text.match(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g) ?? [];
+    if (times.length < 3) return null;
+    const parsed = times.slice(0, 3).map(parseTimeToken);
+    if (!parsed.every((v): v is number => v !== null)) return null;
+    const [running, functional, roxzone] = parsed;
+    if (running < 300 || functional < 300 || roxzone < 20 || roxzone > 3600) return null;
+    return { running, functional, roxzone };
+  };
+
   for (let i = 0; i < rows.length; i++) {
     const t = rows[i].text;
-    if (!/running/i.test(t) || !/functional/i.test(t)) continue;
-    for (let j = i; j < Math.min(rows.length, i + 3); j++) {
-      const times = rows[j].text.match(/(\d{1,2}):(\d{2})/g) ?? [];
-      if (times.length >= 3) {
-        const [a, b, c] = times.slice(0, 3).map((x) => {
-          const [m, s] = x.split(":").map(Number);
-          return m * 60 + s;
-        });
-        return { running: a, functional: b, roxzone: c };
-      }
+    if (!/runn|funct|rox\s*zon/i.test(t) || /avg\s*pace|avg\s*run|splits/i.test(t)) continue;
+    for (let j = i; j < Math.min(rows.length, i + 4); j++) {
+      const hit = tryRow(rows[j].text);
+      if (hit) return hit;
     }
+  }
+
+  // Fallback：摘要區內（AVG PACE / Share results / Splits 之前）唯一含 3 個時間值的列
+  for (const r of rows) {
+    if (/avg\s*pace|share\s*results|^\s*splits\b/i.test(r.text)) break;
+    const hit = tryRow(r.text);
+    if (hit) return hit;
   }
   return null;
 }
@@ -479,19 +553,142 @@ function pickRelaySum(rows: Row[]): number | null {
   for (let i = 0; i < rows.length; i++) {
     if (!/functional/i.test(rows[i].text) || !/rox\s*zon/i.test(rows[i].text)) continue;
     for (let j = i; j < Math.min(rows.length, i + 3); j++) {
-      const times = rows[j].text.match(/(\d{1,2}):(\d{2})/g) ?? [];
+      const times = rows[j].text.match(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g) ?? [];
       if (times.length >= 3) {
-        return times
-          .slice(0, 3)
-          .map((t) => {
-            const [m, s] = t.split(":").map(Number);
-            return m * 60 + s;
-          })
-          .reduce((a, b) => a + b, 0);
+        const parsed = times.slice(0, 3).map(parseTimeToken);
+        if (parsed.every((v): v is number => v !== null)) {
+          return parsed[0] + parsed[1] + parsed[2];
+        }
       }
     }
   }
   return null;
+}
+
+/** B-01：完賽頁排名徽章 `#OV 358 · #AG 78`（含前導邊界，避免誤把 `Nov 26` 當成 `OV 26`） */
+function pickRanks(rows: Row[]): { ovRank: number | null; agRank: number | null } {
+  let ovRank: number | null = null;
+  let agRank: number | null = null;
+  for (const r of rows) {
+    const t = r.text;
+    if (ovRank === null) {
+      const m = t.match(/(?:^|[\s·•‧・(])#?\s*[O0]V(?:\s*[:#]|\s+)(\d{1,5})\b/i);
+      if (m) {
+        const n = Number(m[1]);
+        if (n >= 1 && n <= 99999) ovRank = n;
+      }
+    }
+    if (agRank === null) {
+      const m =
+        t.match(/(?:^|[\s·•‧・.,\-:(])#\s*AG\s*[:#]?\s*(\d{1,5})\b/i) ??
+        t.match(/(?:^|[\s·•‧・.,\-:(])AG(?:\s*[:#]|\s+)(\d{1,5})\b/i);
+      if (m) {
+        const n = Number(m[1]);
+        if (n >= 1 && n <= 99999) agRank = n;
+      }
+    }
+    if (ovRank !== null && agRank !== null) break;
+  }
+  return { ovRank, agRank };
+}
+
+/**
+ * B-01：抽出 Finish time 下方紫底深字 `#OV XX · #AG YY` 徽章並轉成純白底黑字 3x 圖，
+ * 避免原圖暗底包圍紫色膠囊導致短數字（如 `#OV 43 · #AG 9`）漏辨。
+ */
+function cropRankPill(
+  src: HTMLCanvasElement,
+  rect: { x: number; y: number; w: number; h: number }
+): HTMLCanvasElement | null {
+  const sw = Math.max(1, Math.round(rect.w));
+  const sh = Math.max(1, Math.round(rect.h));
+  const tmp = document.createElement("canvas");
+  tmp.width = sw;
+  tmp.height = sh;
+  const tctx = tmp.getContext("2d", { willReadFrequently: true });
+  if (!tctx) return null;
+  tctx.drawImage(src, rect.x, rect.y, rect.w, rect.h, 0, 0, sw, sh);
+  const img = tctx.getImageData(0, 0, sw, sh);
+  const d = img.data;
+
+  // 定位紫色膠囊邊界（藍通道顯著偏高：b > 150 且 b > r + 15）
+  let minX = sw;
+  let maxX = -1;
+  let minY = sh;
+  let maxY = -1;
+  for (let y = 0; y < sh; y++) {
+    for (let x = 0; x < sw; x++) {
+      const i = (y * sw + x) * 4;
+      const r = d[i];
+      const b = d[i + 2];
+      if (b > 150 && b > r + 15) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX - minX < 30 || maxY - minY < 10) return null;
+
+  const pw = maxX - minX + 1;
+  const ph = maxY - minY + 1;
+  const scale = 3;
+  const pad = 16;
+  const out = document.createElement("canvas");
+  out.width = pw * scale + pad * 2;
+  out.height = ph * scale + pad * 2;
+  const octx = out.getContext("2d", { willReadFrequently: true });
+  if (!octx) return null;
+  octx.fillStyle = "#ffffff";
+  octx.fillRect(0, 0, out.width, out.height);
+  octx.imageSmoothingEnabled = true;
+  octx.drawImage(tmp, minX, minY, pw, ph, pad, pad, pw * scale, ph * scale);
+
+  const oImg = octx.getImageData(0, 0, out.width, out.height);
+  const od = oImg.data;
+  for (let i = 0; i < od.length; i += 4) {
+    const g = (od[i] * 0.299 + od[i + 1] * 0.587 + od[i + 2] * 0.114) | 0;
+    const v = g < 115 ? 0 : 255;
+    od[i] = od[i + 1] = od[i + 2] = v;
+    od[i + 3] = 255;
+  }
+  octx.putImageData(oImg, 0, 0);
+  return out;
+}
+
+/** B-01：完賽頁 `AVG PACE / AVG RUN / PERCENTILE` 列（抽平均配速與摘要平均跑段） */
+function pickAvgPaceAndRun(
+  rows: Row[]
+): { avgPaceSeconds: number | null; summaryAvgRun: number | null } {
+  let avgPaceSeconds: number | null = null;
+  let summaryAvgRun: number | null = null;
+
+  for (let i = 0; i < rows.length; i++) {
+    const t = rows[i].text;
+    // 形式 1：直接含 `04:59/km` 或 `4:59 /km`
+    const paceInline = t.match(/\b(\d{1,2}:\d{2})\s*\/\s*km\b/i);
+    if (paceInline && avgPaceSeconds === null) {
+      const s = parseTimeToken(paceInline[1]);
+      if (s !== null && s >= 120 && s <= 1200) avgPaceSeconds = s;
+    }
+
+    if (!/avg\s*pace/i.test(t)) continue;
+    for (let j = i + 1; j < Math.min(rows.length, i + 3); j++) {
+      const rowTxt = rows[j].text;
+      const times = rowTxt.match(/\b\d{1,2}:\d{2}\b/g) ?? [];
+      if (times[0] && avgPaceSeconds === null) {
+        const s = parseTimeToken(times[0]);
+        if (s !== null && s >= 120 && s <= 1200) avgPaceSeconds = s;
+      }
+      if (times[1] && summaryAvgRun === null) {
+        const s = parseTimeToken(times[1]);
+        if (s !== null && s >= 60 && s <= 1800) summaryAvgRun = s;
+      }
+      if (avgPaceSeconds !== null || summaryAvgRun !== null) break;
+    }
+  }
+  return { avgPaceSeconds, summaryAvgRun };
 }
 
 /**
@@ -566,6 +763,19 @@ function sampleTokens(rows: Row[]): string[] {
   return [...t.slice(0, 5), "…", ...t.slice(-5)];
 }
 
+/** 原圖裁切（不反相、不二值化），供長截圖切出上半摘要與下半 Splits 表 */
+function rawCrop(
+  src: HTMLCanvasElement,
+  rect: { x: number; y: number; w: number; h: number }
+): HTMLCanvasElement {
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(rect.w));
+  c.height = Math.max(1, Math.round(rect.h));
+  const ctx = c.getContext("2d");
+  if (ctx) ctx.drawImage(src, rect.x, rect.y, rect.w, rect.h, 0, 0, c.width, c.height);
+  return c;
+}
+
 /**
  * 主入口：全文 OCR → 就近指派 → 逐行重試 → 交叉驗證。
  * 不 throw（除 worker 載入失敗）；辨識不到一律 status:"failed"。
@@ -583,6 +793,7 @@ export async function runOcr(
     finishSeconds: null,
     stations: {},
     runs: [],
+    runSlots: {},
     avgRun: null,
     roxzone: null,
     status: "failed",
@@ -590,6 +801,9 @@ export async function runOcr(
     runningSeconds: null,
     functionalSeconds: null,
     roxTargetSeconds: null,
+    ovRank: null,
+    agRank: null,
+    avgPaceSeconds: null,
     checks: {
       runs: { state: "unknown", diff: null },
       stations: { state: "unknown", diff: null },
@@ -609,78 +823,122 @@ export async function runOcr(
   if (!primary) return empty;
   const secondary = file ? tableFile : null;
 
-  const canvas = await toCanvas(secondary ?? primary);
+  const primaryCanvas = await toCanvas(primary);
+  const canvas = secondary ? await toCanvas(secondary) : primaryCanvas;
   const worker = await getWorker();
 
   await worker.setParameters({ tessedit_char_whitelist: "" });
+
+  const splitOnly = file === null && !!tableFile;
+  const isLongScroll = !secondary && !splitOnly && primaryCanvas.height / Math.max(1, primaryCanvas.width) > 2.4;
+
   /*
-   * 兩張圖分工（2026-12-01 A2）：
-   *   第 1 張（完賽證明）→ 完賽時間 + RUNNING/FUNCTIONAL/ROXZONE
-   *   第 2 張（項目時間截圖）→ Splits 表格
-   * 只有一張時：同一張同時當兩者（表格頁也能單獨用）。
+   * B-01（2026-12-03）：單張長截圖（高寬比 > 2.4，例如 Roxfit 滾動截圖）
+   * 同時包含上半摘要與下半 19 行 Splits 表。整張一次餵給 Tesseract 會因高度 > 3000px
+   * 導致版面壓縮漏辨，因此拆成上半摘要（0..58%）與下半 Splits 表（48%..100%，去最右 Rank 欄）
+   * 分別辨識，保留原解析度與行距。
    */
-  const primaryRes = await worker.recognize(primary, {}, { text: true, tsv: true });
-  const rows = rowsFromTsv(primaryRes.data.tsv);
-  /** Race result 頁首（地點／類別／年齡組／日期）：任何分支都要帶出去 */
-  const header = parseHeader(primaryRes.data.text ?? "");
-  // eslint-disable-next-line no-console
+  let summaryCanvas = primaryCanvas;
+  let splitsCanvas = canvas;
+  let rows: Row[] = [];
+  let header: OcrOutcome["header"] = null;
+  let tableRows: Row[] = [];
+
+  if (isLongScroll) {
+    const topH = Math.round(primaryCanvas.height * 0.58);
+    summaryCanvas = rawCrop(primaryCanvas, { x: 0, y: 0, w: primaryCanvas.width, h: topH });
+    const topRes = await worker.recognize(summaryCanvas, {}, { text: true, tsv: true });
+    rows = rowsFromTsv(topRes.data.tsv);
+    header = parseHeader(topRes.data.text ?? "");
+
+    const botY = Math.round(primaryCanvas.height * 0.48);
+    const botH = primaryCanvas.height - botY;
+    const botW = Math.round(primaryCanvas.width * 0.86);
+    splitsCanvas = rawCrop(primaryCanvas, { x: 0, y: botY, w: botW, h: botH });
+    const botRes = await worker.recognize(splitsCanvas, {}, { text: true, tsv: true });
+    tableRows = rowsFromTsv(botRes.data.tsv);
+  } else {
+    /*
+     * 兩張圖分工（2026-12-01 A2）：
+     *   第 1 張（完賽證明）→ 完賽時間 + RUNNING/FUNCTIONAL/ROXZONE + #OV/#AG + AVG PACE
+     *   第 2 張（項目時間截圖）→ Splits 表格
+     * 只有一張時：同一張同時當兩者（表格頁也能單獨用）。
+     */
+    const primaryRes = await worker.recognize(primaryCanvas, {}, { text: true, tsv: true });
+    rows = rowsFromTsv(primaryRes.data.tsv);
+    header = parseHeader(primaryRes.data.text ?? "");
+    tableRows = rows;
+    if (secondary) {
+      const tableRes = await worker.recognize(canvas, {}, { text: true, tsv: true });
+      tableRows = rowsFromTsv(tableRes.data.tsv);
+    }
+  }
   console.log("[ocr] header " + JSON.stringify(header));
 
-  let tableRows = rows;
-  if (secondary) {
-    const tableRes = await worker.recognize(secondary, {}, { text: true, tsv: true });
-    tableRows = rowsFromTsv(tableRes.data.tsv);
-  }
-
-  /*
-   * 右欄裁切重試（2026-12-01）：
-   * 實測 gz-doubleswomen / gz-relaymixed 這兩張，全文 OCR 只抓到 4–6 個時間
-   * （版面分析把整張表格當成一塊圖），但同一張圖只裁右欄（x 55–95%）就抓到 17–18 個。
-   * 所以「全文時間行 < 12」時，再試一次右欄裁切；哪一種抓到較多就用哪一種。
-   * 不針對特定檔案放寬門檻，只是多跑一次。
-   */
   const timeRowsOf = (rs: Row[]) => rs.filter((r) => r.seconds !== null).length;
-  /** 用過裁切 → y 是裁切座標，不能再拿去整張圖逐行重試 */
+  /** 用過裁切 → y 仍換算回原圖座標，但保留旗標避免重複逐行重試 */
   let usedCropFallback = false;
+  // 保留整張圖辨識到的左側站名錨點（Avg Run / Run 1 / Ski / ... / Roxzone），
+  // 讓右欄裁切回來的時間 token 依 y 座標精準對齊，不再發生整張下移一格的錯位。
+  const fullLabelAnchors = tableRows.filter((r) => r.key !== null);
+  const attachAnchors = (timeRows: Row[]): Row[] => {
+    if (!fullLabelAnchors.length) return timeRows;
+    const usedLabels = new Set<Row>();
+    const ysT = timeRows.filter((r) => r.seconds !== null).map((r) => r.y);
+    const gs: number[] = [];
+    for (let i = 1; i < ysT.length; i++) {
+      const d = ysT[i] - ysT[i - 1];
+      if (d > 8) gs.push(d);
+    }
+    gs.sort((a, b) => a - b);
+    const estStep = gs.length ? gs[Math.floor(gs.length / 2)] : 110;
+    const maxDist = Math.max(28, estStep * 0.45);
+    return timeRows.map((r) => {
+      if (r.key !== null || r.seconds === null) return r;
+      let best: Row | null = null;
+      let bestD = Infinity;
+      for (const a of fullLabelAnchors) {
+        if (usedLabels.has(a)) continue;
+        const d = Math.abs(a.y - r.y);
+        if (d < bestD) {
+          bestD = d;
+          best = a;
+        }
+      }
+      if (best && bestD <= maxDist) {
+        usedLabels.add(best);
+        return { ...r, key: best.key };
+      }
+      return r;
+    });
+  };
 
-  /*
-   * 「明確只辨分段表」（2026-12-03）：呼叫端 file === null 且給了 tableFile，
-   * 表示使用者按的是「自動辨識（項目時間與分段）」，這張圖就**是**分段表。
-   * 此時下面那個「有時間的行 >= 12 才算表格」的門檻不該再套用——
-   * 那個門檻的用途是「從一張不知是什麼的圖裡猜它是不是分段表」，
-   * 一旦使用者已指定，猜錯只會把合法分段圖（低解析度、只抓到 8–11 行）直接判失敗。
-   * 反之，走第一張（完賽證明）路徑時門檻照舊，避免把完賽頁誤判成表格。
-   */
-  const splitOnly = file === null && !!tableFile;
-
-  /*
-   * 表格重試（2026-12-02）：手機截圖被壓到 720 寬時，全文與「右欄裁切」都可能只抓到
-   * 幾個時間 → 使用者看到「只有完賽時間、8 站空白」。這裡依序試三種策略，取抓到最多的：
-   *   1) 全文（上面已跑）
-   *   2) 右欄裁切（原圖座標）
-   *   3) 右欄裁切 → 放大 2 倍 → 反相＋threshold 160（低解析度截圖靠這步救）
-   *
-   * splitOnly（2026-12-03）：原本 `!tableFile` 會讓「只辨第二張」模式整個跳過這裡，
-   * 而那些在兩張圖模式下靠右欄裁切才救得回來的手機截圖（實測 gz-openwomen /
-   * gz-doubleswomen），單獨辨識時就只剩 2–4 行 → 8 站全空。裁切用的就是
-   * tableFile（= 第二張）與它的 canvas，這條路徑本來就成立，所以一併開放。
-   */
-  if (timeRowsOf(tableRows) < 12 && (!tableFile || splitOnly)) {
-    const rect = {
-      left: Math.round(canvas.width * 0.55),
-      top: Math.round(canvas.height * 0.1),
-      width: Math.round(canvas.width * 0.4),
-      height: Math.round(canvas.height * 0.85),
-    };
+  if (timeRowsOf(tableRows) < 12 && (!tableFile || splitOnly || isLongScroll)) {
+    const cropTarget = isLongScroll ? splitsCanvas : canvas;
+    const rect = isLongScroll
+      ? {
+          left: Math.round(cropTarget.width * 0.65),
+          top: Math.round(cropTarget.height * 0.04),
+          width: Math.round(cropTarget.width * 0.34),
+          height: Math.round(cropTarget.height * 0.94),
+        }
+      : {
+          left: Math.round(cropTarget.width * 0.55),
+          top: Math.round(cropTarget.height * 0.1),
+          width: Math.round(cropTarget.width * 0.4),
+          height: Math.round(cropTarget.height * 0.85),
+        };
     try {
-      const rr = await worker.recognize(
-        tableFile ?? file,
-        { rectangle: rect },
-        { text: true, tsv: true }
-      );
-      const cropped = rowsFromTsv(rr.data.tsv);
+      const croppedCanvas = rawCrop(cropTarget, {
+        x: rect.left,
+        y: rect.top,
+        w: rect.width,
+        h: rect.height,
+      });
+      const rr = await worker.recognize(croppedCanvas, {}, { text: true, tsv: true });
+      const cropped = rowsFromTsv(rr.data.tsv).map((r) => ({ ...r, y: rect.top + r.y }));
       if (timeRowsOf(cropped) > timeRowsOf(tableRows)) {
-        tableRows = cropped;
+        tableRows = attachAnchors(cropped);
         usedCropFallback = true;
       }
     } catch {
@@ -690,14 +948,14 @@ export async function runOcr(
     if (timeRowsOf(tableRows) < 12) {
       try {
         const upscaled = crop(
-          canvas,
+          cropTarget,
           { x: rect.left, y: rect.top, w: rect.width, h: rect.height },
           2
         );
         const rr2 = await worker.recognize(upscaled, {}, { text: true, tsv: true });
-        const rows2 = rowsFromTsv(rr2.data.tsv);
+        const rows2 = rowsFromTsv(rr2.data.tsv).map((r) => ({ ...r, y: rect.top + r.y / 2 }));
         if (timeRowsOf(rows2) > timeRowsOf(tableRows)) {
-          tableRows = rows2;
+          tableRows = attachAnchors(rows2);
           usedCropFallback = true;
         }
       } catch {
@@ -707,6 +965,45 @@ export async function runOcr(
   }
 
   let finishSeconds = pickFinish(rows) ?? pickFinish(tableRows);
+
+  /*
+   * B-01：完賽時間大字精準補辨（修正白字黑底 59:48 掉 5 → 09:48，或漏讀為 null）。
+   * 若原圖已讀到合理區間（30 分–8 小時）則保留原讀數，避免二值化反將清晰數字（如 33）誤傷為 53。
+   */
+  if (!splitOnly && (finishSeconds === null || finishSeconds < 1800 || finishSeconds > 28800)) {
+    const finishLabel = rows.find((r) => /finish\s*time/i.test(r.text));
+    if (finishLabel) {
+      try {
+        const bandTop = Math.max(0, Math.round(finishLabel.y + 4));
+        const bandH = Math.min(
+          summaryCanvas.height - bandTop,
+          Math.max(70, Math.round(summaryCanvas.width * 0.2))
+        );
+        if (bandH > 20) {
+          await worker.setParameters({ tessedit_char_whitelist: "0123456789:" });
+          const band = crop(
+            summaryCanvas,
+            {
+              x: Math.round(summaryCanvas.width * 0.15),
+              y: bandTop,
+              w: Math.round(summaryCanvas.width * 0.7),
+              h: bandH,
+            },
+            2
+          );
+          const fRes = await worker.recognize(band, {}, { text: true });
+          const precise = firstTimeSeconds((fRes.data.text ?? "").replace(/\s+/g, " "));
+          if (precise !== null && precise >= 1800 && precise <= 28800) {
+            finishSeconds = precise;
+          }
+          await worker.setParameters({ tessedit_char_whitelist: "" });
+        }
+      } catch {
+        await worker.setParameters({ tessedit_char_whitelist: "" }).catch(() => {});
+      }
+    }
+  }
+
   /*
    * 完賽時間與表格分屬兩張圖（完賽頁 / Splits 頁），所以這裡不再「沒 finish 就整張失敗」：
    * 只有表格時仍回分段，status 一律 needs-confirm（沒有完賽時間無法驗算，不自動套用）。
@@ -716,19 +1013,6 @@ export async function runOcr(
   const tableLikely = splitOnly || timeRowCountEarly >= 12;
   if (finishSeconds === null && !tableLikely) {
     return { ...empty, header, tokens: sampleTokens(rows), reason: "no-finish" };
-  }
-
-  /*
-   * 合理性檢查：HYROX 最短也在 30 分鐘以上。讀到 < 10 分鐘幾乎一定是首位被吃掉
-   * （實測 sg-relaywomen 真值 59:48 → 09:48），改用 RUNNING+FUNCTIONAL+ROXZONE 合計。
-   */
-  let finishSuspect = false;
-  if (finishSeconds !== null && finishSeconds < 600) {
-    const rxSum = pickRelaySum(rows) ?? pickRelaySum(tableRows);
-    if (rxSum !== null && rxSum > finishSeconds + 120) {
-      finishSeconds = rxSum;
-      finishSuspect = true;
-    }
   }
 
   // 行距：用有時間的行的中位數間距；估不到就用 50px
@@ -744,43 +1028,30 @@ export async function runOcr(
   const { slots, expectY, anchors } = assignByProximity(tableRows, step);
 
   /*
-   * 右欄裁切的路徑沒有站名（標籤在裁切區外），只能按順序對位；
-   * 而裁切從 y=10% 開始，Avg Run 通常已被切掉，所以整體要往後挪一格，
-   * 否則 Run 1 會被當成 Avg Run、後面全部位移（實測 doubleswomen 就是這樣）。
-   * 只有 19 個 token（含 Overall、Avg 也在）時才不挪。
+   * 右欄裁切的路徑若完全沒有站名錨點（anchors === 0）且整圖也沒有 Avg Run 標籤時，
+   * 才退回舊的往後挪一格假設；只要對到任何站名錨點，assignByProximity 已依真實 y 精準對位。
    */
   const tokenCount = slots.filter((v) => v !== null).length;
-  if (usedCropFallback && tokenCount > 0 && tokenCount < 19) {
+  const hasAvgAnchor = fullLabelAnchors.some((a) => a.key === "avg");
+  if (usedCropFallback && !isLongScroll && anchors === 0 && !hasAvgAnchor && tokenCount > 0 && tokenCount < 19) {
     slots.unshift(null);
     slots.pop();
     expectY.unshift(null);
     expectY.pop();
   }
 
-  /*
-   * 表格存在性判斷：只有完賽頁（沒有 Splits 表）時，整頁只有狀態列時鐘、
-   * 「View 1 race together 59:48」等雜訊，硬套 19 行會把它們填進 Run 1 / Avg Run
-   * （實測出現 Run 1 = 4880:33）。
-   *
-   * 判準用「有時間的行數」而不是「標籤錨點數」：實測 Splits 頁的站名標籤只讀得到
-   * 3–5 個（team-lead 的 2–9/19 完全正確），用錨點數會把真的表格判成不存在。
-   * 完賽頁最多 8 行有時間（時鐘、三段、finish、Avg Pace…），Splits 頁 16–19 行，
-   * 所以門檻取 12。
-   */
   const timeRowCount = tableRows.filter((r) => r.seconds !== null).length;
-  /*
-   * splitOnly（明確指定只辨分段表）→ 直接視為表格存在，不再用 12 行門檻。
-   * 仍保留後面 filledCount >= 6 的「太零星就整組留空」保護，避免亂填。
-   */
   const tablePresent = splitOnly || timeRowCount >= 12;
 
   // 逐行重試：只補「留空」的行，上限 MAX_ROW_RETRY
-  const retryIdx = tablePresent && !usedCropFallback
-    ? slots
-        .map((v, i) => (v === null && expectY[i] !== null ? i : -1))
-        .filter((i) => i >= 0)
-        .slice(0, MAX_ROW_RETRY)
-    : [];
+  const retryCanvas = isLongScroll ? splitsCanvas : canvas;
+  const retryIdx =
+    tablePresent && !usedCropFallback
+      ? slots
+          .map((v, i) => (v === null && expectY[i] !== null ? i : -1))
+          .filter((i) => i >= 0)
+          .slice(0, MAX_ROW_RETRY)
+      : [];
 
   if (retryIdx.length) {
     await worker.setParameters({ tessedit_char_whitelist: "0123456789:" });
@@ -788,13 +1059,13 @@ export async function runOcr(
       const y = expectY[i] as number;
       const top = Math.max(0, y - step * 0.35);
       const rect = {
-        x: canvas.width * 0.55,
+        x: retryCanvas.width * (isLongScroll ? 0.62 : 0.55),
         y: top,
-        w: canvas.width * 0.4,
-        h: Math.min(canvas.height - top, step * 0.8),
+        w: retryCanvas.width * (isLongScroll ? 0.36 : 0.4),
+        h: Math.min(retryCanvas.height - top, step * 0.8),
       };
       try {
-        const r = await worker.recognize(crop(canvas, rect, 2), {}, { text: true });
+        const r = await worker.recognize(crop(retryCanvas, rect, 2), {}, { text: true });
         const v = firstTimeSeconds((r.data.text ?? "").replace(/\s+/g, " "));
         if (v !== null && v >= 30 && v <= 3600) slots[i] = v;
       } catch {
@@ -805,10 +1076,23 @@ export async function runOcr(
   }
 
   /*
-   * 站主要求「看不清就留空，不要猜」：表格若只對到零星幾格（例如完賽頁底部剛好露出的
-   * 一兩行），寧可整組當作沒有，也不要填 2 段跑步讓使用者誤以為抓到了。
-   * 門檻 6 格＝至少要有「Avg＋Run1＋兩站」這種規模才值得顯示。
+   * 合理性檢查：HYROX 最短也在 30 分鐘以上。若完賽時間 < 10 分鐘（首位被吃掉），
+   * 優先用 Splits 表的 Overall（精準值），沒有才退回 RUNNING+FUNCTIONAL+ROXZONE 合計。
    */
+  let finishSuspect = false;
+  const overallSlot = slots[SPLIT_ROWS.indexOf("overall")];
+  if (finishSeconds !== null && finishSeconds < 600) {
+    if (overallSlot !== null && overallSlot >= 1800 && overallSlot <= 28800) {
+      finishSeconds = overallSlot;
+    } else {
+      const rxSum = pickRelaySum(rows) ?? pickRelaySum(tableRows);
+      if (rxSum !== null && rxSum > finishSeconds + 120) {
+        finishSeconds = rxSum;
+        finishSuspect = true;
+      }
+    }
+  }
+
   const filledCount = slots.filter((v) => v !== null).length;
   const effectivelyPresent = tablePresent && filledCount >= 6;
 
@@ -820,11 +1104,59 @@ export async function runOcr(
     if (typeof v === "number" && v >= 30 && v <= 2400) stations[code] = v;
   }
   const runs: number[] = [];
+  const runSlots: Record<string, number> = {};
   for (let i = 1; i <= 8; i++) {
-    const v = at(`run${i}` as SplitKey);
-    if (typeof v === "number") runs.push(v);
+    const k = `run${i}` as SplitKey;
+    const v = at(k);
+    if (typeof v === "number") {
+      runs.push(v);
+      runSlots[k] = v;
+    }
   }
-  const avgRun = at("avg");
+  let { ovRank, agRank } = splitOnly ? { ovRank: null, agRank: null } : pickRanks(rows);
+  if (!splitOnly && (ovRank === null || agRank === null)) {
+    const finRow = rows.find((r) => /finish\s*time/i.test(r.text));
+    if (finRow) {
+      const bandTop = Math.max(0, Math.round(finRow.y + summaryCanvas.width * 0.12));
+      const bandH = Math.min(
+        summaryCanvas.height - bandTop,
+        Math.round(summaryCanvas.width * 0.16)
+      );
+      if (bandH > 20) {
+        const pillCanvas = cropRankPill(summaryCanvas, {
+          x: Math.round(summaryCanvas.width * 0.2),
+          y: bandTop,
+          w: Math.round(summaryCanvas.width * 0.6),
+          h: bandH,
+        });
+        if (pillCanvas) {
+          try {
+            const pRes = await worker.recognize(pillCanvas, {}, { text: true });
+            const pText = (pRes.data.text ?? "").replace(/\s+/g, " ").trim();
+            const parsed = pickRanks([{ y: 0, text: pText, seconds: null, key: null }]);
+            if (ovRank === null && parsed.ovRank !== null) ovRank = parsed.ovRank;
+            if (agRank === null && parsed.agRank !== null) agRank = parsed.agRank;
+            // 膠囊內只會有「#OV 總排 · #AG 組排」兩組數字；若 #AG 字母被吃掉但兩個數字都讀到，取第 2 個作組別排名
+            if (ovRank !== null && agRank === null) {
+              const nums = (pText.match(/\d{1,5}/g) ?? [])
+                .map(Number)
+                .filter((n) => Number.isInteger(n) && n >= 1 && n <= 99999);
+              if (nums.length === 2 && nums[0] === ovRank) {
+                agRank = nums[1];
+              }
+            }
+          } catch {
+            /* 補辨失敗則維持原值 */
+          }
+        }
+      }
+    }
+  }
+  const { avgPaceSeconds, summaryAvgRun } = splitOnly
+    ? { avgPaceSeconds: null, summaryAvgRun: null }
+    : pickAvgPaceAndRun(rows);
+
+  const avgRun = at("avg") ?? summaryAvgRun;
   const roxzone = at("roxzone");
 
   const sum =
@@ -834,13 +1166,55 @@ export async function runOcr(
   const complete =
     runs.length === 8 && Object.keys(stations).length === 8 && roxzone !== null;
 
+  let triple = pickTriple(rows) ?? pickTriple(tableRows);
   /*
-   * 分組驗算（2026-12-01 升級）：
-   * 原本用「全部加總 ≈ Overall」，只要漏一站就一定不過；改成拿完賽頁的
-   * RUNNING / FUNCTIONAL / ROXZONE 三個分項各自比對，這樣「跑段全中、站缺 1」
-   * 仍然可以讓跑段那組通過，只把站那組標需確認並寫出差額。
+   * B-01 補辨：若原圖整頁辨識未抓到 RUNNING / FUNCTIONAL / ROXZONE 三欄數值，
+   * 以 AVG PACE（或 Finish time）定位摘要三欄橫帶，做反相高對比補辨。
    */
-  const triple = pickTriple(rows) ?? pickTriple(tableRows);
+  if (!triple && !splitOnly) {
+    const avgRow = rows.find((r) => /avg\s*pace/i.test(r.text));
+    const finRow = rows.find((r) => /finish\s*time/i.test(r.text));
+    const bandTop = avgRow
+      ? Math.max(0, Math.round(avgRow.y - summaryCanvas.width * 0.15))
+      : finRow
+        ? Math.max(0, Math.round(finRow.y + summaryCanvas.width * 0.28))
+        : -1;
+    const bandH = avgRow
+      ? Math.min(summaryCanvas.height - bandTop, Math.round(summaryCanvas.width * 0.15))
+      : Math.min(summaryCanvas.height - bandTop, Math.round(summaryCanvas.width * 0.22));
+    if (bandTop >= 0 && bandH > 20) {
+      try {
+        await worker.setParameters({ tessedit_char_whitelist: "0123456789: " });
+        const band = crop(
+          summaryCanvas,
+          {
+            x: Math.round(summaryCanvas.width * 0.03),
+            y: bandTop,
+            w: Math.round(summaryCanvas.width * 0.94),
+            h: bandH,
+          },
+          2
+        );
+        const tRes = await worker.recognize(band, {}, { text: true });
+        const times = (tRes.data.text ?? "").match(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g) ?? [];
+        if (times.length >= 3) {
+          const parsed = times.slice(0, 3).map(parseTimeToken);
+          if (
+            parsed.every((v): v is number => v !== null) &&
+            parsed[0] >= 300 &&
+            parsed[1] >= 300 &&
+            parsed[2] >= 20 &&
+            parsed[2] <= 3600
+          ) {
+            triple = { running: parsed[0], functional: parsed[1], roxzone: parsed[2] };
+          }
+        }
+        await worker.setParameters({ tessedit_char_whitelist: "" });
+      } catch {
+        await worker.setParameters({ tessedit_char_whitelist: "" }).catch(() => {});
+      }
+    }
+  }
   const runsSum = runs.reduce((a, b) => a + b, 0);
   const stationsSum = Object.values(stations).reduce((a, b) => a + b, 0);
 
@@ -867,7 +1241,6 @@ export async function runOcr(
     ),
   };
 
-  // 沒有三段分項（只交了表格頁）→ 退回舊的總和驗算，作為最後一道
   const sumOk = triple
     ? checks.runs.state === "ok" &&
       checks.stations.state === "ok" &&
@@ -876,11 +1249,10 @@ export async function runOcr(
       finishSeconds !== null &&
       Math.abs(sum - finishSeconds) <= 3;
 
-  // 除錯用（一行 JSON，確保每張都有；站主回報時可直接貼）
-  // eslint-disable-next-line no-console
   console.log(
     "[ocr] outcome " +
       JSON.stringify({
+        isLongScroll,
         timeRows: timeRowCount,
         tablePresent,
         anchors,
@@ -888,6 +1260,9 @@ export async function runOcr(
         runs: runs.length,
         filled: slots.map((v) => (v === null ? "0" : "1")).join(""),
         finish: finishSeconds,
+        ovRank,
+        agRank,
+        avgPaceSeconds,
       })
   );
 
@@ -896,17 +1271,18 @@ export async function runOcr(
     finishSeconds,
     stations,
     runs,
+    runSlots,
     avgRun,
     roxzone,
     header,
-    /*
-     * 只有表格（沒完賽時間）→ 一律 needs-confirm；就算加總看起來合理也不能自動套用。
-     */
     status:
       sumOk && !finishSuspect && finishSeconds !== null ? "ok" : "needs-confirm",
     runningSeconds: triple?.running ?? null,
     functionalSeconds: triple?.functional ?? null,
     roxTargetSeconds: triple?.roxzone ?? null,
+    ovRank,
+    agRank,
+    avgPaceSeconds,
     checks,
     filled: slots.map((v) => v !== null),
     tokens: sampleTokens(rows),

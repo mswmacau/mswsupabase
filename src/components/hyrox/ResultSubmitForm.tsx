@@ -246,19 +246,21 @@ export function ResultSubmitForm({
   const [success, setSuccess] = useState<string | null>(null);
 
   /**
-   * OCR 自動辨識（2026-12-01）。
-   * phase：idle（未按）／running／done（交叉驗證通過）／confirm（有值但加總對不上）／fail
+   * OCR 自動辨識（2026-12-01／2026-12-03 P3-5 雙面板獨立狀態）：
+   * proof（完賽證明）與 split（項目時間）各自保留辨識結果與階段，互不覆蓋。
    * tesseract.js 只在按下按鈕時才 dynamic import，first-load 不含它。
    */
-  const [ocrPhase, setOcrPhase] = useState<"idle" | "running" | "done" | "confirm" | "fail">("idle");
-  const [ocr, setOcr] = useState<OcrOutcome | null>(null);
-  /**
-   * 這份 ocr 結果是哪一顆按鈕跑出來的（2026-12-03）：
-   *   proof = 完賽證明截圖（完賽時間／賽事／類別／年齡組＋分段）
-   *   split = 項目時間截圖（只有分段；不碰完賽時間與頁首四欄）
-   * 只記「最後一次」的結果：兩顆各自只寫自己的欄位，不互相清空。
-   */
-  const [ocrScope, setOcrScope] = useState<"proof" | "split">("proof");
+  type OcrPhase = "idle" | "running" | "done" | "confirm" | "fail";
+  const [ocrPhaseByScope, setOcrPhaseByScope] = useState<{
+    proof: OcrPhase;
+    split: OcrPhase;
+  }>({ proof: "idle", split: "idle" });
+  const [ocrByScope, setOcrByScope] = useState<{
+    proof: OcrOutcome | null;
+    split: OcrOutcome | null;
+  }>({ proof: null, split: null });
+  const ocrRunning =
+    ocrPhaseByScope.proof === "running" || ocrPhaseByScope.split === "running";
   /**
    * 面板操作回饋（2026-12-03 站主回報「三顆按鈕點了沒反應」）：
    * 按鈕本身一直有 firing（實測 pointerdown/click 都落在 button 上），
@@ -449,12 +451,18 @@ export function ResultSubmitForm({
     }));
   }
 
-  // 釋放 preview 的 object URL（記憶體）
+  // 釋放 preview 與 splitPreview 的 object URL（P3-2 避免記憶體洩漏）
   useEffect(() => {
     return () => {
       if (preview) URL.revokeObjectURL(preview);
     };
   }, [preview]);
+
+  useEffect(() => {
+    return () => {
+      if (splitPreview) URL.revokeObjectURL(splitPreview);
+    };
+  }, [splitPreview]);
 
   // 超過 3 秒改給文字說明（同 RunUploadForm）
   useEffect(() => {
@@ -496,9 +504,9 @@ export function ResultSubmitForm({
   /** 把錯誤顯示到對應欄位，並滾到第一個錯誤（§1.6：錯誤自動滾到第一個） */
   function showFieldErrors(next: Partial<Record<FieldKey, string>>) {
     setFieldErrors(next);
-    // 8 站分段預設收起：有錯就自動展開，否則錯誤訊息會被藏在摺疊區裡
+    // 8 站分段／跑步分段／完賽數據預設收起：有錯就自動展開（P3-2 補 run_splits）
     if (next.station_splits) setStationOpen(true);
-    // 完賽數據同理：預設收起，有錯一定要看得到
+    if (next.run_splits) setRunOpen(true);
     if (next.extra_metrics) setMetricsOpen(true);
     const first = FIELD_ORDER.find((k) => typeof next[k] === "string");
     if (!first) return;
@@ -543,8 +551,10 @@ export function ResultSubmitForm({
       if (!normalized.ok) errs.station_splits = normalized.error;
     }
 
-    // 05 跑步分段（選填）：有填才驗；錯誤用 normalize 回的中文句子
-    if (runState.count > 0) {
+    // 05 跑步分段（選填，P3-2 補驗 runState.invalid 避免畸形輸入被靜默丟棄）
+    if (runState.invalid) {
+      errs.run_splits = "跑步分段時間格式錯誤：請填 分:秒（例：4:15）或秒數。";
+    } else if (runState.count > 0) {
       const n = normalizeRunSplits(runState.secs, timeOk ? seconds : null);
       if (!n.ok) errs.run_splits = n.error;
     }
@@ -737,21 +747,23 @@ export function ResultSubmitForm({
   }
 
   /**
+  /**
    * 把辨識到的值寫進表單（只寫不送出；使用者仍要自己按提交）。
-   * scope = "split"（只辨第二張圖）時**絕不碰**完賽時間與頁首四欄
-   * （地點／賽事／類別／年齡組／日期）——第二張圖沒有這些資訊，
-   * 寫 null 會把使用者原本填好的值清掉。
+   * B-02：明確接收 targetOcr 與 targetRaceMatch 參數，不再讀閉包內舊 state。
+   * scope = "split"（只辨第二張圖）時絕不碰完賽時間與頁首四欄。
    */
   function applyOcrValues(
+    targetOcr: OcrOutcome | null,
     useFinish: boolean,
     useStations: boolean,
     useRuns: boolean = true,
     scope: "proof" | "split" = "proof",
     /** 「全部採用」：忽略逐項開關，直接用全部有值的項目（仍受 scope 限制） */
-    takeAll: boolean = false
-  ): { finish: boolean; header: number; stations: number; runs: number } {
-    const wrote = { finish: false, header: 0, stations: 0, runs: 0 };
-    if (!ocr) return wrote;
+    takeAll: boolean = false,
+    targetRaceMatch: { id: string; name: string } | null = raceMatch
+  ): { finish: boolean; header: number; stations: number; runs: number; metrics: number } {
+    const wrote = { finish: false, header: 0, stations: 0, runs: 0, metrics: 0 };
+    if (!targetOcr) return wrote;
     const isProof = scope === "proof";
     const takeFinish = takeAll ? isProof : useFinish;
     const takeStations = takeAll ? true : useStations;
@@ -760,19 +772,19 @@ export function ResultSubmitForm({
     const hdr = takeAll
       ? { place: true, division: true, age: true, date: true }
       : ocrUseHeader;
-    if (isProof && takeFinish && ocr.finishSeconds !== null) {
-      setHh(Math.floor(ocr.finishSeconds / 3600));
-      setMm(Math.floor((ocr.finishSeconds % 3600) / 60));
-      setSs(ocr.finishSeconds % 60);
+    if (isProof && takeFinish && targetOcr.finishSeconds !== null) {
+      setHh(Math.floor(targetOcr.finishSeconds / 3600));
+      setMm(Math.floor((targetOcr.finishSeconds % 3600) / 60));
+      setSs(targetOcr.finishSeconds % 60);
       setFieldErrors((prev) => ({ ...prev, finish_time: undefined }));
       wrote.finish = true;
     }
     // 頁首四欄：只在使用者勾「採用」時寫入對應欄位（僅完賽證明圖有這些資訊）
-    const h = isProof ? ocr.header : null;
+    const h = isProof ? targetOcr.header : null;
     if (h) {
       if (hdr.place && h.place) {
-        const matched = raceMatch
-          ? (races ?? []).find((r) => r.id === raceMatch.id) ?? null
+        const matched = targetRaceMatch
+          ? (races ?? []).find((r) => r.id === targetRaceMatch.id) ?? null
           : (races ?? []).find((r) => r.name === h.place);
         if (matched) {
           pickRace(matched.id);
@@ -785,11 +797,6 @@ export function ResultSubmitForm({
       }
       if (hdr.division && h.divisionCode) {
         const dv = divisions.find((d) => d.code === h.divisionCode);
-        /*
-         * ISSUE-84：原本只 setDivision，沒有重建 athleteNames，
-         * 於是 OCR 把類別判成「雙人」時，隊友姓名欄位不會出現（陣列還是 1 格），
-         * 使用者只能手動切一次類別才會長出第二格。改用 pickDivision 一次做齊。
-         */
         if (dv) {
           pickDivision(dv);
           wrote.header += 1;
@@ -805,96 +812,152 @@ export function ResultSubmitForm({
       }
     }
 
-    if (takeRuns && ocr.runs.length > 0) {
-      // 允許部分填寫：有幾段填幾段（後端只驗每段範圍與合計）
-      setRunInput((prev) => {
-        const next = { ...prev };
-        ocr.runs.forEach((secs, idx) => {
-          const code = RUN_SPLIT_CODES[idx];
-          if (code) next[code] = formatStationTime(secs);
+    // B-02：使用保留槽位的 runSlots（run1..run8），漏段時不位移後續編號
+    const runEntries =
+      targetOcr.runSlots && Object.keys(targetOcr.runSlots).length > 0
+        ? Object.entries(targetOcr.runSlots)
+        : targetOcr.runs.map((secs, idx) => [RUN_SPLIT_CODES[idx], secs] as const);
+
+    if (takeRuns && (runEntries.length > 0 || targetOcr.avgRun !== null)) {
+      if (runEntries.length > 0) {
+        setRunInput((prev) => {
+          const next = { ...prev };
+          for (const [code, secs] of runEntries) {
+            if (code) next[code] = formatStationTime(secs);
+          }
+          return next;
         });
-        return next;
-      });
-      if (ocr.avgRun !== null) setAvgRunInput(formatStationTime(ocr.avgRun));
+        wrote.runs = runEntries.length;
+      }
+      if (targetOcr.avgRun !== null) setAvgRunInput(formatStationTime(targetOcr.avgRun));
       setRunOpen(true);
       setFieldErrors((prev) => ({ ...prev, run_splits: undefined }));
-      wrote.runs = ocr.runs.length;
+    } else if (isProof && takeFinish && targetOcr.avgRun !== null) {
+      setAvgRunInput((prev) => (prev.trim() ? prev : formatStationTime(targetOcr.avgRun!)));
+      setRunOpen(true);
     }
-    if (takeStations && Object.keys(ocr.stations).length > 0) {
+
+    if (takeStations && Object.keys(targetOcr.stations).length > 0) {
       setStationInput((prev) => {
         const next = { ...prev };
-        for (const [code, secs] of Object.entries(ocr.stations)) {
+        for (const [code, secs] of Object.entries(targetOcr.stations)) {
           next[code] = formatStationTime(secs);
         }
         return next;
       });
       setStationOpen(true);
       setFieldErrors((prev) => ({ ...prev, station_splits: undefined }));
-      wrote.stations = Object.keys(ocr.stations).length;
+      wrote.stations = Object.keys(targetOcr.stations).length;
     }
 
     /*
-     * 完賽數據（ISSUE-86）：OCR 只抽得到「時間構成」三項
-     * （RUNNING／FUNCTIONAL／ROXZONE），**抽不到名次**，名次一律手動。
-     * 有值就預填、但只是預填：使用者可以改、可以清空，不做任何強制採用。
-     * 使用者已經自己填過的欄位不覆寫（手動輸入優先於辨識結果）。
+     * B-01：完賽數據（6 欄：OV／AG／RUNNING／FUNCTIONAL／ROXZONE／AVG PACE）。
+     * 僅在相關採用開關開啟時預填（避免全部關閉仍靜默寫入）；
+     * 且 roxzone_seconds 優先讀完賽頁的 roxTargetSeconds 再退回分段表的 roxzone。
      */
-    const asSeconds = (v: unknown): number | null => {
-      if (typeof v === "number" && Number.isFinite(v)) return v;
-      if (typeof v === "string") {
-        const n = Number(v);
-        if (Number.isFinite(n) && n > 0) return n;
-        const p = parseDurationInput(v);
-        if (p.state === "ok") return p.seconds;
-      }
-      return null;
-    };
-    const prefilled: [ExtraMetricKey, number | null][] = [
-      ["running_seconds", asSeconds(ocr.runningSeconds)],
-      ["functional_seconds", asSeconds(ocr.functionalSeconds)],
-      ["roxzone_seconds", asSeconds(ocr.roxzone)],
-    ];
-    if (prefilled.some(([, v]) => v !== null)) {
-      setMetricInput((prev) => {
-        const next = { ...prev };
-        for (const [key, secs] of prefilled) {
-          if (secs === null || secs < 1) continue;
-          if ((next[key] ?? "").trim() !== "") continue;
-          next[key] = formatDurationInput(secs);
+    const shouldPrefillMetrics = takeAll || (isProof ? takeFinish : takeStations || takeRuns);
+    if (shouldPrefillMetrics) {
+      const asSeconds = (v: unknown): number | null => {
+        if (typeof v === "number" && Number.isFinite(v)) return v;
+        if (typeof v === "string") {
+          const n = Number(v);
+          if (Number.isFinite(n) && n > 0) return n;
+          const p = parseDurationInput(v);
+          if (p.state === "ok") return p.seconds;
         }
-        return next;
-      });
-      setMetricsOpen(true);
-      setFieldErrors((prev) => ({ ...prev, extra_metrics: undefined }));
+        return null;
+      };
+      const metricCandidates: [ExtraMetricKey, string | null][] = [
+        [
+          "ov_rank",
+          isProof && typeof targetOcr.ovRank === "number" && targetOcr.ovRank >= 1
+            ? String(Math.round(targetOcr.ovRank))
+            : null,
+        ],
+        [
+          "ag_rank",
+          isProof && typeof targetOcr.agRank === "number" && targetOcr.agRank >= 1
+            ? String(Math.round(targetOcr.agRank))
+            : null,
+        ],
+        [
+          "running_seconds",
+          (() => {
+            const s = isProof ? asSeconds(targetOcr.runningSeconds) : null;
+            return s !== null && s >= 1 ? formatDurationInput(s) : null;
+          })(),
+        ],
+        [
+          "functional_seconds",
+          (() => {
+            const s = isProof ? asSeconds(targetOcr.functionalSeconds) : null;
+            return s !== null && s >= 1 ? formatDurationInput(s) : null;
+          })(),
+        ],
+        [
+          "roxzone_seconds",
+          (() => {
+            const s = asSeconds(
+              isProof
+                ? (targetOcr.roxTargetSeconds ?? targetOcr.roxzone)
+                : targetOcr.roxzone
+            );
+            return s !== null && s >= 1 ? formatDurationInput(s) : null;
+          })(),
+        ],
+        [
+          "avg_pace_seconds_per_km",
+          (() => {
+            const s = isProof ? asSeconds(targetOcr.avgPaceSeconds) : null;
+            return s !== null && s >= 60 ? formatPaceInput(s) : null;
+          })(),
+        ],
+      ];
+      const available = metricCandidates.filter(([, val]) => val !== null);
+      if (available.length > 0) {
+        setMetricInput((prev) => {
+          const next = { ...prev };
+          for (const [key, val] of available) {
+            if (!val) continue;
+            if ((next[key] ?? "").trim() !== "") continue;
+            next[key] = val;
+          }
+          return next;
+        });
+        setMetricsOpen(true);
+        setFieldErrors((prev) => ({ ...prev, extra_metrics: undefined }));
+        wrote.metrics = available.length;
+      }
     }
 
     return wrote;
   }
 
   /**
-   * 面板「套用／全部採用」的共用入口：套用後**一定**回一行可觀察的文字。
-   * 之前直接呼叫 applyOcrValues，值已填過或沒東西可填時畫面完全沒動靜，
-   * 站主實測就變成「按鈕壞了」。這裡把結果轉成人看得懂的一句話。
+   * 面板「套用／全部採用」的共用入口：套用後一定回一行可觀察的文字。
    */
-  function applyOcrFromPanel(takeAll: boolean) {
-    const scope = ocrScope;
+  function applyOcrFromPanel(scope: "proof" | "split", takeAll: boolean) {
+    const targetOcr = ocrByScope[scope];
     flashNote();
-    if (!ocr) {
+    if (!targetOcr) {
       setOcrNote({ scope, kind: "empty", text: "尚未辨識：請先按上方的「自動辨識」。" });
       return;
     }
     const wrote = applyOcrValues(
+      targetOcr,
       takeAll ? scope === "proof" : ocrUseFinish,
       takeAll ? true : ocrUseStations,
       takeAll ? true : ocrUseRuns,
       scope,
-      takeAll
+      takeAll,
+      raceMatch
     );
     const parts: string[] = [];
     if (wrote.finish) parts.push("完賽時間");
     if (wrote.header > 0) parts.push(`賽事資料 ${wrote.header} 項`);
     if (wrote.stations > 0) parts.push(`8 站 ${wrote.stations} 項`);
     if (wrote.runs > 0) parts.push(`跑步分段 ${wrote.runs} 段`);
+    if (wrote.metrics > 0) parts.push(`完賽數據 ${wrote.metrics} 項`);
     if (parts.length === 0) {
       setOcrNote({
         scope,
@@ -982,19 +1045,18 @@ export function ResultSubmitForm({
       flashNote();
       return;
     }
-    if (ocrPhase === "running") {
+    if (ocrRunning) {
       setOcrNote({ scope, kind: "warn", text: "正在辨識上一張，請等它完成。" });
       flashNote();
       return;
     }
-    setOcrPhase("running");
-    setOcrScope(scope);
-    setOcr(null);
+    setOcrPhaseByScope((prev) => ({ ...prev, [scope]: "running" }));
+    setOcrByScope((prev) => ({ ...prev, [scope]: null }));
     setOcrNote(null);
     try {
       const mod = await import("@/lib/hyrox/ocr");
       if (!mod.supportsWasmSimd()) {
-        setOcrPhase("fail");
+        setOcrPhaseByScope((prev) => ({ ...prev, [scope]: "fail" }));
         setOcrNote({
           scope,
           kind: "empty",
@@ -1008,29 +1070,23 @@ export function ResultSubmitForm({
           ? mod.runOcr(selectedFile, null)
           : mod.runOcr(null, splitFile);
       let result = await runOnce();
-      /*
-       * worker 偶發失敗（實測 20 張裡有 1 張）→ 只重試一次；仍失敗就維持手動填。
-       * 不做無限重試，避免使用者卡在「辨識中」。
-       */
       if (result.status === "failed" && result.reason !== "no-simd") {
         result = await runOnce();
       }
       if (result.status === "failed") {
-        setOcrPhase("fail");
-        setOcr(result);
+        setOcrPhaseByScope((prev) => ({ ...prev, [scope]: "fail" }));
+        setOcrByScope((prev) => ({ ...prev, [scope]: result }));
         setOcrNote({ scope, kind: "empty", text: "無法辨識這張圖，請改上傳清晰一點的截圖，或手動填寫。" });
         flashNote();
         return;
       }
-      setOcr(result);
-      /*
-       * ISSUE-80：先拿地點去對後台賽事名單。命中就直接選該賽事（含 race_id），
-       * 面板顯示「已對應賽事：…」；沒命中才留給使用者手動輸入。
-       * 只有完賽證明那顆才做——第二張圖（分段表）沒有賽事地點。
-       */
+      setOcrByScope((prev) => ({ ...prev, [scope]: result }));
+
+      let matchedRace: { id: string; name: string } | null = raceMatch;
       if (scope === "proof") {
         const hit = matchRaceByPlace(result.header?.place ?? null, races);
-        setRaceMatch(hit ? { id: hit.id, name: hit.name } : null);
+        matchedRace = hit ? { id: hit.id, name: hit.name } : null;
+        setRaceMatch(matchedRace);
         if (hit) {
           setRaceId(hit.id);
           setRaceName(hit.name);
@@ -1040,21 +1096,37 @@ export function ResultSubmitForm({
       setOcrUseFinish(scope === "proof" && result.finishSeconds !== null);
       setOcrUseStations(Object.keys(result.stations).length > 0);
       setOcrUseRuns(result.runs.length > 0);
-      setOcrPhase(result.status === "ok" ? "done" : "confirm");
-      // 交叉驗證通過就即時填入；needs-confirm 只填完賽時間（分段留給人工）
+      setOcrPhaseByScope((prev) => ({
+        ...prev,
+        [scope]: result.status === "ok" ? "done" : "confirm",
+      }));
+      // B-02：直接把 result 與 matchedRace 傳進 applyOcrValues，徹底消除 stale closure；
+      // 兩張圖流程下，第二張「項目時間截圖」辨識完成後亦自動填入 8 站／8 跑段（絕不動完賽時間與賽事頁首）
+      const hasStations = Object.keys(result.stations).length > 0;
+      const hasRuns = result.runs.length > 0;
       if (result.status === "ok") {
-        applyOcrValues(scope === "proof", true, true, scope);
+        applyOcrValues(result, scope === "proof", true, true, scope, false, matchedRace);
       } else if (scope === "proof" && result.finishSeconds !== null) {
-        applyOcrValues(true, false, false, scope);
+        applyOcrValues(result, true, false, false, scope, false, matchedRace);
+      } else if (scope === "split" && (hasStations || hasRuns)) {
+        applyOcrValues(result, false, hasStations, hasRuns, "split", false, matchedRace);
       }
-      /*
-       * 辨識完也要有一句話：面板若與上一次長得一樣（例如重新辨識同一張），
-       * 沒有這行就完全看不出「重新辨識」有沒有作用。
-       */
+
       const got: string[] = [];
       if (scope === "proof" && result.finishSeconds !== null) got.push("完賽時間");
       if (Object.keys(result.stations).length > 0) got.push(`8 站 ${Object.keys(result.stations).length} 項`);
       if (result.runs.length > 0) got.push(`跑步分段 ${result.runs.length} 段`);
+      if (
+        scope === "proof" &&
+        (result.ovRank !== null ||
+          result.agRank !== null ||
+          result.runningSeconds !== null ||
+          result.functionalSeconds !== null ||
+          result.roxTargetSeconds !== null ||
+          result.avgPaceSeconds !== null)
+      ) {
+        got.push("完賽數據");
+      }
       setOcrNote({
         scope,
         kind: got.length > 0 ? "ok" : "empty",
@@ -1068,7 +1140,7 @@ export function ResultSubmitForm({
       flashNote();
     } catch (e) {
       console.warn("[ocr] 失敗", e);
-      setOcrPhase("fail");
+      setOcrPhaseByScope((prev) => ({ ...prev, [scope]: "fail" }));
     }
   }
 
@@ -1109,12 +1181,14 @@ export function ResultSubmitForm({
    * 套用時也絕不寫入 finishSeconds／race／division／age。
    */
   function renderOcrPanel(scope: "proof" | "split") {
-    if (ocrScope !== scope || !ocr) return null;
-    if (ocrPhase !== "done" && ocrPhase !== "confirm") return null;
+    const ocr = ocrByScope[scope];
+    const phase = ocrPhaseByScope[scope];
+    if (!ocr) return null;
+    if (phase !== "done" && phase !== "confirm") return null;
     return (
               <div className="slab border border-cobalt/30 bg-cobalt/[0.04] p-3">
                 <p className="text-xs leading-relaxed text-white/75">
-                  {ocrPhase === "done"
+                  {phase === "done"
                     ? scope === "proof"
                       ? "已填入以下項目，請逐項確認：完賽時間／Avg Run／8 站／8 段跑步"
                       : "已填入以下項目，請逐項確認：Avg Run／8 站／8 段跑步"
@@ -1160,7 +1234,14 @@ export function ResultSubmitForm({
                       <button
                         type="button"
                         onClick={() => {
-                          document.getElementById("station-splits-panel")?.scrollIntoView({ block: "center" });
+                          setRunOpen(true);
+                          requestAnimationFrame(() => {
+                            const el =
+                              document.getElementById("avg-run") ??
+                              document.getElementById("run-splits-panel");
+                            el?.scrollIntoView({ behavior: "smooth", block: "center" });
+                            el?.focus();
+                          });
                         }}
                         className="clip-slab min-h-9 border border-white/20 px-2.5 text-[11px] text-white/70"
                       >
@@ -1277,7 +1358,13 @@ export function ResultSubmitForm({
                         </button>
                         <button
                           type="button"
-                          onClick={() => document.getElementById("division-" + (ocr.header?.divisionCode ?? ""))?.focus()}
+                          onClick={() => {
+                            const el =
+                              document.getElementById("division-" + (ocr.header?.divisionCode ?? "")) ??
+                              document.getElementById(anchorId("division_code"));
+                            el?.scrollIntoView({ behavior: "smooth", block: "center" });
+                            el?.focus();
+                          }}
                           className="clip-slab min-h-9 border border-white/20 px-2.5 text-[11px] text-white/70"
                         >
                           修改
@@ -1336,13 +1423,15 @@ export function ResultSubmitForm({
                     </li>
                   )}
 
-                  {/* 8 段跑步（只有偵測到才顯示） */}
-                  {ocr.runs.length > 0 && (
+                  {/* 8 段跑步（只有偵測到才顯示；B-02 優先用 runSlots 顯示正確圈號） */}
+                  {(Object.keys(ocr.runSlots ?? {}).length > 0 || ocr.runs.length > 0) && (
                   <li className="flex flex-wrap items-start justify-between gap-2 border-t border-white/10 pt-2">
                     <span className="min-w-0 flex-1 break-words text-xs leading-relaxed text-white/70">
                       8 段跑步＝
-                      {ocr.runs.length === 0
-                        ? "—"
+                      {Object.keys(ocr.runSlots ?? {}).length > 0
+                        ? RUN_SPLIT_CODES.filter((code) => ocr.runSlots?.[code] !== undefined)
+                            .map((code) => `${RUN_SPLIT_LABELS[code]?.en ?? code} ${formatRunTime(ocr.runSlots[code])}`)
+                            .join("・")
                         : ocr.runs
                             .map(
                               (v, i) =>
@@ -1386,7 +1475,7 @@ export function ResultSubmitForm({
                 <div className="mt-3 flex flex-wrap gap-2">
                   <button
                     type="button"
-                    onClick={() => applyOcrFromPanel(false)}
+                    onClick={() => applyOcrFromPanel(scope, false)}
                     className="clip-slab inline-flex min-h-10 items-center border border-cobalt/55 bg-cobalt/15 px-3 text-xs font-semibold text-white/85"
                   >
                     套用
@@ -1402,7 +1491,7 @@ export function ResultSubmitForm({
                       if (scope === "proof") {
                         setOcrUseHeader({ place: true, division: true, age: true, date: true });
                       }
-                      applyOcrFromPanel(true);
+                      applyOcrFromPanel(scope, true);
                     }}
                     className="clip-slab inline-flex min-h-10 items-center border border-cobalt/55 bg-cobalt/15 px-3 text-xs font-semibold text-white/85"
                   >
@@ -2208,23 +2297,23 @@ export function ResultSubmitForm({
             <button
               type="button"
               onClick={() => void runOcrNow("proof")}
-              disabled={ocrPhase === "running"}
+              disabled={ocrRunning}
               aria-label="自動辨識完賽證明截圖：完賽時間、賽事、類別、年齡組與分段"
               className="clip-slab inline-flex min-h-11 items-center gap-2 border border-cobalt/45 bg-cobalt/[0.06] px-4 text-sm font-semibold text-white/85 transition hover:border-cobalt hover:bg-cobalt/15 disabled:opacity-60"
             >
-              {ocrPhase === "running" && ocrScope === "proof" ? (
+              {ocrPhaseByScope.proof === "running" ? (
                 <Loader2 size={15} className="animate-spin" />
               ) : null}
               自動辨識（完賽時間）
             </button>
 
-            {ocrPhase === "running" && ocrScope === "proof" && (
+            {ocrPhaseByScope.proof === "running" && (
               <p className="text-xs text-white/60">
                 辨識中…（首次需下載約 6MB，之後會快取）
               </p>
             )}
 
-            {ocrPhase === "fail" && ocrScope === "proof" && (
+            {ocrPhaseByScope.proof === "fail" && (
               <p className="text-xs text-white/60">無法辨識，請手動填寫</p>
             )}
 
@@ -2236,7 +2325,7 @@ export function ResultSubmitForm({
             與完賽證明同一個上傳器、同一個私有桶；用途是讓管理員核對分段原圖，
             同時餵 OCR 的 Pass B（表格）。按鈕文字直接沿用已批准的標籤，
             不另外造新句。 */}
-        <div id={anchorId("image_path")} className="mt-4">
+        <div id="result-field-split_image_path" className="mt-4">
           <label className={LABEL_CLASS} htmlFor="result-split-screenshot">
             <span className="min-w-0 break-words">項目時間截圖（選填）</span>
           </label>
@@ -2306,23 +2395,23 @@ export function ResultSubmitForm({
               <button
                 type="button"
                 onClick={() => void runOcrNow("split")}
-                disabled={ocrPhase === "running"}
+                disabled={ocrRunning}
                 aria-label="自動辨識項目時間截圖：均速、8 站分段、Roxzone 與 8 段跑步"
                 className="clip-slab inline-flex min-h-11 items-center gap-2 border border-cobalt/45 bg-cobalt/[0.06] px-4 text-sm font-semibold text-white/85 transition hover:border-cobalt hover:bg-cobalt/15 disabled:opacity-60"
               >
-                {ocrPhase === "running" && ocrScope === "split" ? (
+                {ocrPhaseByScope.split === "running" ? (
                   <Loader2 size={15} className="animate-spin" />
                 ) : null}
                 自動辨識（項目時間與分段）
               </button>
 
-              {ocrPhase === "running" && ocrScope === "split" && (
+              {ocrPhaseByScope.split === "running" && (
                 <p className="text-xs text-white/60">
                   辨識中…（首次需下載約 6MB，之後會快取）
                 </p>
               )}
 
-              {ocrPhase === "fail" && ocrScope === "split" && (
+              {ocrPhaseByScope.split === "fail" && (
                 <p className="text-xs text-white/60">無法辨識，請手動填寫</p>
               )}
 
@@ -2398,6 +2487,7 @@ function DivisionCard({
 }) {
   return (
     <button
+      id={`division-${division.code}`}
       type="button"
       onClick={onClick}
       aria-pressed={active}

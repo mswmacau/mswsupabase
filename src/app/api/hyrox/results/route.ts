@@ -363,16 +363,12 @@ export async function POST(request: Request) {
 
     const teamSize = Number(division.team_size ?? 1);
 
-    /* --- 隊伍欄位與類別的一致性（與 DB 觸發器同口徑，錯誤用凍結文案）--- */
+    /* --- 隊伍欄位與類別的一致性（B-18：2026-12-03 站主拍板隊伍名稱改為選填）--- */
     if (teamSize === 1) {
-      // 單人類別：表單根本不會送這兩個欄位；萬一送了就當沒看見（正規化），
-      // 不用「單人不可填隊伍」這種沒進凍結清單的訊息嚇會員。
+      // 單人類別：表單根本不會送這兩個欄位；萬一送了就當沒看見（正規化）
       teamName = null;
       teammates = [];
     } else {
-      if (!teamName) {
-        return jsonValidation({ team_name: "這個類別需要填寫隊伍名稱。" });
-      }
       if (teammates.length !== teamSize - 1) {
         return jsonValidation({ teammates: "隊友人數與所選類別不符，請檢查。" });
       }
@@ -431,12 +427,14 @@ export async function POST(request: Request) {
      *     · 沒有 race_id → 用賽事名稱正規化（trim＋小寫＋壓縮空白）比對
      *   同賽事同類別同一天仍然擋（防手滑重複提交）。
      */
+    // B-10：排除已拒絕（rejected）的舊提交，讓被駁回的會員能更正後重新提交
     const { data: sameDay, error: existingErr } = await supabase
       .from("hyrox_results")
       .select("id,race_id,race_name")
       .eq("user_id", user.id)
       .eq("division_code", divisionCode)
-      .eq("race_date", raceDate);
+      .eq("race_date", raceDate)
+      .neq("status", "rejected");
 
     if (existingErr) return dbFail("POST /api/hyrox/results read existing", existingErr);
 
@@ -676,9 +674,13 @@ export async function DELETE(request: Request) {
     if (!id) return jsonValidation({}, "缺少 id。");
 
     // 先確認這筆提交存在、屬於本人，且仍處於待審核狀態（同 /api/runs DELETE）
+    const splitColReady = await hasHyroxSplitImage(supabase);
+    const selectCols = splitColReady
+      ? "id, image_path, split_image_path, status"
+      : "id, image_path, status";
     const { data: row, error: readErr } = await supabase
       .from("hyrox_results")
-      .select("id, image_path, status")
+      .select(selectCols)
       .eq("id", id)
       .eq("user_id", user.id)
       .maybeSingle();
@@ -686,7 +688,14 @@ export async function DELETE(request: Request) {
     if (readErr) return dbFail("DELETE /api/hyrox/results read", readErr);
     if (!row) return jsonNotFound("找不到這筆提交，或它不屬於你。");
 
-    if (row.status !== "pending") {
+    const rowData = row as unknown as {
+      id: string;
+      image_path: string | null;
+      split_image_path?: string | null;
+      status: string;
+    };
+
+    if (rowData.status !== "pending") {
       return jsonConflict("已審核的提交無法刪除。");
     }
 
@@ -699,13 +708,16 @@ export async function DELETE(request: Request) {
 
     if (deleteErr) return dbFail("DELETE /api/hyrox/results delete", deleteErr);
 
-    // DB 刪成功才清 Storage（順序同 /api/runs：先刪列、再刪物件，
-    // 反過來會出現「物件刪了、列還在」的懸空路徑）
-    if (row.image_path) {
-      await supabase.storage.from(BUCKET).remove([row.image_path]);
+    // DB 刪成功才清 Storage（含完賽證明與項目時間分段圖）
+    const pathsToRemove = [rowData.image_path, rowData.split_image_path].filter(
+      (p): p is string => typeof p === "string" && p.length > 0
+    );
+    if (pathsToRemove.length > 0) {
+      await supabase.storage.from(BUCKET).remove(pathsToRemove);
     }
 
     revalidatePath("/hyrox/results");
+    revalidatePath("/dashboard");
 
     return jsonOk({ message: "已刪除該筆提交。" });
   } catch (err) {

@@ -171,7 +171,7 @@ export function parseExtraMetricsDraft(draft: ExtraMetricsDraft): ExtraMetricsDr
     if (parsed.state === "invalid") {
       errors[key] =
         key === "ov_rank" || key === "ag_rank"
-          ? `「${label}」請填整數（例：${EXTRA_METRIC_PLACEHOLDERS[key]}）。`
+          ? `「${label}」請填整數（例：${key === "ov_rank" ? "128" : "12"}）。`
           : key === "avg_pace_seconds_per_km"
             ? `「${label}」格式錯誤：請填 分:秒（例：4:51）。`
             : `「${label}」格式錯誤：請填 分:秒 或 時:分:秒（例：52:03／1:15:00）。`;

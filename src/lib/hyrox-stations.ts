@@ -26,7 +26,7 @@ export interface HyroxStation {
 }
 
 /**
- * 8 站固定順序（HYROX 官方順序；工單 §四-1 的 8 個名稱逐字照抄，不得改寫）。
+ * 8 站固定順序（HYROX 官方順序；中文名稱參照 HYROX 中國官方標準轉繁體）。
  * 順序同時是表單的列序與站榜 pill 的次序——Pill／表單／DB 白名單必須同一份。
  */
 export const HYROX_STATIONS: readonly HyroxStation[] = [
@@ -34,10 +34,10 @@ export const HYROX_STATIONS: readonly HyroxStation[] = [
   { code: "sled_push", en: "Sled Push", zh: "推雪橇", order: 2 },
   { code: "sled_pull", en: "Sled Pull", zh: "拉雪橇", order: 3 },
   { code: "burpee_broad_jump", en: "Burpee Broad Jumps", zh: "波比跳遠", order: 4 },
-  { code: "rowing", en: "Rowing", zh: "划船", order: 5 },
-  { code: "farmers_carry", en: "Farmers Carry", zh: "農夫提", order: 6 },
-  { code: "sandbag_lunge", en: "Sandbag Lunges", zh: "沙袋弓步", order: 7 },
-  { code: "wall_ball", en: "Wall Balls", zh: "牆球", order: 8 },
+  { code: "rowing", en: "Rowing", zh: "划船機", order: 5 },
+  { code: "farmers_carry", en: "Farmers Carry", zh: "農夫行走", order: 6 },
+  { code: "sandbag_lunge", en: "Sandbag Lunges", zh: "沙袋弓箭步", order: 7 },
+  { code: "wall_ball", en: "Wall Balls", zh: "藥球投擲", order: 8 },
 ] as const;
 
 /** 8 個合法 key（白名單比對用） */

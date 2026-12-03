@@ -153,8 +153,9 @@ const nextConfig: NextConfig = {
        */
       `img-src 'self' data: blob: https://${SUPABASE_HOST} https://${SUPABASE_STORAGE_HOST}`,
       "font-src 'self' data:",
-      // ISSUE-61：REST / Auth / Realtime 與 Storage 直傳都只限本專案
-      `connect-src 'self' https://${SUPABASE_HOST} wss://${SUPABASE_HOST} https://${SUPABASE_STORAGE_HOST}`,
+      // ISSUE-61 & B-01：REST / Auth / Realtime 與 Storage 直傳只限本專案；
+      // 補上 data: 供自架 Tesseract WASM 內部 fetch base64 payload，消除 console CSP 報錯
+      `connect-src 'self' data: https://${SUPABASE_HOST} wss://${SUPABASE_HOST} https://${SUPABASE_STORAGE_HOST}`,
       "object-src 'none'",
       "base-uri 'self'",
       "form-action 'self'",
