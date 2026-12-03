@@ -57,6 +57,7 @@ import {
 import {
   isUuid,
   jsonBadJson,
+  jsonConflict,
   jsonErr,
   jsonInternal,
   jsonMethodNotAllowed,
@@ -65,6 +66,7 @@ import {
   jsonValidation,
   readJson,
 } from "@/lib/api";
+import { todayISO } from "@/lib/utils";
 
 /** 私有桶與 signed URL（同 /api/admin/hyrox/registrations 的做法） */
 const PROOF_BUCKET = "run-screenshots";
@@ -121,10 +123,11 @@ type RawRow = {
 };
 
 /**
- * PATCH 的可改欄位白名單（工單 §三-2）。
- * 刻意只有 station_splits：status／admin_note 走 /results/review 的狀態機，
- * finish_seconds 走不了（改了要重算合計），把可寫欄位收斂成一個，
- * 就不會出現「多帶一個 status 就自己核可自己」的越權面。
+ * PATCH 的可改欄位白名單：
+ *   · 分段與完賽數據：station_splits、run_splits、avg_run_seconds、extra_metrics
+ *   · 基本成績資料（管理員修正誤核可／誤填的完賽榜資料）：
+ *     division_code、finish_time、finish_seconds、race_name、race_date、
+ *     age_group、athlete_name、team_name、teammates、note、status、admin_note
  */
 const PATCHABLE = [
   "station_splits",
@@ -133,7 +136,26 @@ const PATCHABLE = [
   "age_group",
   "athlete_name",
   "extra_metrics",
+  "division_code",
+  "finish_time",
+  "finish_seconds",
+  "race_name",
+  "race_date",
+  "team_name",
+  "teammates",
+  "note",
+  "status",
+  "admin_note",
 ] as const;
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const FINISH_TIME_RE = /^(\d{1,2}):([0-5]\d):([0-5]\d)$/;
+
+function isRealDate(s: string): boolean {
+  if (!DATE_RE.test(s)) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
 
 /** 完賽數據：把 DB 的 jsonb 收斂成只含白名單 key 的物件（形狀異常一律當未填） */
 function readMetrics(raw: unknown): Record<string, number> | null {
@@ -285,7 +307,10 @@ export async function DELETE(request: Request) {
     }
 
     revalidatePath("/hyrox/results");
-    revalidateTag(HYROX_RESULTS_TAG, { expire: 60 });
+    revalidatePath("/admin/review");
+    revalidatePath("/admin/hyrox-divisions");
+    revalidatePath("/dashboard");
+    revalidateTag(HYROX_RESULTS_TAG, { expire: 0 });
 
     await writeAuditLog(
       supabase,
@@ -557,12 +582,34 @@ export async function PATCH(request: Request) {
     const hasAge = "age_group" in body;
     const hasAthlete = "athlete_name" in body;
     const hasMetrics = "extra_metrics" in body;
+    const hasDivision = "division_code" in body;
+    const hasFinishTime = "finish_time" in body || "finish_seconds" in body;
+    const hasRaceName = "race_name" in body;
+    const hasRaceDate = "race_date" in body;
+    const hasTeamName = "team_name" in body;
+    const hasTeammates = "teammates" in body;
+    const hasNote = "note" in body;
+    const hasStatus = "status" in body;
+    const hasAdminNote = "admin_note" in body;
 
-    if (!hasStation && !hasRuns && !hasAvg && !hasAge && !hasAthlete && !hasMetrics) {
-      return jsonValidation(
-        {},
-        "沒有要修改的內容（可改 station_splits、run_splits 或 avg_run_seconds）。"
-      );
+    if (
+      !hasStation &&
+      !hasRuns &&
+      !hasAvg &&
+      !hasAge &&
+      !hasAthlete &&
+      !hasMetrics &&
+      !hasDivision &&
+      !hasFinishTime &&
+      !hasRaceName &&
+      !hasRaceDate &&
+      !hasTeamName &&
+      !hasTeammates &&
+      !hasNote &&
+      !hasStatus &&
+      !hasAdminNote
+    ) {
+      return jsonValidation({}, "沒有要修改的內容。");
     }
 
     /* --- 欄位存在性：未貼 migration 時明確告知，不要讓管理員以為存進去了 --- */
@@ -602,9 +649,9 @@ export async function PATCH(request: Request) {
     const { data: row, error: readErr } = await supabase
       .from("hyrox_results")
       .select(
-        "id,finish_seconds,division_code,race_name," +
+        "id,finish_seconds,division_code,race_name,race_date,team_name,teammates,note,status,admin_note," +
           "profile:profiles!hyrox_results_user_id_fkey(display_name,is_test)," +
-          "division:hyrox_divisions(label)"
+          "division:hyrox_divisions(label,team_size)"
       )
       .eq("id", id)
       .maybeSingle();
@@ -620,14 +667,168 @@ export async function PATCH(request: Request) {
       finish_seconds: number;
       division_code: string;
       race_name: string;
+      race_date: string;
+      team_name: string | null;
+      teammates: unknown;
+      note: string | null;
+      status: ResultStatus;
+      admin_note: string | null;
       profile: { display_name: string | null; is_test?: boolean | null } | null;
-      division: { label: string } | null;
+      division: { label: string; team_size?: number } | null;
     };
-
-    const finishSeconds = Number(current.finish_seconds ?? 0);
 
     const patch: Record<string, unknown> = {};
     const auditParts: string[] = [];
+    let nextFinishSeconds = Number(current.finish_seconds ?? 0);
+    let nextDivisionCode = current.division_code;
+    let nextDivisionLabel = current.division?.label ?? current.division_code;
+    let nextTeamSize = Number(current.division?.team_size ?? 1);
+    let nextRaceName = current.race_name;
+
+    /* --- 完賽時間（支援 finish_time="HH:MM:SS" 或 finish_seconds=整數）--- */
+    if (hasFinishTime) {
+      let parsedSec: number | null = null;
+      if (typeof body.finish_time === "string" && body.finish_time.trim() !== "") {
+        const m = FINISH_TIME_RE.exec(body.finish_time.trim());
+        if (!m) {
+          return jsonValidation({ finish_time: "完賽時間格式錯誤（請用 HH:MM:SS，例：01:15:30）。" });
+        }
+        const h = Number(m[1]);
+        const mm = Number(m[2]);
+        const ss = Number(m[3]);
+        if (h > 23) {
+          return jsonValidation({ finish_time: "完賽時間格式錯誤（請用 HH:MM:SS）。" });
+        }
+        parsedSec = h * 3600 + mm * 60 + ss;
+      } else if (typeof body.finish_seconds === "number" && Number.isInteger(body.finish_seconds)) {
+        parsedSec = body.finish_seconds;
+      } else {
+        return jsonValidation({ finish_time: "請填寫有效的完賽時間（HH:MM:SS）。" });
+      }
+      if (parsedSec < 600 || parsedSec > 28800) {
+        return jsonValidation({ finish_time: "完賽時間需介於 00:10:00 至 08:00:00 之間。" });
+      }
+      nextFinishSeconds = parsedSec;
+      patch.finish_seconds = parsedSec;
+      auditParts.push(`完賽時間=${finishLabel(parsedSec)}`);
+    }
+
+    /* --- 比賽類別（驗證存在於 hyrox_divisions，同步取得 team_size）--- */
+    if (hasDivision) {
+      const code = typeof body.division_code === "string" ? body.division_code.trim() : "";
+      if (!code) {
+        return jsonValidation({ division_code: "請選擇比賽類別。" });
+      }
+      const { data: div, error: divErr } = await supabase
+        .from("hyrox_divisions")
+        .select("code, label, team_size")
+        .eq("code", code)
+        .maybeSingle();
+      if (divErr) return jsonInternal("PATCH /api/admin/hyrox/results division", divErr);
+      if (!div) {
+        return jsonValidation({ division_code: "找不到這個比賽類別。" });
+      }
+      const d = div as { code: string; label: string; team_size: number };
+      nextDivisionCode = d.code;
+      nextDivisionLabel = d.label;
+      nextTeamSize = Number(d.team_size ?? 1);
+      patch.division_code = d.code;
+      auditParts.push(`類別=${d.label}`);
+    }
+
+    /* --- 隊伍名稱與隊友（依最終 team_size 與 hyrox_results_guard 同步檢查）--- */
+    if (hasDivision || hasTeamName || hasTeammates) {
+      if (nextTeamSize === 1) {
+        patch.team_name = null;
+        patch.teammates = [];
+      } else {
+        const rawTeamName = hasTeamName ? body.team_name : current.team_name;
+        const trimmedTeam =
+          typeof rawTeamName === "string" ? rawTeamName.trim() : "";
+        if (trimmedTeam.length > 40) {
+          return jsonValidation({ team_name: "隊伍名稱請填 40 字以內。" });
+        }
+        patch.team_name = trimmedTeam === "" ? null : trimmedTeam;
+
+        const rawMates = hasTeammates ? body.teammates : current.teammates;
+        const matesList = Array.isArray(rawMates)
+          ? rawMates.map((m) => (typeof m === "string" ? m.trim() : "")).filter(Boolean)
+          : [];
+        const needMates = nextTeamSize - 1;
+        if (matesList.length !== needMates) {
+          return jsonValidation({
+            teammates: `${nextDivisionLabel}需要填寫 ${needMates} 位隊友姓名。`,
+          });
+        }
+        if (matesList.some((m) => m.length > 40)) {
+          return jsonValidation({ teammates: "每位隊友姓名請填 40 字以內。" });
+        }
+        patch.teammates = matesList;
+      }
+      if (hasTeamName) auditParts.push("隊伍名稱");
+      if (hasTeammates) auditParts.push("隊友");
+    }
+
+    /* --- 賽事名稱 --- */
+    if (hasRaceName) {
+      const rn = typeof body.race_name === "string" ? body.race_name.trim() : "";
+      if (rn.length < 1 || rn.length > 80) {
+        return jsonValidation({ race_name: "請填寫賽事名稱（1–80 字）。" });
+      }
+      nextRaceName = rn;
+      patch.race_name = rn;
+      auditParts.push(`賽事=${rn}`);
+    }
+
+    /* --- 比賽日期 --- */
+    if (hasRaceDate) {
+      const rd = typeof body.race_date === "string" ? body.race_date.trim() : "";
+      if (!isRealDate(rd) || rd > todayISO()) {
+        return jsonValidation({ race_date: "請填寫有效的比賽日期（不可晚於今日）。" });
+      }
+      patch.race_date = rd;
+      auditParts.push(`日期=${rd}`);
+    }
+
+    /* --- 備註 --- */
+    if (hasNote) {
+      const rawNote = body.note;
+      if (rawNote === null || rawNote === undefined || String(rawNote).trim() === "") {
+        patch.note = null;
+      } else if (typeof rawNote === "string" && rawNote.trim().length <= 300) {
+        patch.note = rawNote.trim();
+      } else {
+        return jsonValidation({ note: "備註請填 300 字以內。" });
+      }
+      auditParts.push("備註");
+    }
+
+    /* --- 狀態與拒絕原因（讓管理員可把誤核可的資料退回待審或改為拒絕）--- */
+    if (hasStatus || hasAdminNote) {
+      const nextStatus = hasStatus
+        ? (typeof body.status === "string" ? body.status.trim() : "")
+        : current.status;
+      if (!(STATUS_VALUES as readonly string[]).includes(nextStatus)) {
+        return jsonValidation({ status: "狀態只接受 pending / approved / rejected。" });
+      }
+      const nextNoteRaw = hasAdminNote ? body.admin_note : current.admin_note;
+      const nextAdminNote =
+        typeof nextNoteRaw === "string" ? nextNoteRaw.trim().slice(0, 500) : "";
+      if (nextStatus === "rejected" && nextAdminNote.length < 2) {
+        return jsonValidation({ admin_note: "改為已拒絕時請填寫拒絕原因（至少 2 個字）。" });
+      }
+      if (hasStatus) {
+        patch.status = nextStatus as ResultStatus;
+        patch.reviewed_by = actorId;
+        patch.reviewed_at = new Date().toISOString();
+        auditParts.push(`狀態=${nextStatus}`);
+      }
+      if (hasAdminNote || (hasStatus && nextStatus !== "rejected")) {
+        patch.admin_note = nextAdminNote === "" ? null : nextAdminNote;
+      }
+    }
+
+    const finishSeconds = nextFinishSeconds;
     let stationFilled = 0;
     let runsFilled = 0;
 
@@ -697,10 +898,13 @@ export async function PATCH(request: Request) {
       .eq("id", id);
 
     if (updateErr) {
+      if (updateErr.code === "23505") {
+        return jsonConflict("同一會員在這個類別、日期與賽事已有另一筆未拒絕的成績。");
+      }
       // 觸發器的 P0001（合計／白名單）是可讀的業務錯誤，原樣回 400
       if (updateErr.code === "P0001") {
         return jsonErr(
-          String(updateErr.message ?? "分段格式錯誤。"),
+          String(updateErr.message ?? "資料格式錯誤。"),
           "VALIDATION",
           400
         );
@@ -727,21 +931,22 @@ export async function PATCH(request: Request) {
 
     /* --- 稽核（best-effort；action 沿用既有的 'update'）--- */
     const displayName = current.profile?.display_name ?? "未取得";
-    const divisionLabel = current.division?.label ?? current.division_code;
 
     await writeAuditLog(
       supabase,
       actorId,
       "hyrox_results",
       "update",
-      `修改${auditParts.join("、")}：${displayName} ${divisionLabel} ` +
-        `${finishLabel(finishSeconds)}（${current.race_name}）`
+      `修改${auditParts.join("、")}：${displayName} ${nextDivisionLabel} ` +
+        `${finishLabel(finishSeconds)}（${nextRaceName}）`
     );
 
-    // 公開榜（站榜也在同一個 tag 下）＋ 後台名單
-    revalidateTag(HYROX_RESULTS_TAG, { expire: 60 });
+    // 公開榜（站榜也在同一個 tag 下）＋ 後台名單立即失效
+    revalidateTag(HYROX_RESULTS_TAG, { expire: 0 });
     revalidatePath("/hyrox/results");
     revalidatePath("/admin/review");
+    revalidatePath("/admin/hyrox-divisions");
+    revalidatePath("/dashboard");
 
     return jsonOk({
       message: "已儲存。",
@@ -751,6 +956,19 @@ export async function PATCH(request: Request) {
       ...(hasAge ? { age_group: patch.age_group } : {}),
       ...(hasAthlete ? { athlete_name: patch.athlete_name } : {}),
       ...(hasMetrics ? { extra_metrics: patch.extra_metrics } : {}),
+      ...(hasDivision
+        ? { division_code: nextDivisionCode, division_label: nextDivisionLabel }
+        : {}),
+      ...(hasFinishTime
+        ? { finish_seconds: finishSeconds, finish_label: finishLabel(finishSeconds) }
+        : {}),
+      ...(hasRaceName ? { race_name: patch.race_name } : {}),
+      ...(hasRaceDate ? { race_date: patch.race_date } : {}),
+      ...(hasDivision || hasTeamName ? { team_name: patch.team_name } : {}),
+      ...(hasDivision || hasTeammates ? { teammates: patch.teammates } : {}),
+      ...(hasNote ? { note: patch.note } : {}),
+      ...(hasStatus ? { status: patch.status } : {}),
+      ...("admin_note" in patch ? { admin_note: patch.admin_note } : {}),
     });
   } catch (err) {
     return jsonInternal("PATCH /api/admin/hyrox/results", err);

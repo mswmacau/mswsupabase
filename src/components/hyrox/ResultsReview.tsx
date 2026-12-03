@@ -26,12 +26,13 @@ import {
   Download,
   ExternalLink,
   Loader2,
+  Pencil,
   RefreshCw,
   Save,
   Trash2,
   X,
 } from "lucide-react";
-import { AdminError, AdminModal, AdminNotice } from "@/components/admin/ui";
+import { AdminError, AdminModal, AdminNotice, Field } from "@/components/admin/ui";
 import { patchHyrox, postHyrox, type HyroxApiResult } from "@/components/hyrox/api";
 import { divisionEn } from "@/lib/hyrox-division-en";
 import { formatDate } from "@/lib/utils";
@@ -225,10 +226,16 @@ async function fetchList(
  * src/app/admin/review/tabs/hyrox-results.tsx 有明確傳
  * `access.review === "full"`。
  */
-export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
+export function ResultsReview({
+  canExport = false,
+  initialStatus = "pending",
+}: {
+  canExport?: boolean;
+  initialStatus?: StatusFilter;
+}) {
   const router = useRouter();
 
-  const [status, setStatus] = useState<StatusFilter>("pending");
+  const [status, setStatus] = useState<StatusFilter>(initialStatus);
   const [rows, setRows] = useState<AdminResultRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [slow, setSlow] = useState(false);
@@ -251,6 +258,185 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
   const [deletePending, setDeletePending] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleteUnavailable, setDeleteUnavailable] = useState(false);
+
+  /* 編輯基本資料（2026-12-04）：管理員可修正已確認／待審／已拒絕完賽榜資料 */
+  type DivisionOption = { code: string; label: string; team_size: number };
+  const [divisions, setDivisions] = useState<DivisionOption[]>([]);
+  const [editTarget, setEditTarget] = useState<AdminResultRow | null>(null);
+  const [editDraft, setEditDraft] = useState<{
+    division_code: string;
+    finish_time: string;
+    race_name: string;
+    race_date: string;
+    athlete_name: string;
+    age_group: string;
+    team_name: string;
+    teammates: string[];
+    note: string;
+    status: StatusFilter;
+    admin_note: string;
+  } | null>(null);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+
+  async function ensureDivisions() {
+    if (divisions.length > 0) return;
+    try {
+      const res = await fetch("/api/admin/hyrox/divisions", { cache: "no-store" });
+      const data = (await res.json().catch(() => null)) as
+        | { ok?: boolean; divisions?: DivisionOption[] }
+        | null;
+      if (res.ok && data?.ok && Array.isArray(data.divisions)) {
+        setDivisions(data.divisions);
+      }
+    } catch {
+      /* 讀不到類別清單時仍可編輯其他欄位 */
+    }
+  }
+
+  function openEdit(row: AdminResultRow) {
+    void ensureDivisions();
+    setEditTarget(row);
+    setEditError(null);
+    setEditDraft({
+      division_code: row.division_code,
+      finish_time: row.finish_label,
+      race_name: row.race_name,
+      race_date: row.race_date,
+      athlete_name: row.athlete_name ?? "",
+      age_group: row.age_group ?? "",
+      team_name: row.team_name ?? "",
+      teammates: [...(row.teammates ?? [])],
+      note: row.note ?? "",
+      status: row.status,
+      admin_note: row.admin_note ?? "",
+    });
+  }
+
+  const selectedEditDivision = editDraft
+    ? divisions.find((d) => d.code === editDraft.division_code) ?? null
+    : null;
+  const editTeamSize = selectedEditDivision
+    ? selectedEditDivision.team_size
+    : editDraft && editDraft.division_code.includes("relay")
+      ? 4
+      : editDraft && editDraft.division_code.includes("double")
+        ? 2
+        : 1;
+
+  async function saveEdit() {
+    if (!editTarget || !editDraft || editSaving) return;
+    setEditError(null);
+
+    const finishTime = editDraft.finish_time.trim();
+    if (!/^\d{1,2}:[0-5]\d:[0-5]\d$/.test(finishTime)) {
+      setEditError("完賽時間格式錯誤（請填 HH:MM:SS，例：01:15:30）。");
+      return;
+    }
+    const raceName = editDraft.race_name.trim();
+    if (raceName.length < 1 || raceName.length > 80) {
+      setEditError("請填寫賽事名稱（1–80 字）。");
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(editDraft.race_date.trim())) {
+      setEditError("請填寫有效的比賽日期。");
+      return;
+    }
+    const needMates = Math.max(0, editTeamSize - 1);
+    const mates =
+      needMates > 0
+        ? Array.from({ length: needMates }, (_, i) => (editDraft.teammates[i] ?? "").trim())
+        : [];
+    if (needMates > 0 && mates.some((m) => m === "")) {
+      setEditError(`此類別需要填寫 ${needMates} 位隊友姓名。`);
+      return;
+    }
+    if (editDraft.status === "rejected" && editDraft.admin_note.trim().length < 2) {
+      setEditError("狀態改為「已拒絕」時請填寫拒絕原因（至少 2 個字）。");
+      return;
+    }
+
+    setEditSaving(true);
+    const res = await patchHyrox<{
+      message?: string;
+      division_code?: string;
+      division_label?: string;
+      finish_seconds?: number;
+      finish_label?: string;
+      race_name?: string;
+      race_date?: string;
+      age_group?: string | null;
+      athlete_name?: string | null;
+      team_name?: string | null;
+      teammates?: string[];
+      note?: string | null;
+      status?: StatusFilter;
+      admin_note?: string | null;
+    }>("/api/admin/hyrox/results", {
+      id: editTarget.id,
+      division_code: editDraft.division_code,
+      finish_time: finishTime,
+      race_name: raceName,
+      race_date: editDraft.race_date.trim(),
+      athlete_name: editDraft.athlete_name.trim() === "" ? null : editDraft.athlete_name.trim(),
+      age_group: editDraft.age_group.trim() === "" ? null : editDraft.age_group.trim(),
+      team_name:
+        editTeamSize > 1 && editDraft.team_name.trim() !== ""
+          ? editDraft.team_name.trim()
+          : null,
+      teammates: mates,
+      note: editDraft.note.trim() === "" ? null : editDraft.note.trim(),
+      status: editDraft.status,
+      admin_note: editDraft.admin_note.trim() === "" ? null : editDraft.admin_note.trim(),
+    });
+    setEditSaving(false);
+
+    if (!res.ok) {
+      setEditError(res.error);
+      return;
+    }
+
+    const updatedStatus = res.status ?? editDraft.status;
+    if (updatedStatus !== status) {
+      setRows((prev) => prev.filter((r) => r.id !== editTarget.id));
+    } else {
+      setRows((prev) =>
+        prev.map((r) =>
+          r.id === editTarget.id
+            ? {
+                ...r,
+                division_code: res.division_code ?? editDraft.division_code,
+                division_label: res.division_label ?? r.division_label,
+                finish_seconds: res.finish_seconds ?? r.finish_seconds,
+                finish_label: res.finish_label ?? finishTime,
+                race_name: res.race_name ?? raceName,
+                race_date: res.race_date ?? editDraft.race_date.trim(),
+                athlete_name:
+                  res.athlete_name !== undefined
+                    ? res.athlete_name
+                    : editDraft.athlete_name.trim() || null,
+                age_group:
+                  res.age_group !== undefined
+                    ? res.age_group
+                    : editDraft.age_group.trim() || null,
+                team_name: res.team_name !== undefined ? res.team_name : r.team_name,
+                teammates: res.teammates ?? mates,
+                note: res.note !== undefined ? res.note : editDraft.note.trim() || null,
+                status: updatedStatus,
+                admin_note:
+                  res.admin_note !== undefined
+                    ? res.admin_note
+                    : editDraft.admin_note.trim() || null,
+              }
+            : r
+        )
+      );
+    }
+    setEditTarget(null);
+    setEditDraft(null);
+    setNotice(res.message ?? "已儲存。");
+    router.refresh();
+  }
 
   /* 8 站分段（2026-11-29）：一次只展開一列，草稿存「使用者打的字」 */
   const [stationOpenId, setStationOpenId] = useState<string | null>(null);
@@ -705,10 +891,16 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
         </div>
       )}
 
-      {/* 空狀態（§1.5-⑥：名單空 → 凍結文案） */}
+      {/* 空狀態 */}
       {!loading && !error && rows.length === 0 && (
         <div className="card-dark px-4 py-14 text-center">
-          <p className="text-sm text-white/75">目前沒有待審核的完賽成績。</p>
+          <p className="text-sm text-white/75">
+            {status === "pending"
+              ? "目前沒有待審核的完賽成績。"
+              : status === "approved"
+                ? "目前沒有已確認的完賽成績。"
+                : "目前沒有已拒絕的完賽成績。"}
+          </p>
           <p className="mt-1 text-xs text-white/50">
             {status === "pending"
               ? "會員提交完賽截圖後會出現在這裡。"
@@ -1242,6 +1434,14 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
                     )}
                     <button
                       type="button"
+                      onClick={() => openEdit(row)}
+                      disabled={busyId === row.id}
+                      className="btn-base btn-ghost min-h-11 flex-1 px-4 py-2 text-sm disabled:opacity-60"
+                    >
+                      <Pencil size={15} /> 編輯
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => {
                         setDeleteTarget(row);
                         setDeleteError(null);
@@ -1257,6 +1457,266 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
             );
           })}
         </ul>
+      )}
+
+      {/* 編輯基本資料（任何狀態都可修正，包含已確認上榜的錯漏資料） */}
+      {editTarget && editDraft && (
+        <AdminModal
+          title="編輯完賽榜資料"
+          description="修改完賽成績的基本資料或審核狀態；儲存後前台完賽排行榜會即時同步。"
+          onClose={() => {
+            if (!editSaving) {
+              setEditTarget(null);
+              setEditDraft(null);
+            }
+          }}
+          dismissible={!editSaving}
+          width="max-w-2xl"
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditTarget(null);
+                  setEditDraft(null);
+                }}
+                disabled={editSaving}
+                className="btn-base btn-ghost min-h-11 px-4 text-sm disabled:opacity-60"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => void saveEdit()}
+                disabled={editSaving}
+                className="btn-base btn-vital min-h-11 px-4 text-sm disabled:opacity-60"
+              >
+                {editSaving ? (
+                  <>
+                    <Loader2 size={15} className="animate-spin" /> 儲存中…
+                  </>
+                ) : (
+                  <>
+                    <Save size={15} /> 儲存變更
+                  </>
+                )}
+              </button>
+            </>
+          }
+        >
+          <div className="space-y-4">
+            {editError && <AdminError message={editError} />}
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="審核狀態" htmlFor="edit-result-status">
+                <select
+                  id="edit-result-status"
+                  className="field"
+                  value={editDraft.status}
+                  onChange={(e) =>
+                    setEditDraft((prev) =>
+                      prev ? { ...prev, status: e.target.value as StatusFilter } : prev
+                    )
+                  }
+                >
+                  <option value="approved">已確認（顯示於完賽榜）</option>
+                  <option value="pending">待審核（暫離公開榜）</option>
+                  <option value="rejected">已拒絕（不列公開榜）</option>
+                </select>
+              </Field>
+
+              <Field label="比賽類別" htmlFor="edit-result-division">
+                <select
+                  id="edit-result-division"
+                  className="field"
+                  value={editDraft.division_code}
+                  onChange={(e) => {
+                    const nextCode = e.target.value;
+                    const div = divisions.find((d) => d.code === nextCode);
+                    const nextSize = div?.team_size ?? 1;
+                    setEditDraft((prev) => {
+                      if (!prev) return prev;
+                      const need = Math.max(0, nextSize - 1);
+                      const nextMates = Array.from(
+                        { length: need },
+                        (_, idx) => prev.teammates[idx] ?? ""
+                      );
+                      return {
+                        ...prev,
+                        division_code: nextCode,
+                        team_name: nextSize === 1 ? "" : prev.team_name,
+                        teammates: nextMates,
+                      };
+                    });
+                  }}
+                >
+                  {(divisions.length > 0
+                    ? divisions
+                    : [
+                        {
+                          code: editTarget.division_code,
+                          label: editTarget.division_label,
+                          team_size: editTeamSize,
+                        },
+                      ]
+                  ).map((d) => (
+                    <option key={d.code} value={d.code}>
+                      {d.label}
+                      {divisionEn(d.code, d.label) ? ` (${divisionEn(d.code, d.label)})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+
+            {editDraft.status === "rejected" && (
+              <Field label="拒絕原因（改為已拒絕時必填）" htmlFor="edit-result-admin-note">
+                <textarea
+                  id="edit-result-admin-note"
+                  rows={2}
+                  maxLength={500}
+                  className="field w-full resize-y"
+                  value={editDraft.admin_note}
+                  onChange={(e) =>
+                    setEditDraft((prev) => (prev ? { ...prev, admin_note: e.target.value } : prev))
+                  }
+                />
+              </Field>
+            )}
+
+            <div className="grid gap-4 sm:grid-cols-3">
+              <Field
+                label="完賽時間（HH:MM:SS）"
+                htmlFor="edit-result-finish"
+                hint="例：01:15:30"
+              >
+                <input
+                  id="edit-result-finish"
+                  className="field tnum"
+                  value={editDraft.finish_time}
+                  onChange={(e) =>
+                    setEditDraft((prev) => (prev ? { ...prev, finish_time: e.target.value } : prev))
+                  }
+                  maxLength={8}
+                />
+              </Field>
+
+              <Field label="賽事名稱" htmlFor="edit-result-race">
+                <input
+                  id="edit-result-race"
+                  className="field"
+                  value={editDraft.race_name}
+                  onChange={(e) =>
+                    setEditDraft((prev) => (prev ? { ...prev, race_name: e.target.value } : prev))
+                  }
+                  maxLength={80}
+                />
+              </Field>
+
+              <Field label="比賽日期" htmlFor="edit-result-date">
+                <input
+                  id="edit-result-date"
+                  type="date"
+                  className="field"
+                  value={editDraft.race_date}
+                  onChange={(e) =>
+                    setEditDraft((prev) => (prev ? { ...prev, race_date: e.target.value } : prev))
+                  }
+                />
+              </Field>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="運動員姓名" htmlFor="edit-result-athlete">
+                <input
+                  id="edit-result-athlete"
+                  className="field"
+                  value={editDraft.athlete_name}
+                  onChange={(e) =>
+                    setEditDraft((prev) =>
+                      prev ? { ...prev, athlete_name: e.target.value } : prev
+                    )
+                  }
+                  maxLength={40}
+                />
+              </Field>
+
+              <Field
+                label="年齡組別（選填）"
+                htmlFor="edit-result-age"
+                hint="例：35-39、U40 或 40+"
+              >
+                <input
+                  id="edit-result-age"
+                  className="field"
+                  value={editDraft.age_group}
+                  onChange={(e) =>
+                    setEditDraft((prev) => (prev ? { ...prev, age_group: e.target.value } : prev))
+                  }
+                  maxLength={10}
+                />
+              </Field>
+            </div>
+
+            {editTeamSize > 1 && (
+              <div className="space-y-3 border-t border-white/10 pt-3">
+                <Field label="隊伍名稱（選填）" htmlFor="edit-result-team-name">
+                  <input
+                    id="edit-result-team-name"
+                    className="field"
+                    value={editDraft.team_name}
+                    onChange={(e) =>
+                      setEditDraft((prev) =>
+                        prev ? { ...prev, team_name: e.target.value } : prev
+                      )
+                    }
+                    maxLength={40}
+                  />
+                </Field>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {Array.from({ length: editTeamSize - 1 }).map((_, idx) => (
+                    <Field
+                      key={idx}
+                      label={`隊友 ${idx + 1} 姓名 *`}
+                      htmlFor={`edit-result-mate-${idx}`}
+                    >
+                      <input
+                        id={`edit-result-mate-${idx}`}
+                        className="field"
+                        value={editDraft.teammates[idx] ?? ""}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setEditDraft((prev) => {
+                            if (!prev) return prev;
+                            const next = Array.from(
+                              { length: editTeamSize - 1 },
+                              (__, i) => (i === idx ? val : prev.teammates[i] ?? "")
+                            );
+                            return { ...prev, teammates: next };
+                          });
+                        }}
+                        maxLength={40}
+                      />
+                    </Field>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <Field label="備註（選填）" htmlFor="edit-result-note">
+              <textarea
+                id="edit-result-note"
+                rows={2}
+                maxLength={300}
+                className="field w-full resize-y"
+                value={editDraft.note}
+                onChange={(e) =>
+                  setEditDraft((prev) => (prev ? { ...prev, note: e.target.value } : prev))
+                }
+              />
+            </Field>
+          </div>
+        </AdminModal>
       )}
 
       {/* 大圖：沿用後台既有 Modal（Esc 關閉、焦點鎖在面板內） */}

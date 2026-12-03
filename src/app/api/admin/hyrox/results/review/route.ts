@@ -145,9 +145,11 @@ export async function POST(request: Request) {
           (adminNote ? `，原因「${adminNote.slice(0, 60)}」` : "")
     );
 
-    /* --- 快取失效：公開榜（tag）＋兩個頁面路徑（同 admin/hyrox/events 的做法）--- */
-    revalidateTag(HYROX_RESULTS_TAG, { expire: 60 });
+    /* --- 快取失效：公開榜（tag）立即失效＋三個頁面路徑 --- */
+    revalidateTag(HYROX_RESULTS_TAG, { expire: 0 });
     revalidatePath("/hyrox/results");
+    revalidatePath("/admin/hyrox-divisions");
+    revalidatePath("/dashboard");
     revalidatePath("/admin/review");
 
     return jsonOk({ message: action === "approve" ? "已確認。" : "已拒絕。" });
