@@ -60,6 +60,7 @@ import {
 import { EXTRA_METRIC_KEYS, EXTRA_METRIC_LABELS, type ExtraMetricKey } from "@/lib/hyrox-extra-metrics";
 import {
   EXTRA_METRIC_HINTS,
+  EXTRA_METRIC_PLACEHOLDERS,
   formatDurationInput,
   parseDurationInput,
   parseExtraMetricsDraft,
@@ -2082,9 +2083,10 @@ export function ResultSubmitForm({
                         setMetricInput((prev) => ({ ...prev, [key]: e.target.value }))
                       }
                       onBlur={() => normalizeMetricField(key)}
-                      /* 2026-12-03 站主：不要用範例數字假裝有值，未填就是空的；
-                         格式說明改由下方 EXTRA_METRIC_HINTS 那行小字負責。 */
-                      placeholder=""
+                      /* 2026-12-03 站主：不要用範例數字假裝有值，未填就是空的。
+                         六欄的 placeholder 統一定義在 EXTRA_METRIC_PLACEHOLDERS
+                         （現已全部改成空字串），格式說明由下方 EXTRA_METRIC_HINTS 負責。 */
+                      placeholder={EXTRA_METRIC_PLACEHOLDERS[key]}
                       maxLength={isRank ? 6 : 9}
                       aria-invalid={err ? true : undefined}
                       aria-describedby={err ? `err-metric-${key}` : undefined}

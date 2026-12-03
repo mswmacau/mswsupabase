@@ -103,14 +103,22 @@ export function isDurationKey(key: ExtraMetricKey): boolean {
   );
 }
 
-/** 某個 key 的輸入提示（placeholder），表單與後台共用同一組例子 */
+/**
+ * 某個 key 的輸入提示（placeholder），表單與後台共用同一組。
+ *
+ * 2026-12-03 站主：「自動辨識如果有辨識不到的輸入框，請保持輸入框清空；
+ * 原來的是有範例，請都預先保持輸入框清空，讓使用者更清楚哪些未填入。」
+ * → 範例數字一律拿掉，這裡全部留空字串；格式說明改由下面的
+ * `EXTRA_METRIC_HINTS` 在欄位下方以小字呈現（表單與後台都已經有渲染它）。
+ * 這樣「欄位是空的」就 100% 等於「還沒填」，不會被誤認成已有值。
+ */
 export const EXTRA_METRIC_PLACEHOLDERS: Record<ExtraMetricKey, string> = {
-  ov_rank: "128",
-  ag_rank: "12",
-  running_seconds: "52:03",
-  functional_seconds: "45:40",
-  roxzone_seconds: "9:11",
-  avg_pace_seconds_per_km: "4:51",
+  ov_rank: "",
+  ag_rank: "",
+  running_seconds: "",
+  functional_seconds: "",
+  roxzone_seconds: "",
+  avg_pace_seconds_per_km: "",
 };
 
 /** 某個 key 的格式說明（摺疊展開後的一行小字） */
