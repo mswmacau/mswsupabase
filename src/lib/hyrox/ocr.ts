@@ -644,13 +644,28 @@ export async function runOcr(
   let usedCropFallback = false;
 
   /*
+   * 「明確只辨分段表」（2026-12-03）：呼叫端 file === null 且給了 tableFile，
+   * 表示使用者按的是「自動辨識（項目時間與分段）」，這張圖就**是**分段表。
+   * 此時下面那個「有時間的行 >= 12 才算表格」的門檻不該再套用——
+   * 那個門檻的用途是「從一張不知是什麼的圖裡猜它是不是分段表」，
+   * 一旦使用者已指定，猜錯只會把合法分段圖（低解析度、只抓到 8–11 行）直接判失敗。
+   * 反之，走第一張（完賽證明）路徑時門檻照舊，避免把完賽頁誤判成表格。
+   */
+  const splitOnly = file === null && !!tableFile;
+
+  /*
    * 表格重試（2026-12-02）：手機截圖被壓到 720 寬時，全文與「右欄裁切」都可能只抓到
    * 幾個時間 → 使用者看到「只有完賽時間、8 站空白」。這裡依序試三種策略，取抓到最多的：
    *   1) 全文（上面已跑）
    *   2) 右欄裁切（原圖座標）
    *   3) 右欄裁切 → 放大 2 倍 → 反相＋threshold 160（低解析度截圖靠這步救）
+   *
+   * splitOnly（2026-12-03）：原本 `!tableFile` 會讓「只辨第二張」模式整個跳過這裡，
+   * 而那些在兩張圖模式下靠右欄裁切才救得回來的手機截圖（實測 gz-openwomen /
+   * gz-doubleswomen），單獨辨識時就只剩 2–4 行 → 8 站全空。裁切用的就是
+   * tableFile（= 第二張）與它的 canvas，這條路徑本來就成立，所以一併開放。
    */
-  if (timeRowsOf(tableRows) < 12 && !tableFile) {
+  if (timeRowsOf(tableRows) < 12 && (!tableFile || splitOnly)) {
     const rect = {
       left: Math.round(canvas.width * 0.55),
       top: Math.round(canvas.height * 0.1),
@@ -697,7 +712,8 @@ export async function runOcr(
    * 只有表格時仍回分段，status 一律 needs-confirm（沒有完賽時間無法驗算，不自動套用）。
    */
   const timeRowCountEarly = tableRows.filter((r) => r.seconds !== null).length;
-  const tableLikely = timeRowCountEarly >= 12;
+  // splitOnly（明確指定只辨分段表）不套用行數門檻，見上方 splitOnly 註解
+  const tableLikely = splitOnly || timeRowCountEarly >= 12;
   if (finishSeconds === null && !tableLikely) {
     return { ...empty, header, tokens: sampleTokens(rows), reason: "no-finish" };
   }
@@ -752,7 +768,11 @@ export async function runOcr(
    * 所以門檻取 12。
    */
   const timeRowCount = tableRows.filter((r) => r.seconds !== null).length;
-  const tablePresent = timeRowCount >= 12;
+  /*
+   * splitOnly（明確指定只辨分段表）→ 直接視為表格存在，不再用 12 行門檻。
+   * 仍保留後面 filledCount >= 6 的「太零星就整組留空」保護，避免亂填。
+   */
+  const tablePresent = splitOnly || timeRowCount >= 12;
 
   // 逐行重試：只補「留空」的行，上限 MAX_ROW_RETRY
   const retryIdx = tablePresent && !usedCropFallback
