@@ -29,7 +29,8 @@ export default async function TrainingPage() {
   // FE-17：profile 與 sessions 平行發出，wall-clock 由加總變最大值
   const [profile, supabaseSessions, theme, pages, nextSession] = await Promise.all([
     getCurrentProfile(),
-    getCachedAllSessions(60),
+    // ISSUE-64：上限 200 且只取今天起（見 queries.ts 說明）
+    getCachedAllSessions(200),
     getSiteTheme(),
     getSitePages(),
     // 「下場訓練」卡改讀與首頁同一份資料（getNextSession）：

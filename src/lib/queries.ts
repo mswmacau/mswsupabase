@@ -1039,8 +1039,17 @@ export function getCachedUpcomingSessions(limit = 4): Promise<TrainingSession[]>
   )();
 }
 
-/** 全部訓練場次（快取 60 秒，前台訓練頁用） */
-export function getCachedAllSessions(limit = 60): Promise<TrainingSession[]> {
+/**
+ * 全部訓練場次（快取 60 秒，前台訓練頁用）
+ *
+ * ISSUE-64：原本是「desc + limit 60」——場次一多，被丟掉的是**最舊的**，
+ * 而前台只顯示「今天起」的場次，所以被丟掉的其實永遠是過期的，暫時無害。
+ * 但一旦「未來場次」超過 60 場，這個排序會先保住最遠的未來、丟掉最近的，
+ * 那就會出現「本週場次不見了」。所以改成：
+ *   · 只取今天（澳門）起的場次 → 60 筆全用在未來，不會被歷史吃掉
+ *   · 上限拉到 200，並在呼叫端用 `hasMore` 判斷是否還有更多
+ */
+export function getCachedAllSessions(limit = 200): Promise<TrainingSession[]> {
   return unstable_cache(
     cache(async (): Promise<TrainingSession[]> => {
       const supabase = anonClient();
@@ -1048,7 +1057,8 @@ export function getCachedAllSessions(limit = 60): Promise<TrainingSession[]> {
       const { data } = await supabase
         .from("training_sessions")
         .select("*")
-        .order("session_date", { ascending: false })
+        .gte("session_date", todayISO())
+        .order("session_date", { ascending: true })
         .limit(limit);
       return (data as TrainingSession[]) ?? [];
     }),
