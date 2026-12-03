@@ -259,6 +259,30 @@ export function ResultSubmitForm({
    * 只記「最後一次」的結果：兩顆各自只寫自己的欄位，不互相清空。
    */
   const [ocrScope, setOcrScope] = useState<"proof" | "split">("proof");
+  /**
+   * 面板操作回饋（2026-12-03 站主回報「三顆按鈕點了沒反應」）：
+   * 按鈕本身一直有 firing（實測 pointerdown/click 都落在 button 上），
+   * 但套用後只有上方欄位變、面板本身零變化；值已經填過時更是完全看不出動靜，
+   * 於是「按了有效」與「按了壞掉」在畫面上長得一模一樣。
+   * 這裡補一行 role="status" 的文字＋短暫高亮，讓每一次點擊都有可觀察結果。
+   */
+  const [ocrNote, setOcrNote] = useState<{
+    scope: "proof" | "split";
+    kind: "ok" | "empty" | "warn";
+    text: string;
+  } | null>(null);
+  /** 每次點擊 +1，用 key 讓同一句提示也會重新掛載（連按看得出變化） */
+  const [ocrNoteSeq, setOcrNoteSeq] = useState(0);
+  /** 提示條短暫亮一下：連按同一顆、文字一樣時也有肉眼可見的反應 */
+  const [ocrNotePulse, setOcrNotePulse] = useState(false);
+  const ocrNoteTimer = useRef<number | null>(null);
+  const flashNote = () => {
+    setOcrNoteSeq((n) => n + 1);
+    setOcrNotePulse(true);
+    if (ocrNoteTimer.current !== null) window.clearTimeout(ocrNoteTimer.current);
+    ocrNoteTimer.current = window.setTimeout(() => setOcrNotePulse(false), 900);
+  };
+
   const [ocrUseFinish, setOcrUseFinish] = useState(true);
   const [ocrUseStations, setOcrUseStations] = useState(true);
   const [ocrUseRuns, setOcrUseRuns] = useState(true);
@@ -725,8 +749,9 @@ export function ResultSubmitForm({
     scope: "proof" | "split" = "proof",
     /** 「全部採用」：忽略逐項開關，直接用全部有值的項目（仍受 scope 限制） */
     takeAll: boolean = false
-  ) {
-    if (!ocr) return;
+  ): { finish: boolean; header: number; stations: number; runs: number } {
+    const wrote = { finish: false, header: 0, stations: 0, runs: 0 };
+    if (!ocr) return wrote;
     const isProof = scope === "proof";
     const takeFinish = takeAll ? isProof : useFinish;
     const takeStations = takeAll ? true : useStations;
@@ -740,6 +765,7 @@ export function ResultSubmitForm({
       setMm(Math.floor((ocr.finishSeconds % 3600) / 60));
       setSs(ocr.finishSeconds % 60);
       setFieldErrors((prev) => ({ ...prev, finish_time: undefined }));
+      wrote.finish = true;
     }
     // 頁首四欄：只在使用者勾「採用」時寫入對應欄位（僅完賽證明圖有這些資訊）
     const h = isProof ? ocr.header : null;
@@ -755,6 +781,7 @@ export function ResultSubmitForm({
           setRaceId("__manual__");
           setRaceName(h.place);
         }
+        wrote.header += 1;
       }
       if (hdr.division && h.divisionCode) {
         const dv = divisions.find((d) => d.code === h.divisionCode);
@@ -763,10 +790,19 @@ export function ResultSubmitForm({
          * 於是 OCR 把類別判成「雙人」時，隊友姓名欄位不會出現（陣列還是 1 格），
          * 使用者只能手動切一次類別才會長出第二格。改用 pickDivision 一次做齊。
          */
-        if (dv) pickDivision(dv);
+        if (dv) {
+          pickDivision(dv);
+          wrote.header += 1;
+        }
       }
-      if (hdr.age && h.ageGroup) setAgeGroup(h.ageGroup);
-      if (hdr.date && h.dateISO) setRaceDate(h.dateISO);
+      if (hdr.age && h.ageGroup) {
+        setAgeGroup(h.ageGroup);
+        wrote.header += 1;
+      }
+      if (hdr.date && h.dateISO) {
+        setRaceDate(h.dateISO);
+        wrote.header += 1;
+      }
     }
 
     if (takeRuns && ocr.runs.length > 0) {
@@ -782,6 +818,7 @@ export function ResultSubmitForm({
       if (ocr.avgRun !== null) setAvgRunInput(formatStationTime(ocr.avgRun));
       setRunOpen(true);
       setFieldErrors((prev) => ({ ...prev, run_splits: undefined }));
+      wrote.runs = ocr.runs.length;
     }
     if (takeStations && Object.keys(ocr.stations).length > 0) {
       setStationInput((prev) => {
@@ -793,6 +830,7 @@ export function ResultSubmitForm({
       });
       setStationOpen(true);
       setFieldErrors((prev) => ({ ...prev, station_splits: undefined }));
+      wrote.stations = Object.keys(ocr.stations).length;
     }
 
     /*
@@ -829,6 +867,49 @@ export function ResultSubmitForm({
       setMetricsOpen(true);
       setFieldErrors((prev) => ({ ...prev, extra_metrics: undefined }));
     }
+
+    return wrote;
+  }
+
+  /**
+   * 面板「套用／全部採用」的共用入口：套用後**一定**回一行可觀察的文字。
+   * 之前直接呼叫 applyOcrValues，值已填過或沒東西可填時畫面完全沒動靜，
+   * 站主實測就變成「按鈕壞了」。這裡把結果轉成人看得懂的一句話。
+   */
+  function applyOcrFromPanel(takeAll: boolean) {
+    const scope = ocrScope;
+    flashNote();
+    if (!ocr) {
+      setOcrNote({ scope, kind: "empty", text: "尚未辨識：請先按上方的「自動辨識」。" });
+      return;
+    }
+    const wrote = applyOcrValues(
+      takeAll ? scope === "proof" : ocrUseFinish,
+      takeAll ? true : ocrUseStations,
+      takeAll ? true : ocrUseRuns,
+      scope,
+      takeAll
+    );
+    const parts: string[] = [];
+    if (wrote.finish) parts.push("完賽時間");
+    if (wrote.header > 0) parts.push(`賽事資料 ${wrote.header} 項`);
+    if (wrote.stations > 0) parts.push(`8 站 ${wrote.stations} 項`);
+    if (wrote.runs > 0) parts.push(`跑步分段 ${wrote.runs} 段`);
+    if (parts.length === 0) {
+      setOcrNote({
+        scope,
+        kind: "empty",
+        text: takeAll
+          ? "沒有可套用的項目：這張圖沒有辨識到數值，請重新上傳清晰一點的截圖或手動填寫。"
+          : "沒有可套用的項目：請先把要用的項目按「採用」，或這張圖沒有辨識到該項數值。",
+      });
+      return;
+    }
+    setOcrNote({
+      scope,
+      kind: "ok",
+      text: `已套用：${parts.join("、")}。欄位在面板上方，請往上捲確認。`,
+    });
   }
 
   /**
@@ -888,14 +969,38 @@ export function ResultSubmitForm({
    */
   async function runOcrNow(scope: "proof" | "split" = "proof") {
     const source = scope === "proof" ? selectedFile : splitFile;
-    if (!source || ocrPhase === "running") return;
+    /*
+     * 以前這裡是靜默 return：檔名被移除、或前一輪還在跑時按下去，
+     * 畫面完全不動，看起來就是「按鈕壞了」。現在一律留下文字。
+     */
+    if (!source) {
+      setOcrNote({
+        scope,
+        kind: "empty",
+        text: scope === "proof" ? "請先上傳完賽證明截圖。" : "請先上傳項目時間截圖。",
+      });
+      flashNote();
+      return;
+    }
+    if (ocrPhase === "running") {
+      setOcrNote({ scope, kind: "warn", text: "正在辨識上一張，請等它完成。" });
+      flashNote();
+      return;
+    }
     setOcrPhase("running");
     setOcrScope(scope);
     setOcr(null);
+    setOcrNote(null);
     try {
       const mod = await import("@/lib/hyrox/ocr");
       if (!mod.supportsWasmSimd()) {
         setOcrPhase("fail");
+        setOcrNote({
+          scope,
+          kind: "empty",
+          text: "這個瀏覽器不支援 WASM SIMD，無法自動辨識，請手動填寫。",
+        });
+        flashNote();
         return;
       }
       const runOnce = () =>
@@ -913,6 +1018,8 @@ export function ResultSubmitForm({
       if (result.status === "failed") {
         setOcrPhase("fail");
         setOcr(result);
+        setOcrNote({ scope, kind: "empty", text: "無法辨識這張圖，請改上傳清晰一點的截圖，或手動填寫。" });
+        flashNote();
         return;
       }
       setOcr(result);
@@ -940,6 +1047,25 @@ export function ResultSubmitForm({
       } else if (scope === "proof" && result.finishSeconds !== null) {
         applyOcrValues(true, false, false, scope);
       }
+      /*
+       * 辨識完也要有一句話：面板若與上一次長得一樣（例如重新辨識同一張），
+       * 沒有這行就完全看不出「重新辨識」有沒有作用。
+       */
+      const got: string[] = [];
+      if (scope === "proof" && result.finishSeconds !== null) got.push("完賽時間");
+      if (Object.keys(result.stations).length > 0) got.push(`8 站 ${Object.keys(result.stations).length} 項`);
+      if (result.runs.length > 0) got.push(`跑步分段 ${result.runs.length} 段`);
+      setOcrNote({
+        scope,
+        kind: got.length > 0 ? "ok" : "empty",
+        text:
+          got.length > 0
+            ? result.status === "ok"
+              ? `辨識完成（已自動填入）：${got.join("、")}。`
+              : `辨識完成（需確認，請逐項核對）：${got.join("、")}。`
+            : "辨識完成，但沒有讀到可用的數值；請確認截圖是否清楚，或改用手動填寫。",
+      });
+      flashNote();
     } catch (e) {
       console.warn("[ocr] 失敗", e);
       setOcrPhase("fail");
@@ -1260,9 +1386,7 @@ export function ResultSubmitForm({
                 <div className="mt-3 flex flex-wrap gap-2">
                   <button
                     type="button"
-                    onClick={() =>
-                      applyOcrValues(scope === "proof" && ocrUseFinish, ocrUseStations, ocrUseRuns, scope)
-                    }
+                    onClick={() => applyOcrFromPanel(false)}
                     className="clip-slab inline-flex min-h-10 items-center border border-cobalt/55 bg-cobalt/15 px-3 text-xs font-semibold text-white/85"
                   >
                     套用
@@ -1278,7 +1402,7 @@ export function ResultSubmitForm({
                       if (scope === "proof") {
                         setOcrUseHeader({ place: true, division: true, age: true, date: true });
                       }
-                      applyOcrValues(scope === "proof", true, true, scope, true);
+                      applyOcrFromPanel(true);
                     }}
                     className="clip-slab inline-flex min-h-10 items-center border border-cobalt/55 bg-cobalt/15 px-3 text-xs font-semibold text-white/85"
                   >
@@ -1286,12 +1410,39 @@ export function ResultSubmitForm({
                   </button>
                   <button
                     type="button"
-                    onClick={() => void runOcrNow(scope)}
-                    className="clip-slab inline-flex min-h-10 items-center border border-white/20 px-3 text-xs text-white/70"
+                    onClick={() => {
+                      setOcrNote({ scope, kind: "warn", text: "重新辨識中…完成後面板會更新。" });
+                      flashNote();
+                      void runOcrNow(scope);
+                    }}
+                    className="clip-slab inline-flex min-h-10 items-center gap-1.5 border border-white/20 px-3 text-xs text-white/70"
                   >
+                    {/* 面板在 running 時會整體收起（區塊那邊顯示「辨識中…」），
+                        所以這裡不放 spinner，只保留文字按鈕。 */}
                     重新辨識
                   </button>
                 </div>
+
+                {/* 操作回饋：每一次點擊都要留下一句話（role=status 給讀屏，
+                    key 用遞增序號，連按同一顆也會重新掛載、看得出有反應）。 */}
+                {ocrNote && ocrNote.scope === scope && (
+                  <p
+                    key={ocrNoteSeq}
+                    role="status"
+                    aria-live="polite"
+                    className={`mt-2 border-l-2 pl-2 text-xs leading-relaxed transition-colors duration-500 ${
+                      ocrNotePulse ? "bg-cobalt/20" : "bg-transparent"
+                    } ${
+                      ocrNote.kind === "empty"
+                        ? "border-amber-300/70 text-amber-200"
+                        : ocrNote.kind === "warn"
+                          ? "border-cobalt/60 text-white/75"
+                          : "border-emerald-400/70 text-emerald-200"
+                    }`}
+                  >
+                    {ocrNote.text}
+                  </p>
+                )}
               </div>
     );
   }
