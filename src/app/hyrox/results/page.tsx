@@ -27,9 +27,11 @@ import {
   getHyroxDivisions,
   getHyroxResultsBoard,
   getHyroxStationLeaderboard,
+  getMyHyroxResults,
 } from "@/lib/queries";
 import { StationBoard } from "@/components/hyrox/StationBoard";
 import { ChipScroller } from "@/components/hyrox/ChipScroller";
+import { MyHyroxSubmissions } from "@/components/hyrox/MyHyroxSubmissions";
 // 純格式化函式：必須來自非 "use client" 模組，否則 server 呼叫會拋錯
 import { formatFinish } from "@/lib/hyrox-format";
 import { divisionEn } from "@/lib/hyrox-division-en";
@@ -72,6 +74,7 @@ export default async function HyroxResultsPage({
     // 檢視不存在（migration 未貼）時回 []，不會 500（工單 §三-4）
     getHyroxStationLeaderboard(""),
   ]);
+  const myResults = profile ? await getMyHyroxResults(profile.id) : [];
 
   /** 每類別已核可筆數 */
   const countByDivision = new Map<string, number>();
@@ -201,6 +204,13 @@ export default async function HyroxResultsPage({
         </div>
       )}
 
+      {/* B-19：登入會員且有提交紀錄時顯示狀態與退回原因 */}
+      {profile && myResults.length > 0 && (
+        <section className="container-msw mt-6">
+          <MyHyroxSubmissions initialItems={myResults} />
+        </section>
+      )}
+
       {/* ===== 類別 chips（橫向滑動；無 JS 也可切換的 ?d= 連結） ===== */}
       <section className="container-msw">
         {/* ChipScroller：390 上用 ?d= 直入時把當前類別捲進畫面（純增強，無 JS 不影響） */}
@@ -327,9 +337,9 @@ export default async function HyroxResultsPage({
             </div>
           ) : (
             <>
-              {/* 前 3 名頒獎台（金／銀／銅；桌面第 1 名居中，台階底端對齊） */}
+              {/* 前 3 名頒獎台（B-03：手機 <640px 單欄滿寬避免裁字；sm+ 維持 3 欄金／銀／銅頒獎台） */}
               {podium.length > 0 && (
-                <ul className="mt-6 grid grid-cols-3 items-end gap-2 sm:gap-3">
+                <ul className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3 sm:items-end">
                   {podium.map((row, i) => {
                     const s = PODIUM_STYLES[i];
                     const isFirst = i === 0;
@@ -337,7 +347,7 @@ export default async function HyroxResultsPage({
                       <li
                         key={row.public_code || row.id}
                         style={{ animationDelay: `${i * 60}ms` }}
-                        className={`card-dark podium-in relative flex min-w-0 flex-col overflow-hidden p-2.5 sm:p-3.5 md:p-4 ${s.border} ${s.order} ${
+                        className={`card-dark podium-in relative flex min-w-0 flex-col overflow-hidden p-4 ${s.border} ${s.order} ${
                           isFirst
                             ? "podium-glow transition-transform duration-300 hover:scale-[1.02]"
                             : ""
@@ -357,20 +367,20 @@ export default async function HyroxResultsPage({
                           第 {i + 1} 名
                         </p>
                         <BoardName row={row} big />
-                        {/* 時間字級在手機縮小：375 時三欄每格內容寬僅 ≈86px，
-                            text-2xl 的 HH:MM:SS 會超出而被 overflow-hidden 裁掉 */}
-                        <p className="stat-figure tnum mt-2 break-words text-base font-black text-white sm:text-xl md:text-2xl">
+                        <p className="stat-figure tnum mt-2 break-words text-xl font-black text-white md:text-2xl">
                           {formatFinish(row.finish_seconds)}
                         </p>
                         <RaceShort row={row} />
-                        {/* 頒獎台階：下段色塊。高度固定，內容區高度由內容決定，
-                            不會被台階擠掉；數字僅裝飾（名次已在上方文字） */}
+                        <div className="mt-2">
+                          <ExtraMetricsLine row={row} />
+                        </div>
+                        {/* 頒獎台階：桌面 3 欄保留高度層次；手機單欄縮小以免過度拉長 */}
                         <div
-                          className={`mt-3 flex items-center justify-center ${s.stageHeight} ${s.stage}`}
+                          className={`mt-3 flex items-center justify-center h-12 sm:h-auto ${s.stageHeight} ${s.stage}`}
                         >
                           <span
                             aria-hidden
-                            className={`stat-figure tnum leading-none ${s.number}`}
+                            className={`stat-figure tnum leading-none text-2xl sm:text-[inherit] ${s.number}`}
                           >
                             {i + 1}
                           </span>
@@ -400,7 +410,7 @@ export default async function HyroxResultsPage({
                         {formatFinish(row.finish_seconds)}
                       </span>
                       <RaceShort row={row} />
-                      <ExtraMetricsLine row={row} compact />
+                      <ExtraMetricsLine row={row} indent />
                     </li>
                   ))}
                 </ol>
@@ -459,10 +469,10 @@ const PODIUM_STYLES = [
  */
 function ExtraMetricsLine({
   row,
-  compact = false,
+  indent = false,
 }: {
   row: { extra_metrics?: Record<string, number> | null; age_group?: string | null };
-  compact?: boolean;
+  indent?: boolean;
 }) {
   const m = row.extra_metrics ?? {};
   const parts: string[] = [];
@@ -472,23 +482,21 @@ function ExtraMetricsLine({
     const s = m.avg_pace_seconds_per_km;
     parts.push(`配速 ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}/km`);
   }
-  if (!compact) {
-    if (m.running_seconds) parts.push(`跑步 ${formatFinish(m.running_seconds)}`);
-    if (m.functional_seconds) parts.push(`站點 ${formatFinish(m.functional_seconds)}`);
-    if (m.roxzone_seconds) parts.push(`Roxzone ${formatFinish(m.roxzone_seconds)}`);
-  }
+  if (m.running_seconds) parts.push(`跑步 ${formatFinish(m.running_seconds)}`);
+  if (m.functional_seconds) parts.push(`站點 ${formatFinish(m.functional_seconds)}`);
+  if (m.roxzone_seconds) parts.push(`Roxzone ${formatFinish(m.roxzone_seconds)}`);
   if (parts.length === 0 && !row.age_group) return null;
 
   return (
-    <span
+    <p
       className={`${
-        compact ? "w-full basis-full pl-12 text-[11px] text-white/45" : "text-xs text-white/55"
-      } tnum`}
+        indent ? "w-full basis-full pl-12 text-[11px] text-white/45" : "text-[11px] leading-relaxed text-white/55"
+      } tnum break-words`}
     >
       {[row.age_group ? `組別 ${row.age_group}` : null, ...parts]
         .filter(Boolean)
         .join(" · ")}
-    </span>
+    </p>
   );
 }
 
@@ -505,25 +513,39 @@ function BoardName({
   };
   big?: boolean;
 }) {
-  if (row.team_size > 1 && row.team_name) {
-    return (
-      <div className="min-w-0">
-        <p
-          className={`min-w-0 break-words font-bold text-white ${big ? "mt-4 text-lg" : "text-sm"}`}
-        >
-          {row.team_name}
-        </p>
-        {row.teammates.length > 0 && (
-          <p className="mt-0.5 min-w-0 break-words text-xs text-white/55">
-            {row.teammates.join("・")}
+  // B-04 & B-18：團隊組同時呈現第 1 名運動員（athlete_name）與所有隊友，且支援無隊名（team_name 選填）
+  if (row.team_size > 1) {
+    const lead = row.athlete_name?.trim() || row.display_name?.trim() || null;
+    const members = [lead, ...row.teammates.map((n) => n.trim())].filter(
+      (v, idx, arr): v is string => !!v && arr.indexOf(v) === idx
+    );
+    if (row.team_name?.trim()) {
+      return (
+        <div className="min-w-0">
+          <p
+            className={`min-w-0 break-words font-bold text-white ${big ? "mt-3 text-lg" : "text-sm"}`}
+          >
+            {row.team_name.trim()}
           </p>
-        )}
-      </div>
+          {members.length > 0 && (
+            <p className="mt-0.5 min-w-0 break-words text-xs text-white/55">
+              {members.join("・")}
+            </p>
+          )}
+        </div>
+      );
+    }
+    return (
+      <p
+        className={`min-w-0 break-words font-bold text-white ${big ? "mt-3 text-lg" : "text-sm"}`}
+      >
+        {members.join("・") || "團隊"}
+      </p>
     );
   }
   return (
     <p
-      className={`min-w-0 break-words font-bold text-white ${big ? "mt-4 text-lg" : "text-sm"}`}
+      className={`min-w-0 break-words font-bold text-white ${big ? "mt-3 text-lg" : "text-sm"}`}
     >
       {/*
         ISSUE-85：代人提交時要顯示真實運動員姓名，不是提交帳號。

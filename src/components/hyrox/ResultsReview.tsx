@@ -73,6 +73,8 @@ import {
 export interface AdminResultRow {
   id: string;
   display_name: string | null;
+  /** B-19：提交者是否為測試帳號（核可後不計入公開完賽榜） */
+  is_test?: boolean;
   division_code: string;
   division_label: string;
   race_name: string;
@@ -609,7 +611,13 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
   return (
     <div className="min-w-0 space-y-4">
       {shownError && (
-        <AdminError message={shownError} onDismiss={() => setActionError(null)} />
+        <AdminError
+          message={shownError}
+          onDismiss={() => {
+            setActionError(null);
+            setError(null);
+          }}
+        />
       )}
       {notice && <AdminNotice message={notice} onDismiss={() => setNotice(null)} />}
 
@@ -765,6 +773,15 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
                         </span>
                       )}
 
+                      {row.is_test && (
+                        <span
+                          className="slab inline-flex items-center border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold text-amber-200"
+                          title="此提交者為測試帳號，核可後不會顯示在公開完賽排行榜"
+                        >
+                          測試帳號（核可後不列公開榜）
+                        </span>
+                      )}
+
                       {near && (
                         <span
                           className="slab inline-flex items-center border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-300"
@@ -870,7 +887,7 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
 
                       {stationEditing && (
                         <div className="mt-2 space-y-2 border border-[var(--line-fine)] bg-black/20 p-2.5">
-                          <div className="grid gap-2 sm:grid-cols-2">
+                          <div className="grid gap-2 xl:grid-cols-2">
                             {HYROX_STATIONS.map((s) => (
                               <div key={s.code} className="flex min-w-0 items-center gap-2">
                                 <span className="min-w-0 flex-1">
@@ -906,7 +923,7 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
                                       }));
                                     }
                                   }}
-                                  placeholder="4:21"
+                                  placeholder=""
                                   className="field tnum h-10 w-[78px] flex-none px-2 text-center text-sm"
                                 />
                               </div>
@@ -994,8 +1011,8 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
 
                       {runEditing && (
                         <div className="mt-2 space-y-2 border border-[var(--line-fine)] bg-black/20 p-2.5">
-                          <div className="grid gap-2 sm:grid-cols-2">
-                            <div className="flex min-w-0 items-center gap-2 sm:col-span-2">
+                          <div className="grid gap-2 xl:grid-cols-2">
+                            <div className="flex min-w-0 items-center gap-2 xl:col-span-2">
                               <span className="min-w-0 flex-1">
                                 <span className="block break-words text-[12px] font-semibold leading-snug text-white/85">
                                   Avg Run
@@ -1122,7 +1139,7 @@ export function ResultsReview({ canExport = false }: { canExport?: boolean }) {
 
                       {metricsEditing && (
                         <div className="mt-2 space-y-2 border border-[var(--line-fine)] bg-black/20 p-2.5">
-                          <div className="grid gap-2 sm:grid-cols-2">
+                          <div className="grid gap-2 xl:grid-cols-2">
                             {EXTRA_METRIC_KEYS.map((key) => {
                               const err = metricsDraftErrors[key];
                               const isRank = key === "ov_rank" || key === "ag_rank";

@@ -127,10 +127,10 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
   const [rejectPending, setRejectPending] = useState(false);
 
   /**
-   * 出席點名是否可用（migration-event-attendance.sql 有沒有跑）。
-   * null = 尚未探測；true = 可用；false = 未啟用（按鈕 disabled＋小字說明）。
+   * 出席點名是否可用（B-15：預設 true，不再於掛載時發假 UUID 404 探測；
+   * 若遠端未啟用會在點名時收到 503 SCHEMA_OUTDATED 自動降級為 false）。
    */
-  const [attendanceEnabled, setAttendanceEnabled] = useState<boolean | null>(null);
+  const [attendanceEnabled, setAttendanceEnabled] = useState<boolean | null>(true);
   const [attendanceBusyId, setAttendanceBusyId] = useState<string | null>(null);
 
   /**
@@ -169,33 +169,6 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
     }
     void run();
   }, [eventId, fetchRows]);
-
-  /**
-   * 探測「出席點名」是否已啟用（migration 未跑時端點回 503 SCHEMA_OUTDATED）。
-   *
-   * 為什麼用「不存在的 uuid + attended:false」探一次：
-   *   · 端點順序是 授權 → 參數 → 讀取（含 attended_at 欄位）→ 找不到才回 404，
-   *     所以欄位不存在時會先回 503，而不是 404 —— 兩態可分。
-   *   · uuid 不存在 ⇒ 一定在「讀不到就 404」就結束，不會寫入任何資料。
-   * GET 名單在 migration 未跑時 attended_at 一律 null，與「全部未點名」
-   * 無法區分，所以不能只看名單欄位。
-   */
-  useEffect(() => {
-    let alive = true;
-    const probeId = "00000000-0000-4000-8000-000000000000";
-    void patchAttendance(probeId, false).then((res) => {
-      if (!alive) return;
-      if (res.ok) {
-        setAttendanceEnabled(true);
-        return;
-      }
-      // 503 / SCHEMA_OUTDATED = 功能未啟用；404 = 端點正常（這筆不存在而已）
-      setAttendanceEnabled(!(res.status === 503 || res.code === "SCHEMA_OUTDATED"));
-    });
-    return () => {
-      alive = false;
-    };
-  }, []);
 
   // 超過 3 秒給文字說明，而不是只有轉圈（重設在 fetchRows 內做）
   useEffect(() => {
@@ -399,7 +372,7 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
 
       <p className="text-xs text-white/60">
         待審 {pendingRows.length} 筆，已拒絕 {rejectedRows.length} 筆，已確認{" "}
-        {confirmedCount} 筆。確認收款會發 30 積分（金額由後端讀設定值）。
+        {confirmedCount} 筆。確認收款會自動發放「付費活動報名獎」積分（金額由後端讀積分規則設定值）。
       </p>
 
       {/* 載入 */}

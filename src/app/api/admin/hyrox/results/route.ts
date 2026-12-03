@@ -116,7 +116,7 @@ type RawRow = {
   /** 跑步分段（migration-20261130-run-splits.sql 未貼時不存在 → undefined） */
   run_splits?: unknown;
   avg_run_seconds?: number | null;
-  profile: { display_name: string | null } | null;
+  profile: { display_name: string | null; is_test?: boolean | null } | null;
   division: { label: string } | null;
 };
 
@@ -219,7 +219,7 @@ export async function DELETE(request: Request) {
       image_path: string | null;
       status: ResultStatus;
       split_image_path?: string | null;
-      profile: { display_name: string | null } | null;
+      profile: { display_name: string | null; is_test?: boolean | null } | null;
     };
 
     const readRow = (withSplit: boolean) =>
@@ -412,7 +412,7 @@ export async function GET(request: Request) {
     let columns =
       "id,division_code,race_name,race_date,finish_seconds,team_name," +
       "teammates,image_path,note,status,admin_note,created_at," +
-      "profile:profiles!hyrox_results_user_id_fkey(display_name)," +
+      "profile:profiles!hyrox_results_user_id_fkey(display_name,is_test)," +
       "division:hyrox_divisions(label)";
     if (supportsSplits) columns += ",station_splits";
     if (supportsRace) columns += ",race_id";
@@ -478,6 +478,7 @@ export async function GET(request: Request) {
     const results = rows.map((r) => ({
       id: r.id,
       display_name: r.profile?.display_name ?? null,
+      is_test: r.profile?.is_test === true,
       division_code: r.division_code,
       division_label: r.division?.label ?? r.division_code,
       race_name: r.race_name,
@@ -602,7 +603,7 @@ export async function PATCH(request: Request) {
       .from("hyrox_results")
       .select(
         "id,finish_seconds,division_code,race_name," +
-          "profile:profiles!hyrox_results_user_id_fkey(display_name)," +
+          "profile:profiles!hyrox_results_user_id_fkey(display_name,is_test)," +
           "division:hyrox_divisions(label)"
       )
       .eq("id", id)
@@ -619,7 +620,7 @@ export async function PATCH(request: Request) {
       finish_seconds: number;
       division_code: string;
       race_name: string;
-      profile: { display_name: string | null } | null;
+      profile: { display_name: string | null; is_test?: boolean | null } | null;
       division: { label: string } | null;
     };
 

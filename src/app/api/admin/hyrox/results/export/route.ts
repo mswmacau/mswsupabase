@@ -39,7 +39,11 @@ import {
   toCsv,
 } from "@/lib/csv-export";
 import { EXTRA_METRIC_KEYS, type ExtraMetricKey } from "@/lib/hyrox-extra-metrics";
-import { hasHyroxExtraMetrics } from "@/lib/schema-probe";
+import {
+  hasHyroxAgeGroup,
+  hasHyroxAthleteName,
+  hasHyroxExtraMetrics,
+} from "@/lib/schema-probe";
 
 const EXPORT_TYPES = ["board"] as const;
 type ExportType = (typeof EXPORT_TYPES)[number];
@@ -63,6 +67,9 @@ type RawRow = {
   division: { label: string; is_active: boolean } | null;
   /** 完賽數據（ISSUE-86；migration-20261202-extra-metrics.sql 未貼時不存在 → undefined） */
   extra_metrics?: unknown;
+  /** B-05：補出運動員姓名與年齡組別 */
+  athlete_name?: string | null;
+  age_group?: string | null;
 };
 
 const COLUMNS =
@@ -98,9 +105,17 @@ export async function GET(request: Request) {
        PostgREST 碰到不存在的欄位是整支請求 400/42703（不是忽略那一欄），
        所以先探測；探不到就照舊匯出，只是少了那 6 欄。
        管理端用 authenticated client，對底表有 SELECT，這個探測問得出答案。 */
-    const supportsExtraMetrics = await hasHyroxExtraMetrics(supabase);
+    const [supportsExtraMetrics, supportsAthleteName, supportsAgeGroup] =
+      await Promise.all([
+        hasHyroxExtraMetrics(supabase),
+        hasHyroxAthleteName(supabase),
+        hasHyroxAgeGroup(supabase),
+      ]);
     const columns =
-      COLUMNS + (supportsExtraMetrics ? ",extra_metrics" : "");
+      COLUMNS +
+      (supportsExtraMetrics ? ",extra_metrics" : "") +
+      (supportsAthleteName ? ",athlete_name" : "") +
+      (supportsAgeGroup ? ",age_group" : "");
 
     /* ── 取數：approved 全量，排序與公開榜一致（類別 → 時間 → id）── */
     const { rows, error } = await fetchAllPages<RawRow>({
@@ -129,19 +144,14 @@ export async function GET(request: Request) {
       (r) => r.profile?.is_test !== true && r.division?.is_active !== false
     );
 
-    /* ── 名次：類別內完賽時間升冪（server 算好，Excel 不用再排）──
-       rows 已按 (division_code, finish_seconds, id) 排序，逐列遞增即可 */
+    /* ── 組 CSV（B-05：類別內逐列遞增名次 1..N，補出 athlete_name 與年齡組別）── */
     const rankByDivision = new Map<string, number>();
-    for (const r of board) {
-      const next = (rankByDivision.get(r.division_code) ?? 0) + 1;
-      rankByDivision.set(r.division_code, next);
-    }
 
-    /* ── 組 CSV ───────────────────────────────────────────── */
     const header = [
       "名次",
       "比賽類別",
       "姓名",
+      "年齡組別",
       "隊伍名稱",
       "隊友",
       "完賽時間",
@@ -156,11 +166,16 @@ export async function GET(request: Request) {
     ];
 
     const body = board.map((r) => {
+      const rank = (rankByDivision.get(r.division_code) ?? 0) + 1;
+      rankByDivision.set(r.division_code, rank);
       const m = readExtraMetrics(r.extra_metrics);
+      const displayAthlete =
+        r.athlete_name?.trim() || r.profile?.display_name || "";
       return [
-        csvCell(String(rankByDivision.get(r.division_code) ?? 0)),
+        csvCell(String(rank)),
         csvCell(r.division?.label ?? r.division_code),
-        csvCell(r.profile?.display_name ?? ""),
+        csvCell(displayAthlete),
+        csvCell(r.age_group ?? ""),
         csvCell(r.team_name ?? ""),
         csvCell(
           (Array.isArray(r.teammates) ? (r.teammates as string[]) : []).join("、")

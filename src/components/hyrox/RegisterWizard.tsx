@@ -58,6 +58,7 @@ export interface RegisterWizardProps {
     phone: string | null;
     id_last4: string | null;
   };
+  paidEventBonus?: number;
 }
 
 const GENDER_OPTIONS: { value: Gender; label: string }[] = [
@@ -66,7 +67,12 @@ const GENDER_OPTIONS: { value: Gender; label: string }[] = [
   { value: "undisclosed", label: "不透露" },
 ];
 
-export function RegisterWizard({ event, qrUrl, profile }: RegisterWizardProps) {
+export function RegisterWizard({
+  event,
+  qrUrl,
+  profile,
+  paidEventBonus = 30,
+}: RegisterWizardProps) {
   const [step, setStep] = useState<Step>(1);
 
   // Step 1：會員資料（可改，隨報名一併送出）
@@ -104,7 +110,7 @@ export function RegisterWizard({ event, qrUrl, profile }: RegisterWizardProps) {
 
   /** 哪幾欄沒填（Step 1 標紅用）；規則對齊後端 src/lib/profile-fields.ts */
   const missing = {
-    full_name: fullName.trim() === "",
+    full_name: fullName.trim().length < 2,
     gender: gender === "",
     // 8 位澳門手機（可帶 +853）；規則直接用後端的 normalizePhone
     phone: normalizePhone(phone.trim()) === null,
@@ -186,8 +192,9 @@ export function RegisterWizard({ event, qrUrl, profile }: RegisterWizardProps) {
       scrollTop();
     } else {
       setError({ code: res.code, message: res.error });
-      // 依錯誤碼把使用者帶回該修的步驟
-      if (res.code === "DISCLAIMER_REQUIRED" || res.code === "VALIDATION") setStep(1);
+      // 依錯誤碼把使用者帶回該修的步驟（P3-5：DISCLAIMER_REQUIRED 回 Step 2）
+      if (res.code === "VALIDATION") setStep(1);
+      if (res.code === "DISCLAIMER_REQUIRED") setStep(2);
       if (res.code === "PROOF_REQUIRED") setStep(3);
     }
     setPending(false);
@@ -205,7 +212,7 @@ export function RegisterWizard({ event, qrUrl, profile }: RegisterWizardProps) {
           報名已提交，等待確認付款
         </h2>
         <p className="mt-3 break-words text-sm leading-relaxed text-white/70">
-          報名已提交，等待確認付款。確認後會加 30 積分。
+          報名已提交，等待確認付款。確認後會加 {paidEventBonus} 積分。
         </p>
         <p className="mt-2 break-words text-xs leading-relaxed text-white/55">
           管理員會在核對轉帳截圖後更新狀態。活動日前提早 10 分鐘到場報到。
@@ -297,7 +304,7 @@ export function RegisterWizard({ event, qrUrl, profile }: RegisterWizardProps) {
         <section className="card-dark p-6 md:p-8">
           <h2 className="text-lg font-black tracking-tight">確認你的資料</h2>
           <p className="mt-1.5 break-words text-xs leading-relaxed text-white/55">
-            這些資料會用於活動報名與保險登記。之後可以在「我的帳戶 → 個人資料」修改。
+            這些資料會用於活動報名與保險登記。電話與顯示名稱之後可在「我的帳戶 → 個人資料」修改。
           </p>
 
           {hasMissing && (

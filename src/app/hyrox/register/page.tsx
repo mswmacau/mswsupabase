@@ -333,6 +333,7 @@ export default async function HyroxRegisterPage({
                       phone: profile.phone ?? null,
                       id_last4: profile.id_last4 ?? null,
                     }}
+                    paidEventBonus={pointRules.paidEventBonus}
                   />
                 </div>
               </>

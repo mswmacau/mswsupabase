@@ -15,6 +15,7 @@ import { createClient, getCurrentProfile } from "@/lib/supabase/server";
 import {
   getHyroxEvents,
   getMyHyroxRegistrations,
+  getMyHyroxResults,
   getUserCheckins,
   getUserCoupons,
   getUserMonthKm,
@@ -22,6 +23,7 @@ import {
   getUserSubmissions,
   getSitePages,
 } from "@/lib/queries";
+import { MyHyroxSubmissions } from "@/components/hyrox/MyHyroxSubmissions";
 import { ProgressBar } from "@/components/ProgressBar";
 import { ProfileCompletionNotice } from "@/components/ProfileCompletionNotice";
 import { RunSubmissionList } from "@/components/RunSubmissionList";
@@ -82,9 +84,10 @@ export default async function DashboardPage() {
 
   /* HYROX 卡（優化 M1）：下一場戶外場次＋我的報名狀態。
      與 /hyrox 主頁同一組查詢（published 場次有快取；我的報名只讀本人）。 */
-  const [hyroxEvents, myHyroxRegs] = await Promise.all([
+  const [hyroxEvents, myHyroxRegs, myHyroxResults] = await Promise.all([
     getHyroxEvents(),
     getMyHyroxRegistrations(profile.id),
+    getMyHyroxResults(profile.id),
   ]);
   const nextHyrox = pickNextEvent(hyroxEvents, todayISO());
   const myHyroxReg = nextHyrox
@@ -702,6 +705,12 @@ export default async function DashboardPage() {
               )}
             </div>
           </div>
+
+          {myHyroxResults.length > 0 && (
+            <div className="lg:col-span-12">
+              <MyHyroxSubmissions initialItems={myHyroxResults} compact />
+            </div>
+          )}
 
           <div className="lg:col-span-12">
             <h2 className="mt-3 text-xl font-black tracking-tight">
