@@ -166,7 +166,12 @@ export default async function HyroxPage() {
                 </div>
 
                 <h3 className="mt-4 break-words text-xl font-black leading-snug tracking-tight md:text-2xl">
-                  {next.title}
+                  <Link
+                    href={`/hyrox/${next.id}`}
+                    className="transition hover:text-vital-bright"
+                  >
+                    {next.title}
+                  </Link>
                 </h3>
                 {next.subtitle && (
                   <p className="mt-2 break-words text-sm text-white/65">
@@ -212,6 +217,12 @@ export default async function HyroxPage() {
                     className="inline-flex min-h-11 items-center gap-1 text-xs font-semibold text-vital-bright transition hover:text-white"
                   >
                     認識教練 <ArrowRight size={13} />
+                  </Link>
+                  <Link
+                    href={`/hyrox/${next.id}`}
+                    className="ml-auto inline-flex min-h-11 items-center gap-1 text-xs font-semibold text-white/75 transition hover:text-white"
+                  >
+                    查看場次詳情 <ArrowRight size={13} />
                   </Link>
                 </div>
               </>
@@ -283,7 +294,7 @@ export default async function HyroxPage() {
               {!profile ? (
                 <>
                   <Link
-                    href="/hyrox/register"
+                    href={next ? `/hyrox/register?event=${next.id}` : "/hyrox/register"}
                     className="btn-base btn-vital btn-slab min-h-11 w-full"
                   >
                     立即報名
@@ -297,7 +308,7 @@ export default async function HyroxPage() {
                 </>
               ) : myReg ? (
                 <Link
-                  href="/hyrox/register"
+                  href={next ? `/hyrox/register?event=${next.id}` : "/hyrox/register"}
                   className="btn-base btn-ghost btn-slab min-h-11 w-full"
                 >
                   查看我的報名
@@ -311,7 +322,7 @@ export default async function HyroxPage() {
                 </Link>
               ) : next ? (
                 <Link
-                  href="/hyrox/register"
+                  href={`/hyrox/register?event=${next.id}`}
                   className="btn-base btn-vital btn-slab min-h-11 w-full"
                 >
                   立即報名 <ArrowRight size={16} />

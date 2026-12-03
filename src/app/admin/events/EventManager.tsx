@@ -35,9 +35,12 @@ import {
 import Link from "next/link";
 import type { Event, EventStatus } from "@/lib/types";
 import { AssetUploader } from "@/components/AssetUploader";
+import { HyroxEventForm } from "../hyrox/HyroxEventForm";
+import type { HyroxEvent } from "@/components/hyrox/shared";
 import {
   validateCapacity,
   validateEndNotBeforeStart,
+  validateFeeYuan,
   validateLocation,
   validateSortOrder,
   validateStartDate,
@@ -64,6 +67,10 @@ interface FormState {
   capacity: string;
   registration_url: string;
   registration_note: string;
+  fee_yuan: string;
+  payment_phone: string;
+  payment_note: string;
+  payment_qr_path: string | null;
   cover_path: string | null;
   status: "draft" | "published";
   sort_order: string;
@@ -82,6 +89,10 @@ function emptyForm(): FormState {
     capacity: "",
     registration_url: "",
     registration_note: "",
+    fee_yuan: "0",
+    payment_phone: "",
+    payment_note: "",
+    payment_qr_path: null,
     cover_path: null,
     status: "draft",
     sort_order: "0",
@@ -198,11 +209,16 @@ function buildPayload(form: FormState, editing: Event | null) {
     "location",
     "registration_url",
     "registration_note",
+    "payment_phone",
+    "payment_note",
   ] as const;
   for (const k of textKeys) {
     const v = (form[k] ?? "").trim();
     payload[k] = v === "" ? null : v;
   }
+  const feeNum = form.fee_yuan.trim() === "" ? 0 : Number(form.fee_yuan);
+  payload.fee_cents = Number.isFinite(feeNum) && feeNum >= 0 ? Math.round(feeNum * 100) : 0;
+  payload.payment_qr_path = form.payment_qr_path ?? null;
   payload.capacity =
     form.capacity === "" || form.capacity == null ? null : Number(form.capacity);
   payload.sort_order =
@@ -234,6 +250,7 @@ export function EventManager({ events }: { events: Event[] }) {
   const [showArchived, setShowArchived] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Event | null>(null);
+  const [hyroxEditing, setHyroxEditing] = useState<HyroxEvent | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -289,6 +306,21 @@ export function EventManager({ events }: { events: Event[] }) {
   }
 
   function openEdit(ev: Event) {
+    // HYROX 系列場次（例如 MSW 戶外 HYROX）直接開啟含費用／收款 QR／電話／付款說明的專用編輯表單
+    if (ev.series === "hyrox") {
+      setError(null);
+      setSuccess(null);
+      setHyroxEditing({
+        ...ev,
+        event_date: ev.event_date ?? null,
+        series: ev.series ?? "hyrox",
+        fee_cents: ev.fee_cents ?? 5000,
+        payment_qr_path: ev.payment_qr_path ?? null,
+        payment_phone: ev.payment_phone ?? null,
+        payment_note: ev.payment_note ?? null,
+      });
+      return;
+    }
     setEditing(ev);
     setForm({
       title: ev.title,
@@ -302,6 +334,10 @@ export function EventManager({ events }: { events: Event[] }) {
       capacity: ev.capacity == null ? "" : String(ev.capacity),
       registration_url: ev.registration_url ?? "",
       registration_note: ev.registration_note ?? "",
+      fee_yuan: ev.fee_cents != null ? String(ev.fee_cents / 100) : "0",
+      payment_phone: ev.payment_phone ?? "",
+      payment_note: ev.payment_note ?? "",
+      payment_qr_path: ev.payment_qr_path ?? null,
       cover_path: ev.cover_path ?? null,
       status: ev.status === "published" ? "published" : "draft",
       sort_order: String(ev.sort_order),
@@ -342,6 +378,8 @@ export function EventManager({ events }: { events: Event[] }) {
     if (locErr) local.location = locErr;
     const capErr = validateCapacity(form.capacity);
     if (capErr) local.capacity = capErr;
+    const feeErr = validateFeeYuan(form.fee_yuan);
+    if (feeErr) local.fee_cents = feeErr;
     if (form.sort_order.trim() !== "") {
       const sortErr = validateSortOrder(form.sort_order);
       if (sortErr) local.sort_order = sortErr;
@@ -654,6 +692,80 @@ export function EventManager({ events }: { events: Event[] }) {
                   )}
                 </div>
 
+                {/* 報名付款設定（選填：費用、收款電話、付款說明、收款 QR 碼） */}
+                <div className="sm:col-span-2 border-t border-ink-line pt-4">
+                  <p className="text-xs font-semibold uppercase tracking-[0.14em] text-white/55">
+                    報名付款設定（選填）
+                  </p>
+                </div>
+
+                <div>
+                  <label className="label" htmlFor="f-fee">
+                    費用（澳門幣，0 = 免費）
+                  </label>
+                  <input
+                    id="f-fee"
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    inputMode="decimal"
+                    className={inputCls}
+                    value={form.fee_yuan}
+                    onChange={(e) => setField("fee_yuan", e.target.value)}
+                    placeholder="0"
+                  />
+                  {fields.fee_cents && (
+                    <p className="mt-1 text-xs text-red-300">{fields.fee_cents}</p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="label" htmlFor="f-pay-phone">
+                    收款電話（選填）
+                  </label>
+                  <input
+                    id="f-pay-phone"
+                    className={inputCls}
+                    value={form.payment_phone}
+                    onChange={(e) => setField("payment_phone", e.target.value)}
+                    maxLength={30}
+                    placeholder="例如 +853 6612 3456"
+                  />
+                  {fields.payment_phone && (
+                    <p className="mt-1 text-xs text-red-300">{fields.payment_phone}</p>
+                  )}
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="label" htmlFor="f-pay-note">
+                    付款說明（選填，MPay／聚易用／銀行轉帳備註）
+                  </label>
+                  <textarea
+                    id="f-pay-note"
+                    className={`${inputCls} min-h-20 resize-y`}
+                    value={form.payment_note}
+                    onChange={(e) => setField("payment_note", e.target.value)}
+                    maxLength={300}
+                  />
+                  {fields.payment_note && (
+                    <p className="mt-1 text-xs text-red-300">{fields.payment_note}</p>
+                  )}
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="label">收款 QR 碼（選填）</label>
+                  <AssetUploader
+                    kind="event"
+                    value={form.payment_qr_path}
+                    onChange={(next) => setField("payment_qr_path", next)}
+                    aspect="1/1"
+                    hint="會員付費報名時顯示的收款 QR 圖片；不收費可留空。"
+                  />
+                  {fields.payment_qr_path && (
+                    <p className="mt-1 text-xs text-red-300">{fields.payment_qr_path}</p>
+                  )}
+                </div>
+
                 <div className="sm:col-span-2">
                   <label className="label" htmlFor="f-body">
                     活動內文（選填）
@@ -743,6 +855,19 @@ export function EventManager({ events }: { events: Event[] }) {
             </div>
         </EventFormOverlay>
       )}
+
+      {/* HYROX 場次從「一般活動」點編輯時直接開啟含費用／收款 QR 的專用表單 */}
+      {hyroxEditing && (
+        <HyroxEventForm
+          event={hyroxEditing}
+          onClose={() => setHyroxEditing(null)}
+          onSaved={(msg) => {
+            setSuccess(msg);
+            setHyroxEditing(null);
+            router.refresh();
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -791,6 +916,11 @@ function EventRow({
       <div className="w-full min-w-0 lg:flex-1">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="min-w-0 font-semibold line-clamp-2 lg:line-clamp-none">{ev.title}</span>
+          {ev.series === "hyrox" && (
+            <span className="rounded-full border border-orange-400/40 bg-orange-400/15 px-2.5 py-0.5 text-xs font-semibold text-orange-300">
+              HYROX 付費場次
+            </span>
+          )}
           <span
             className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${badge.cls}`}
           >
@@ -800,9 +930,13 @@ function EventRow({
         <div className="mt-1 text-xs text-white/70">
           {formatDate(ev.event_date)}
           {ev.location ? ` · ${ev.location}` : ""}
-          {ev.registration_url || ev.registration_note
-            ? " · 有報名方式"
-            : " · 尚無報名方式"}
+          {ev.series === "hyrox"
+            ? ` · 站內付費報名（MOP ${Math.round(Number(ev.fee_cents ?? 0) / 100)}）`
+            : Number(ev.fee_cents ?? 0) > 0
+              ? ` · 收費 MOP ${Math.round(Number(ev.fee_cents ?? 0) / 100)}`
+              : ev.registration_url || ev.registration_note
+                ? " · 有報名方式"
+                : " · 尚無報名方式"}
         </div>
 
         {/* T-26：站內報名人數；0 人不展開，> 0 人可點擊展開名單 */}
@@ -942,12 +1076,29 @@ function EventRow({
   );
 }
 
-/** T-26：單場活動的站內報名名單（會員暱稱 + 報名時間） */
+/** T-26：單場活動的站內報名名單（會員姓名／暱稱 + 付款狀態 + 報名時間） */
 interface RosterRow {
   id: string;
   user_id: string;
   display_name: string;
+  phone?: string | null;
+  payment_status?: string | null;
   created_at: string;
+}
+
+function rosterPaymentLabel(status: string | null | undefined): { text: string; cls: string } | null {
+  switch (status) {
+    case "confirmed":
+      return { text: "已確認付款", cls: "text-emerald-300" };
+    case "pending_review":
+      return { text: "待審付款", cls: "text-amber-300" };
+    case "rejected":
+      return { text: "付款被駁回", cls: "text-red-300" };
+    case "not_required":
+      return { text: "免費", cls: "text-white/55" };
+    default:
+      return null;
+  }
 }
 
 function EventRoster({ eventId }: { eventId: string }) {
@@ -1007,17 +1158,24 @@ function EventRoster({ eventId }: { eventId: string }) {
         </div>
       ) : rows && rows.length > 0 ? (
         <ul className="divide-y divide-ink-line rounded-xl border border-ink-line">
-          {rows.map((r) => (
-            <li
-              key={r.id}
-              className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm"
-            >
-              <span className="text-white/85">{r.display_name || "匿名會員"}</span>
-              <span className="text-xs text-white/55">
-                {formatDateTime(r.created_at)}
-              </span>
-            </li>
-          ))}
+          {rows.map((r) => {
+            const pay = rosterPaymentLabel(r.payment_status);
+            return (
+              <li
+                key={r.id}
+                className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm"
+              >
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <span className="text-white/85">{r.display_name || "匿名會員"}</span>
+                  {r.phone && <span className="text-xs text-white/45">{r.phone}</span>}
+                  {pay && <span className={`text-xs font-semibold ${pay.cls}`}>{pay.text}</span>}
+                </div>
+                <span className="text-xs text-white/55">
+                  {formatDateTime(r.created_at)}
+                </span>
+              </li>
+            );
+          })}
         </ul>
       ) : (
         <p className="text-xs text-white/60">目前沒有人報名。</p>

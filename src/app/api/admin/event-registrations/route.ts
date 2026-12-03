@@ -150,11 +150,12 @@ async function roster(supabase: Supabase, eventId: string) {
     .maybeSingle();
   if (!event) return jsonNotFound("找不到這筆活動。");
 
-  // 2) 名單。註：event_registrations 只有一條 FK 指向 profiles（user_id），
-  //    不像 run_submissions／training_checkins 有雙 FK，故不需 !約束名 hint。
+  // 2) 名單：event_registrations 有多條指向 profiles 的 FK（user_id / reviewed_by / attended_by），
+  //    直接用 PostgREST embed `profiles(...)` 會觸發 PGRST201 歧義 500 錯誤；
+  //    改為先查報名列再以 user_id 批次查 profiles，徹底杜絕 FK 名稱變動或多重外鍵衝突。
   const { data: regs, error } = await supabase
     .from("event_registrations")
-    .select("id, user_id, created_at, profile:profiles(id, display_name)")
+    .select("id, user_id, created_at, payment_status")
     .eq("event_id", eventId)
     .eq("status", "registered")
     .order("created_at", { ascending: true })
@@ -165,15 +166,45 @@ async function roster(supabase: Supabase, eventId: string) {
     id: string;
     user_id: string;
     created_at: string;
-    profile: { id: string; display_name: string | null } | null;
+    payment_status: string | null;
   }[];
 
-  const registrations = rows.map((r) => ({
-    id: r.id,
-    user_id: r.user_id,
-    display_name: r.profile?.display_name ?? "匿名會員",
-    created_at: r.created_at,
-  }));
+  const userIds = Array.from(new Set(rows.map((r) => r.user_id).filter(Boolean)));
+  const profileMap = new Map<
+    string,
+    { display_name: string | null; full_name: string | null; phone: string | null }
+  >();
+  if (userIds.length > 0) {
+    const { data: profilesRaw, error: profErr } = await supabase
+      .from("profiles")
+      .select("id, display_name, full_name, phone")
+      .in("id", userIds);
+    if (profErr) return jsonInternal("GET /api/admin/event-registrations profiles", profErr);
+    for (const p of (profilesRaw ?? []) as {
+      id: string;
+      display_name: string | null;
+      full_name: string | null;
+      phone: string | null;
+    }[]) {
+      profileMap.set(p.id, {
+        display_name: p.display_name,
+        full_name: p.full_name,
+        phone: p.phone,
+      });
+    }
+  }
+
+  const registrations = rows.map((r) => {
+    const p = profileMap.get(r.user_id);
+    return {
+      id: r.id,
+      user_id: r.user_id,
+      display_name: p?.full_name || p?.display_name || "匿名會員",
+      phone: p?.phone ?? null,
+      payment_status: r.payment_status ?? null,
+      created_at: r.created_at,
+    };
+  });
 
   return jsonOk({
     event: {

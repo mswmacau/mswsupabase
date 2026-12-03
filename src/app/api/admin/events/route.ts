@@ -16,7 +16,7 @@ import { revalidatePath, revalidateTag } from "next/cache";
 import { authorizeModule } from "@/lib/admin-guard";
 import { createClient } from "@/lib/supabase/server";
 import { writeAuditLog } from "@/lib/audit";
-import { PUBLISHED_EVENTS_TAG } from "@/lib/queries";
+import { HYROX_EVENTS_TAG, PUBLISHED_EVENTS_TAG } from "@/lib/queries";
 import {
   jsonBadJson,
   jsonConflict,
@@ -33,6 +33,7 @@ import type { Event, EventStatus } from "@/lib/types";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const COVER_RE = /^events\/[A-Za-z0-9][A-Za-z0-9/_.-]*\.(jpg|jpeg|png|webp)$/;
+const ASSET_PATH_RE = /^[A-Za-z0-9][A-Za-z0-9/_.-]*\.(jpg|jpeg|png|webp)$/i;
 const URL_SAFE_RE = /^(https?:\/\/|mailto:|tel:)/i;
 const SITE_ASSETS = "site-assets";
 
@@ -189,15 +190,54 @@ function parseEventFields(
     }
   }
 
-  // 8) 至少一種報名方式：以「本次結果」判定（PUT 時用 merged 值）
+  // 8) 報名付款欄位（選填：費用、收款電話、付款說明、收款 QR 碼）
+  if (provided("fee_cents")) {
+    const raw = body.fee_cents;
+    if (raw === null || raw === undefined || String(raw).trim() === "") {
+      value.fee_cents = 0;
+    } else {
+      const n = typeof raw === "number" ? raw : Number(String(raw).trim());
+      if (!Number.isInteger(n) || n < 0 || n > 1000000) {
+        fields.fee_cents = "報名費請填 0–1000000 的分（整數）。";
+      } else {
+        value.fee_cents = n;
+      }
+    }
+  }
+  const payPhone = text(body, "payment_phone", 30, fields, "收款電話請填 30 字以內。");
+  if (payPhone !== null || provided("payment_phone")) value.payment_phone = payPhone;
+  const payNote = text(body, "payment_note", 300, fields, "付款說明請填 300 字以內。");
+  if (payNote !== null || provided("payment_note")) value.payment_note = payNote;
+  if (provided("payment_qr_path")) {
+    const raw = body.payment_qr_path;
+    if (raw === null || raw === undefined || String(raw).trim() === "") {
+      value.payment_qr_path = null;
+    } else if (
+      typeof raw === "string" &&
+      raw.trim().length <= 500 &&
+      !raw.includes("..") &&
+      ASSET_PATH_RE.test(raw.trim())
+    ) {
+      value.payment_qr_path = raw.trim();
+    } else {
+      fields.payment_qr_path = "收款 QR 路徑格式錯誤，請重新上傳。";
+    }
+  }
+
+  // 8b) 至少一種報名方式：以「本次結果」判定（有填收費或付款說明亦可作為站內付費報名方式）
   const urlOk = value.registration_url ?? null;
   const noteOk = value.registration_note ?? null;
-  const bothAbsent = !urlOk && !noteOk;
+  const hasPaidFlow =
+    (typeof value.fee_cents === "number" && value.fee_cents > 0) ||
+    Boolean(value.payment_note) ||
+    Boolean(value.payment_qr_path);
+  const bothAbsent = !urlOk && !noteOk && !hasPaidFlow;
   const bothProvidedAndEmpty =
     provided("registration_url") &&
     provided("registration_note") &&
     !urlOk &&
-    !noteOk;
+    !noteOk &&
+    !hasPaidFlow;
   if (bothAbsent && (bothProvidedAndEmpty || !opts.partial)) {
     fields.registration_note = "請填寫報名連結或報名方式（至少一種）。";
   }
@@ -291,6 +331,10 @@ export async function POST(request: Request) {
       capacity: (value.capacity ?? null) as number | null,
       registration_url: (value.registration_url ?? null) as string | null,
       registration_note: (value.registration_note ?? null) as string | null,
+      fee_cents: (value.fee_cents as number | undefined) ?? 0,
+      payment_qr_path: (value.payment_qr_path ?? null) as string | null,
+      payment_phone: (value.payment_phone ?? null) as string | null,
+      payment_note: (value.payment_note ?? null) as string | null,
       cover_path: (value.cover_path ?? null) as string | null,
       status: ((value.status as EventStatus | undefined) ?? "draft") as EventStatus,
       sort_order: (value.sort_order as number | undefined) ?? 0,
@@ -307,8 +351,11 @@ export async function POST(request: Request) {
     if (error) return jsonInternal("POST /api/admin/events insert", error);
 
     revalidatePath("/events");
-    revalidateTag(PUBLISHED_EVENTS_TAG, { expire: 60 });
+    revalidatePath("/hyrox");
+    revalidateTag(PUBLISHED_EVENTS_TAG, { expire: 0 });
+    revalidateTag(HYROX_EVENTS_TAG, { expire: 0 });
     revalidatePath("/admin/events");
+    revalidatePath("/admin/event-roster");
     revalidatePath("/");
 
     // 活動新增會直接出現在公開頁（/events、首頁近期活動），屬對外可見的寫入
@@ -432,7 +479,18 @@ export async function PATCH(request: Request) {
       const mergedNote = Object.prototype.hasOwnProperty.call(patch, "registration_note")
         ? (patch.registration_note as string | null)
         : old.registration_note;
-      if (!mergedUrl && !mergedNote) {
+      const mergedFee = Object.prototype.hasOwnProperty.call(patch, "fee_cents")
+        ? Number(patch.fee_cents ?? 0)
+        : Number(old.fee_cents ?? 0);
+      const mergedPayNote = Object.prototype.hasOwnProperty.call(patch, "payment_note")
+        ? (patch.payment_note as string | null)
+        : (old.payment_note ?? null);
+      const mergedQr = Object.prototype.hasOwnProperty.call(patch, "payment_qr_path")
+        ? (patch.payment_qr_path as string | null)
+        : (old.payment_qr_path ?? null);
+      const isPaidOrHyrox =
+        old.series === "hyrox" || mergedFee > 0 || Boolean(mergedPayNote) || Boolean(mergedQr);
+      if (!mergedUrl && !mergedNote && !isPaidOrHyrox) {
         return jsonValidation({
           registration_note: "請填寫報名連結或報名方式（至少一種）。",
         });
@@ -495,8 +553,11 @@ export async function PATCH(request: Request) {
     }
 
     revalidatePath("/events");
-    revalidateTag(PUBLISHED_EVENTS_TAG, { expire: 60 });
+    revalidatePath("/hyrox");
+    revalidateTag(PUBLISHED_EVENTS_TAG, { expire: 0 });
+    revalidateTag(HYROX_EVENTS_TAG, { expire: 0 });
     revalidatePath("/admin/events");
+    revalidatePath("/admin/event-roster");
     revalidatePath("/");
 
     // 只記「改了哪幾個欄位」，不把封面路徑等長字串塞進摘要（≤500 字上限）
@@ -556,8 +617,11 @@ export async function DELETE(request: Request) {
     if (error) return jsonInternal("DELETE /api/admin/events update", error);
 
     revalidatePath("/events");
-    revalidateTag(PUBLISHED_EVENTS_TAG, { expire: 60 });
+    revalidatePath("/hyrox");
+    revalidateTag(PUBLISHED_EVENTS_TAG, { expire: 0 });
+    revalidateTag(HYROX_EVENTS_TAG, { expire: 0 });
     revalidatePath("/admin/events");
+    revalidatePath("/admin/event-roster");
     revalidatePath("/");
 
     // 下架＝從公開頁移除，是可復原但仍屬對外可見的變更

@@ -42,6 +42,14 @@ export interface Event {
    * optional：一般活動多為 null／0 → 前台顯示「免費」；HYROX 才有實際金額。
    */
   fee_cents?: number | null;
+  /** 系列標籤（'hyrox' / 'race' / null） */
+  series?: string | null;
+  /** 收款 QR 圖片的 Storage 路徑（site-assets 內） */
+  payment_qr_path?: string | null;
+  /** 收款電話 */
+  payment_phone?: string | null;
+  /** 付款說明 */
+  payment_note?: string | null;
   /**
    * 活動分類（訓練 / 跑步 / 比賽 / 聚會）。
    * F-E2 階段一：只做 UI 準備。DB 尚未建立此欄位，故為 optional，
