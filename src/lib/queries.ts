@@ -5,6 +5,7 @@ import { RULES } from "./config";
 import { anonClient } from "./supabase/anon";
 // 站榜檢視是否存在（migration-20261129-station-splits.sql 未貼時回空榜，不 500）
 import {
+  hasColumn,
   hasHyroxPublicExtraMetrics,
   hasHyroxStationLeaderboard,
 } from "./schema-probe";
@@ -1123,10 +1124,26 @@ export function getCachedPublishedEvents(limit = 50): Promise<Event[]> {
 /** HYROX 場次列表的快取 tag（寫入端必須用同一個字串） */
 export const HYROX_EVENTS_TAG = "hyrox-events";
 
-/** HYROX 場次需要的欄位（與契約 GET /api/admin/hyrox/events 一致） */
-const HYROX_EVENT_COLUMNS =
+/**
+ * HYROX 場次需要的欄位（與契約 GET /api/admin/hyrox/events 一致）。
+ *
+ * registration_config 由 migration-20261208-hyrox-form-builder.sql 新增：
+ * PostgREST 只要 select 碰到不存在的欄位就整支 400（42703），
+ * 所以用 hasColumn 探測，未貼 migration 時退回不含該欄的 select，
+ * 前台／後台都照舊運作（只是讀不到表單設定 → 前端自動用預設三步）。
+ */
+const HYROX_EVENT_BASE_COLUMNS =
   "id,title,subtitle,body,event_date,end_date,start_time,end_time,location," +
   "capacity,fee_cents,payment_qr_path,payment_phone,payment_note,status,sort_order,cover_path,series";
+
+const HYROX_EVENT_COLUMNS = `${HYROX_EVENT_BASE_COLUMNS},registration_config`;
+
+/** 本 instance 內實際可用的 events select 字串（migration 未貼 → 不含 registration_config） */
+async function hyroxEventColumns(): Promise<string> {
+  return (await hasColumn("events", "registration_config"))
+    ? HYROX_EVENT_COLUMNS
+    : HYROX_EVENT_BASE_COLUMNS;
+}
 
 /** 前台：已上架的 HYROX 場次（快取 60 秒；event_date 升冪、null 排前） */
 function getCachedHyroxEvents(): Promise<HyroxEvent[]> {
@@ -1136,7 +1153,7 @@ function getCachedHyroxEvents(): Promise<HyroxEvent[]> {
       if (!supabase) return [];
       const { data, error } = await supabase
         .from("events")
-        .select(HYROX_EVENT_COLUMNS)
+        .select(await hyroxEventColumns())
         .eq("series", "hyrox")
         .eq("status", "published")
         .order("event_date", { ascending: true, nullsFirst: true })
@@ -1169,7 +1186,7 @@ export async function getHyroxEvents(
 
   const { data, error } = await supabase
     .from("events")
-    .select(HYROX_EVENT_COLUMNS)
+    .select(await hyroxEventColumns())
     .eq("series", "hyrox")
     .limit(200);
 
@@ -1206,7 +1223,7 @@ export async function getHyroxEventById(id: string): Promise<HyroxEvent | null> 
       if (!supabase) return null;
       const { data, error } = await supabase
         .from("events")
-        .select(HYROX_EVENT_COLUMNS)
+        .select(await hyroxEventColumns())
         .eq("id", id)
         .eq("series", "hyrox")
         .in("status", ["published", "archived"])
@@ -1444,7 +1461,7 @@ export async function getHyroxPastEvents(): Promise<HyroxPastEvent[]> {
       if (!supabase) return [];
       const { data, error } = await supabase
         .from("events")
-        .select(`${HYROX_EVENT_COLUMNS},photos:event_photos(count)`)
+        .select(`${await hyroxEventColumns()},photos:event_photos(count)`)
         .eq("series", "hyrox")
         .eq("status", "archived")
         .order("event_date", { ascending: false, nullsFirst: false })
@@ -1822,21 +1839,101 @@ export async function getMyEventRegistrations(userId: string): Promise<string[]>
  * 這裡再帶 user_id 條件，雙重把關。
  * 付款截圖只回 path、不回 URL：會員端不需要看自己的截圖，也避免簽出多餘的連結。
  */
+/**
+ * 會員自己報名紀錄的欄位。
+ *
+ * 後三欄（selected_tier_id / selected_tier_label / custom_answers）由
+ * migration-20261208-hyrox-form-builder.sql 新增；未貼時 select 會整支 400（42703），
+ * 所以先用已登入的 client 探測一次（見 hasColumnForServer），缺欄就退回舊欄位清單，
+ * 舊會員頁照常運作——不會因為 migration 還沒貼就整頁掛掉。
+ */
+const MY_HYROX_REG_LEADING_COLUMNS =
+  "id,event_id,user_id,status,payment_status,payment_proof_path," +
+  "payment_amount_cents,group_pref,weekly_freq,longest_run,";
+const MY_HYROX_REG_TIER_COLUMNS =
+  "selected_tier_id,selected_tier_label,custom_answers,";
+const MY_HYROX_REG_TRAILING_COLUMNS =
+  "disclaimer_accepted_at,reviewed_by,reviewed_at,admin_note,created_at," +
+  "event:events(id,title,series,event_date,end_date,start_time,location," +
+  "fee_cents,payment_phone,payment_note,status,cover_path)";
+
+type ServerSupabase = NonNullable<Awaited<ReturnType<typeof createClient>>>;
+
+/**
+ * 用「呼叫端自己的 client」探測某表某欄是否存在（schema-probe 的 authed 版）。
+ *
+ * 為什麼不能直接用 schema-probe 的 hasColumn：那支用 anon client，
+ * event_registrations 的可見性由 RLS／表層授權決定，anon 問不出真答案；
+ * 已登入會員對自己的列有 SELECT，`select(column).limit(0)` 就能分辨：
+ *   欄位不存在 → 42703／PGRST204；欄位存在 → 200 + 空陣列（limit 0 不取列）。
+ * 任何其他錯誤一律當「現在不能用這一欄」，安靜退回舊 select，絕不 throw。
+ * 快取：true 永久、false 60 秒（站主貼完 migration 不必等重新部署）。
+ */
+const authedColumnCache = new Map<
+  string,
+  { promise: Promise<boolean>; expiresAt: number }
+>();
+
+function hasColumnForServer(
+  supabase: ServerSupabase,
+  table: "event_registrations",
+  column: "selected_tier_id"
+): Promise<boolean> {
+  const key = `${table}.${column}.authed`;
+  const hit = authedColumnCache.get(key);
+  if (hit && hit.expiresAt > Date.now()) return hit.promise;
+
+  const pending = (async (): Promise<boolean> => {
+    try {
+      const { error } = await supabase.from(table).select(column).limit(0);
+      if (!error) return true;
+      const code =
+        typeof error === "object" && error !== null && "code" in error
+          ? String((error as { code?: unknown }).code ?? "")
+          : "";
+      if (code !== "42703" && code !== "PGRST204") {
+        console.warn(
+          `[queries] ${table}(${column}) 探測失敗（當作不存在）：`,
+          (error as { message?: unknown }).message
+        );
+      }
+      return false;
+    } catch (err) {
+      console.warn(`[queries] ${table}(${column}) 探測例外：`, err);
+      return false;
+    }
+  })();
+
+  authedColumnCache.set(key, { promise: pending, expiresAt: Number.POSITIVE_INFINITY });
+  void pending.then((exists) => {
+    authedColumnCache.set(key, {
+      promise: pending,
+      expiresAt: exists ? Number.POSITIVE_INFINITY : Date.now() + 60_000,
+    });
+  });
+
+  return pending;
+}
+
 export async function getMyHyroxRegistrations(
   userId: string
 ): Promise<HyroxRegistration[]> {
   const supabase = await createClient();
   if (!supabase) return [];
 
+  const hasTierColumns = await hasColumnForServer(
+    supabase,
+    "event_registrations",
+    "selected_tier_id"
+  );
+  const columns =
+    MY_HYROX_REG_LEADING_COLUMNS +
+    (hasTierColumns ? MY_HYROX_REG_TIER_COLUMNS : "") +
+    MY_HYROX_REG_TRAILING_COLUMNS;
+
   const { data, error } = await supabase
     .from("event_registrations")
-    .select(
-      "id,event_id,user_id,status,payment_status,payment_proof_path," +
-        "payment_amount_cents,group_pref,weekly_freq,longest_run," +
-        "disclaimer_accepted_at,reviewed_by,reviewed_at,admin_note,created_at," +
-        "event:events(id,title,series,event_date,end_date,start_time,location," +
-        "fee_cents,payment_phone,payment_note,status,cover_path)"
-    )
+    .select(columns)
     .eq("user_id", userId)
     .eq("status", "registered")
     .order("created_at", { ascending: false })

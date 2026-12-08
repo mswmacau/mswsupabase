@@ -1,3 +1,8 @@
+import type {
+  HyroxRegistrationConfig,
+  HyroxStoredAnswersMap,
+} from "./hyrox-form-config";
+
 export type Role = "member" | "admin";
 export type ReviewStatus = "pending" | "approved" | "rejected";
 export type CouponStatus = "active" | "used" | "expired";
@@ -51,6 +56,12 @@ export interface Event {
   /** 付款說明 */
   payment_note?: string | null;
   /**
+   * 戶外 HYROX 報名流程與表單設定（migration-20261208-hyrox-form-builder.sql）。
+   * null／undefined = 沿用系統預設三步與預設三題；由 resolveRegistrationConfig()
+   * 安全合併，舊場次與「migration 未貼」兩種情況都不會壞。
+   */
+  registration_config?: HyroxRegistrationConfig | null;
+  /**
    * 活動分類（訓練 / 跑步 / 比賽 / 聚會）。
    * F-E2 階段一：只做 UI 準備。DB 尚未建立此欄位，故為 optional，
    * 現有 `.select("*")` 查詢唔使改、唔會影響既有資料。
@@ -88,6 +99,11 @@ export type HyroxEvent = Omit<Event, "event_date"> & {
   payment_phone: string | null;
   /** 付款說明（純文字） */
   payment_note: string | null;
+  /**
+   * 報名流程與表單設定（migration-20261208-hyrox-form-builder.sql）。
+   * 由 Event 繼承即可；這裡再標一次是為了讓只匯入 HyroxEvent 的地方看得到。
+   */
+  registration_config?: HyroxRegistrationConfig | null;
 };
 
 /** 後台列表用：場次 + 統計（註冊數／待審數） */
@@ -152,6 +168,12 @@ export interface HyroxRegistration extends HyroxAnswers {
   payment_status: PaymentStatus;
   payment_proof_path: string | null;
   payment_amount_cents: number | null;
+  /** 所選收費方案（migration-20261208-hyrox-form-builder.sql 才有的欄位） */
+  selected_tier_id?: string | null;
+  /** 所選方案名稱快照「名稱（澳門幣 XX 元）」 */
+  selected_tier_label?: string | null;
+  /** 自訂表單答案快照；舊報名紀錄或 migration 未貼時為 undefined／null */
+  custom_answers?: HyroxStoredAnswersMap | null;
   disclaimer_accepted_at: string | null;
   reviewed_by: string | null;
   reviewed_at: string | null;
@@ -174,6 +196,11 @@ export interface HyroxAdminRegistrationRow {
   group_pref: string | null;
   weekly_freq: string | null;
   longest_run: string | null;
+  /** 所選收費方案 ID／名稱快照（migration-20261208-hyrox-form-builder.sql） */
+  selected_tier_id?: string | null;
+  selected_tier_label?: string | null;
+  /** 自訂表單答案快照；舊報名紀錄為 null／undefined */
+  custom_answers?: HyroxStoredAnswersMap | null;
   payment_status: PaymentStatus;
   /** 會員自填金額（分）；契約外加欄位，見交付說明「建議契約調整」 */
   payment_amount_cents: number | null;
