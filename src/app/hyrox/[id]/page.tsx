@@ -32,8 +32,11 @@ import {
   HYROX_GROUP_OPTIONS,
   HYROX_STATIONS,
   eventDateValue,
-  feeLabel,
 } from "@/components/hyrox/shared";
+import {
+  formatEventFeeSummary,
+  resolveRegistrationConfig,
+} from "@/lib/hyrox-form-config";
 
 export const dynamic = "force-dynamic";
 
@@ -89,6 +92,13 @@ export default async function HyroxEventDetailPage({ params }: PageProps) {
   const badge = statusMeta(event.status, date);
   const timeText =
     [event.start_time, event.end_time].filter(Boolean).join(" – ") || "待公布";
+
+  /* 費用：後台設定多個啟用方案時顯示區間，並列出可選方案（名稱 + MOP） */
+  const feeSummary = formatEventFeeSummary(event.fee_cents, event.registration_config);
+  const tiers = resolveRegistrationConfig(
+    event.registration_config,
+    event.fee_cents
+  ).pricing_options.filter((o) => o.enabled);
 
   // 場次是否已結束：已封存，或日期已過（日期待定不算結束）
   const ended =
@@ -174,9 +184,27 @@ export default async function HyroxEventDetailPage({ params }: PageProps) {
             <Meta
               icon={<Wallet size={15} />}
               label="費用"
-              value={feeLabel(event.fee_cents)}
+              value={feeSummary}
             />
           </dl>
+
+          {tiers.length > 1 && (
+            <ul className="mt-4 space-y-1.5 border-t border-[var(--line-fine)] pt-3 text-xs">
+              {tiers.map((tier) => (
+                <li
+                  key={tier.id}
+                  className="flex items-start justify-between gap-3"
+                >
+                  <span className="min-w-0 break-words text-white/70">
+                    {tier.label}
+                  </span>
+                  <span className="stat-figure flex-none font-bold text-white">
+                    {tier.price_cents === 0 ? "免費" : mopShort(tier.price_cents)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </section>
 
@@ -282,11 +310,17 @@ export default async function HyroxEventDetailPage({ params }: PageProps) {
         dateText={
           date ? `${formatDate(date)}（週${weekdayLabel(date)}）` : "日期待定"
         }
-        feeText={feeLabel(event.fee_cents)}
+        feeText={feeSummary}
         state={barState}
       />
     </div>
   );
+}
+
+/** 分 → 簡短金額（MOP 50 / MOP 62.50），供方案清單右側對齊使用 */
+function mopShort(cents: number): string {
+  const mop = Math.trunc(cents) / 100;
+  return `MOP ${Number.isInteger(mop) ? mop : mop.toFixed(2)}`;
 }
 
 /** 標題區的一行資料（icon + label + value），value 一律可換行 */

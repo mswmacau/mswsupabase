@@ -49,10 +49,13 @@ import {
   HYROX_STATIONS,
   WEATHER_NOTICE,
   eventDateValue,
-  feeLabel,
   photoCountLabel,
   pickNextEvent,
 } from "@/components/hyrox/shared";
+import {
+  formatEventFeeSummary,
+  resolveRegistrationConfig,
+} from "@/lib/hyrox-form-config";
 /* 公開頁視覺層級語彙（手機留白上限 / 觸控 44 / 白圈 focus） */
 import "../public-ui.css";
 
@@ -88,6 +91,16 @@ export default async function HyroxPage() {
 
   const nextDate = eventDateValue(next?.event_date);
   const nextQr = publicAssetUrl(next?.payment_qr_path);
+
+  /* 費用呈現：後台有設定多個啟用方案 → 顯示區間「澳門幣 50 – 80 元」，並在費用卡列出可選方案 */
+  const nextFeeSummary = formatEventFeeSummary(
+    next?.fee_cents ?? 5000,
+    next?.registration_config
+  );
+  const nextTiers = resolveRegistrationConfig(
+    next?.registration_config,
+    next?.fee_cents ?? 5000
+  ).pricing_options.filter((o) => o.enabled);
 
   return (
     <div className="pub-shell pb-16 pt-20 md:pb-20 md:pt-24">
@@ -196,7 +209,7 @@ export default async function HyroxPage() {
                   <Row
                     icon={<Wallet size={15} />}
                     label="費用"
-                    value={feeLabel(next.fee_cents ?? 5000)}
+                    value={nextFeeSummary}
                   />
                   <Row
                     icon={<Users size={15} />}
@@ -408,11 +421,36 @@ export default async function HyroxPage() {
                 <Wallet size={14} /> 費用
               </div>
               <p className="stat-figure mt-3 break-words text-2xl font-black text-white">
-                {feeLabel(next?.fee_cents ?? 5000)}
+                {nextFeeSummary}
               </p>
               <p className="mt-2 text-xs leading-relaxed text-white/60">
-                轉帳後上傳截圖，管理員核對後報名才算確認。確認後加 {pointRules.paidEventBonus} 積分。
+                {nextTiers.length > 1
+                  ? "報名時擇一方案，付款頁會顯示對應金額。"
+                  : "轉帳後上傳截圖，管理員核對後報名才算確認。"}
+                {nextTiers.some((t) => t.price_cents > 0) ||
+                nextTiers.length === 0
+                  ? `確認付款後加 ${pointRules.paidEventBonus} 積分。`
+                  : ""}
               </p>
+
+              {/* 多方案時簡要列出「名稱 + MOP 價格」，讓會員先知道有哪些選擇 */}
+              {nextTiers.length > 1 && (
+                <ul className="mt-3 space-y-1.5 border-t border-[var(--line-fine)] pt-3 text-xs">
+                  {nextTiers.map((tier) => (
+                    <li
+                      key={tier.id}
+                      className="flex items-start justify-between gap-3"
+                    >
+                      <span className="min-w-0 break-words text-white/70">
+                        {tier.label}
+                      </span>
+                      <span className="stat-figure flex-none font-bold text-white">
+                        {tier.price_cents === 0 ? "免費" : mopShort(tier.price_cents)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
 
             {/* 天氣取消聲明（凍結文案） */}
@@ -531,6 +569,12 @@ export default async function HyroxPage() {
       )}
     </div>
   );
+}
+
+/** 分 → 簡短金額（MOP 50 / MOP 62.50），供方案清單右側對齊使用 */
+function mopShort(cents: number): string {
+  const mop = Math.trunc(cents) / 100;
+  return `MOP ${Number.isInteger(mop) ? mop : mop.toFixed(2)}`;
 }
 
 /** 場次卡的一行資料（icon + label + value），value 一律可換行 */

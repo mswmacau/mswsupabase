@@ -41,9 +41,14 @@ import { ResubmitProof } from "@/components/hyrox/ResubmitProof";
 import {
   eventDateValue,
   feeLabel,
+  groupLabel,
   pickNextEvent,
   type HyroxEvent,
 } from "@/components/hyrox/shared";
+import {
+  formatEventFeeSummary,
+  resolveRegistrationConfig,
+} from "@/lib/hyrox-form-config";
 
 export const dynamic = "force-dynamic";
 
@@ -139,8 +144,38 @@ export default async function HyroxRegisterPage({
     ? (mine.find((r) => r.event_id === target.id) ?? null)
     : null;
 
+  /** 有沒有任何「報名當時填的內容」可摘要（舊報名只有三題，新報名有 custom_answers） */
+  const hasRegSummary = Boolean(
+    myReg &&
+      ((myReg.custom_answers && Object.keys(myReg.custom_answers).length > 0) ||
+        myReg.group_pref ||
+        myReg.weekly_freq ||
+        myReg.longest_run)
+  );
+
   const targetDate = eventDateValue(target?.event_date);
   const qrUrl = publicAssetUrl(target?.payment_qr_path);
+
+  /**
+   * 報名設定（後台可改文案／方案／題目）。registration_config 為 null 或
+   * migration 未貼時，resolveRegistrationConfig 會安全合併成現行預設（舊場次零變化）。
+   */
+  const config = resolveRegistrationConfig(
+    target?.registration_config,
+    target?.fee_cents ?? undefined
+  );
+  const enabledTiers = config.pricing_options.filter((o) => o.enabled);
+  const hasMultipleTiers = enabledTiers.length > 1;
+  const feeSummary = formatEventFeeSummary(
+    target?.fee_cents,
+    target?.registration_config
+  );
+  /** 這一場到底要不要轉帳（有方案看方案，沒有方案看場次費用） */
+  const anyPayable =
+    enabledTiers.length > 0
+      ? enabledTiers.some((t) => Math.trunc(t.price_cents) > 0)
+      : (target?.fee_cents ?? 0) > 0;
+  const pageIntro = config.copy.page_intro.trim();
 
   return (
     <div className="pb-24 pt-24 md:pt-28">
@@ -152,9 +187,15 @@ export default async function HyroxRegisterPage({
           <ArrowLeft size={15} /> 回 HYROX 主頁
         </Link>
 
-        <h1 className="mt-4 text-2xl font-black tracking-tight md:text-3xl">
-          報名 MSW 戶外 HYROX
+        <h1 className="mt-4 break-words text-2xl font-black tracking-tight md:text-3xl">
+          {config.copy.page_title}
         </h1>
+
+        {pageIntro !== "" && (
+          <p className="mt-3 whitespace-pre-line break-words text-sm leading-relaxed text-white/70">
+            {pageIntro}
+          </p>
+        )}
 
         {/* 指定的場次已結束／已封存 → 只給回顧入口，不給報名表單 */}
         {endedEvent ? (
@@ -269,6 +310,61 @@ export default async function HyroxRegisterPage({
                       : "已收到你的轉帳截圖，管理員核對後會更新狀態。"}
                 </p>
 
+                {/* 當時選擇的方案、應付金額與部分報名摘要（新欄位可能為 null → 一律有 fallback） */}
+                <dl className="mt-4 grid gap-2 border-t border-[var(--line-fine)] pt-4 text-sm sm:grid-cols-2">
+                  <div className="min-w-0">
+                    <dt className="text-[11px] uppercase tracking-[0.16em] text-white/40">
+                      方案
+                    </dt>
+                    <dd className="mt-0.5 break-words text-white/85">
+                      {myReg.selected_tier_label ??
+                        (myReg.selected_tier_id ? "（方案資料未同步）" : "標準報名")}
+                    </dd>
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="text-[11px] uppercase tracking-[0.16em] text-white/40">
+                      應付金額
+                    </dt>
+                    <dd className="mt-0.5 break-words text-white/85">
+                      {typeof myReg.payment_amount_cents === "number"
+                        ? feeLabel(myReg.payment_amount_cents)
+                        : "—（未記錄）"}
+                    </dd>
+                  </div>
+                </dl>
+
+                {hasRegSummary ? (
+                  <div className="mt-3 border-l-2 border-[var(--line-fine)] pl-3">
+                    <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-white/40">
+                      報名摘要
+                    </p>
+                    <ul className="mt-1 space-y-0.5 text-xs leading-relaxed text-white/60">
+                      {myReg.group_pref && (
+                        <li className="break-words">
+                          組別：{groupLabel(myReg.group_pref)}
+                        </li>
+                      )}
+                      {myReg.weekly_freq && (
+                        <li className="break-words">每週運動：{myReg.weekly_freq}</li>
+                      )}
+                      {myReg.longest_run && (
+                        <li className="break-words">最長跑步：{myReg.longest_run}</li>
+                      )}
+                      {myReg.custom_answers &&
+                        Object.values(myReg.custom_answers)
+                          .slice(0, 4)
+                          .map((entry) => (
+                            <li key={entry.label} className="break-words">
+                              {entry.label}：
+                              {Array.isArray(entry.value)
+                                ? entry.value.join("、")
+                                : entry.value}
+                            </li>
+                          ))}
+                    </ul>
+                  </div>
+                ) : null}
+
                 {myReg.admin_note && (
                   <div className="mt-4 border-l-2 border-red-500/60 bg-red-500/10 px-4 py-3">
                     <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-red-300">
@@ -308,10 +404,12 @@ export default async function HyroxRegisterPage({
               </section>
             ) : target ? (
               <>
-                {/* 費用提醒 */}
+                {/* 費用提醒：單價或區間（多方案時提示「報名時擇一方案」） */}
                 <p className="mt-4 break-words text-xs leading-relaxed text-white/55">
-                  費用 {feeLabel(target.fee_cents ?? 5000)}，轉帳後上傳截圖。確認付款後加{" "}
-                  {pointRules.paidEventBonus} 積分。
+                  費用 {feeSummary}
+                  {hasMultipleTiers ? "（報名時擇一方案）" : ""}；
+                  {anyPayable ? "轉帳後上傳截圖。" : "免費場次，不需轉帳。"}
+                  {anyPayable ? `確認付款後加 ${pointRules.paidEventBonus} 積分。` : ""}
                 </p>
 
                 <div className="mt-5">
@@ -326,6 +424,7 @@ export default async function HyroxRegisterPage({
                       payment_phone: target.payment_phone ?? null,
                       payment_note: target.payment_note ?? null,
                     }}
+                    config={config}
                     qrUrl={qrUrl}
                     profile={{
                       full_name: profile.full_name ?? null,

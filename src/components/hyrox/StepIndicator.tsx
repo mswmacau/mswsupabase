@@ -7,15 +7,23 @@
 
 const STEP_LABELS = ["確認資料", "免責聲明", "付款"] as const;
 
-export function StepIndicator({ current }: { current: 1 | 2 | 3 }) {
+export function StepIndicator({
+  current,
+  labels,
+}: {
+  current: 1 | 2 | 3;
+  /** 後台可自訂三步名稱（registration_config.copy.step_labels）；不給就沿用預設 */
+  labels?: [string, string, string];
+}) {
+  const stepLabels = labels ?? STEP_LABELS;
   return (
     <ol className="grid grid-cols-3 gap-2" aria-label="報名步驟">
-      {STEP_LABELS.map((label, i) => {
+      {stepLabels.map((label, i) => {
         const n = (i + 1) as 1 | 2 | 3;
         const isCurrent = n === current;
         const isDone = n < current;
         return (
-          <li key={label} className="min-w-0">
+          <li key={`${n}-${label}`} className="min-w-0">
             <div
               aria-current={isCurrent ? "step" : undefined}
               className={`slab flex min-w-0 items-center gap-2 border px-2.5 py-2 transition-colors ${

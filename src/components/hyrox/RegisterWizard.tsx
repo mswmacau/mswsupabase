@@ -3,19 +3,26 @@
 /**
  * src/components/hyrox/RegisterWizard.tsx — 三步報名流程（client）
  *
- * Step 1 確認資料（姓名／性別／電話／身份證後四位 ＋ 報名專屬三題）
- * Step 2 免責聲明（凍結文案全文 ＋ 必勾）
- * Step 3 付款（收款碼／費用／收款電話 ＋ 轉帳證明上傳 → 提交）
+ * Step 1 確認資料（姓名／性別／電話／身份證後四位）＋ 收費方案單選 ＋ 動態問卷
+ * Step 2 免責聲明（條款全文 ＋ 必勾）
+ * Step 3 方案摘要 ＋ 付款（付費→掃碼／上傳截圖；免費→直接確認）→ 提交
  *
  * 設計決定：
  *  - 三步的狀態都放在本元件，切步驟不重設（回到上一步資料還在）
  *  - 姓名等四欄若原本有缺，Step 1 標紅提示並擋下一步；四欄會隨報名一併送出，
  *    由 POST /api/hyrox/register 寫回會員檔（前端不另呼叫 profile API）
- *  - 轉帳證明採「選檔即上傳」，拿到 Storage path 才准提交（與 /run 同模式）
+ *  - 收費方案與題目全部由 event.registration_config 驅動（後台可改）；
+ *    **金額一律由伺服器依 selected_tier_id 決定**，前端只送 selected_tier_id 與
+ *    answers，payload 內沒有任何金額欄位（避免前端改價）
+ *  - 前端驗證直接呼叫 src/lib/hyrox-form-config.ts 的 validateAndNormalizeSubmission，
+ *    與 POST /api/hyrox/register 同一份規則（必填／選項白名單／字數上限），
+ *    不在前端另寫一套，避免「前端放行、後端退回」
+ *  - 所選方案 price_cents === 0 → 隱藏 QR 與截圖上傳，按鈕改「確認免費報名」，
+ *    送出時不帶 proof_path
  *  - 錯誤一律顯示可讀中文＋可行動連結（依契約 code 分流），不靜默失敗
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -30,14 +37,22 @@ import {
 import type { Gender, PaymentStatus } from "@/lib/types";
 // 驗證規則與後端共用同一份（src/lib/profile-fields.ts），避免前端放行、後端退回
 import { FULL_NAME_MAX, normalizePhone } from "@/lib/profile-fields";
+import {
+  validateAndNormalizeSubmission,
+  type HyroxFormField,
+  type HyroxPricingOption,
+  type HyroxRegistrationConfig,
+} from "@/lib/hyrox-form-config";
 import { StepIndicator } from "./StepIndicator";
 import { UPLOAD_LIMIT_HINT } from "@/lib/upload";
 import { DisclaimerText } from "./DisclaimerText";
 import { ProofUploader } from "./ProofUploader";
 import { postHyrox, type RegisterResponse } from "./api";
-import { HYROX_GROUP_OPTIONS, feeLabel } from "./shared";
 
 type Step = 1 | 2 | 3;
+
+/** 單題答案：單選／文字／數字存字串，多選存陣列 */
+type AnswerMap = Record<string, string | string[]>;
 
 export interface RegisterWizardProps {
   event: {
@@ -50,6 +65,8 @@ export interface RegisterWizardProps {
     payment_phone: string | null;
     payment_note: string | null;
   };
+  /** 場次報名設定（resolveRegistrationConfig 正規化後的完整結構） */
+  config: HyroxRegistrationConfig;
   /** 收款 QR 的完整網址；null = 後台未上傳 */
   qrUrl: string | null;
   profile: {
@@ -67,8 +84,15 @@ const GENDER_OPTIONS: { value: Gender; label: string }[] = [
   { value: "undisclosed", label: "不透露" },
 ];
 
+/** 分 → 大字金額（MOP 50 / MOP 62.50） */
+function mopText(cents: number): string {
+  const mop = Math.trunc(cents) / 100;
+  return `MOP ${Number.isInteger(mop) ? mop : mop.toFixed(2)}`;
+}
+
 export function RegisterWizard({
   event,
+  config,
   qrUrl,
   profile,
   paidEventBonus = 30,
@@ -81,10 +105,14 @@ export function RegisterWizard({
   const [phone, setPhone] = useState(profile.phone ?? "");
   const [idLast4, setIdLast4] = useState(profile.id_last4 ?? "");
 
-  // Step 1：報名專屬三題（不進會員檔）
-  const [groupPref, setGroupPref] = useState("");
-  const [weeklyFreq, setWeeklyFreq] = useState("");
-  const [longestRun, setLongestRun] = useState("");
+  // Step 1：收費方案（預設不預選——避免手快按下一步就誤送一個方案）
+  const [tierId, setTierId] = useState("");
+  const [tierTouched, setTierTouched] = useState(false);
+
+  // Step 1：動態問卷答案（依 config.fields 的 id 對應）
+  const [answers, setAnswers] = useState<AnswerMap>({});
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
+  const [showAllErrors, setShowAllErrors] = useState(false);
 
   // Step 2
   const [agreed, setAgreed] = useState(false);
@@ -100,6 +128,35 @@ export function RegisterWizard({
     id: string;
     payment_status: PaymentStatus;
   } | null>(null);
+
+  const tiers: HyroxPricingOption[] = useMemo(
+    () => config.pricing_options.filter((o) => o.enabled),
+    [config.pricing_options]
+  );
+  const hasTiers = tiers.length > 0;
+  const selectedTier = tiers.find((t) => t.id === tierId) ?? null;
+
+  /**
+   * 應付金額（僅用於顯示；送出時不帶）：
+   *   · 有選方案 → 該方案價
+   *   · 沒有方案設定的舊場次 → 沿用 events.fee_cents
+   */
+  const payableCents = selectedTier
+    ? Math.trunc(selectedTier.price_cents)
+    : Math.trunc(event.fee_cents ?? 0);
+  const isFree = payableCents === 0;
+  const planLabel = selectedTier?.label ?? (hasTiers ? "—" : "標準報名");
+  const planDescription = selectedTier?.description ?? null;
+
+  /** 與後端同一支驗證器（必填／白名單／字數）；回傳逐題錯誤訊息 */
+  const validation = useMemo(
+    () => validateAndNormalizeSubmission(config, { selected_tier_id: tierId, answers }),
+    [config, tierId, answers]
+  );
+  const fieldErrors: Record<string, string> = validation.ok
+    ? {}
+    : validation.fields;
+  const firstFieldError = Object.values(fieldErrors)[0] ?? null;
 
   // 超過 3 秒給文字說明，而不是只有轉圈
   useEffect(() => {
@@ -134,6 +191,14 @@ export function RegisterWizard({
     scrollTop();
   }
 
+  function setAnswer(id: string, value: string | string[]) {
+    setAnswers((prev) => ({ ...prev, [id]: value }));
+  }
+
+  function markTouched(id: string) {
+    setTouched((prev) => (prev[id] ? prev : { ...prev, [id]: true }));
+  }
+
   function handleNext() {
     if (step === 1) {
       if (hasMissing) {
@@ -144,14 +209,11 @@ export function RegisterWizard({
         });
         return;
       }
-      if (!groupPref || weeklyFreq.trim() === "" || longestRun.trim() === "") {
-        // 後端契約：answers 三欄任一空白就是 400 VALIDATION，所以這裡先擋
+      if (!validation.ok) {
+        setShowAllErrors(true);
         setError({
           code: "VALIDATION",
-          message:
-            groupPref === ""
-              ? "請選擇希望參與的組別。"
-              : "請填寫「每週運動次數」與「最長跑步距離」，這兩題是分組用的必填項。",
+          message: firstFieldError ?? "請先完成標紅的題目再繼續。",
         });
         return;
       }
@@ -165,10 +227,21 @@ export function RegisterWizard({
   }
 
   async function submit() {
-    if (!proofPath) return;
+    if (!isFree && !proofPath) return;
     setPending(true);
     setSlow(false);
     setError(null);
+
+    // 只送題目 id → 純值（後端會再跑同一支驗證；金額一律由後端依方案決定）
+    const plainAnswers: Record<string, string | string[]> = {};
+    for (const field of config.fields) {
+      const value = answers[field.id];
+      if (Array.isArray(value)) {
+        if (value.length > 0) plainAnswers[field.id] = value;
+      } else if (typeof value === "string" && value.trim() !== "") {
+        plainAnswers[field.id] = value.trim();
+      }
+    }
 
     const res = await postHyrox<RegisterResponse>("/api/hyrox/register", {
       event_id: event.id,
@@ -178,13 +251,12 @@ export function RegisterWizard({
         phone: phone.trim(),
         id_last4: idLast4.trim(),
       },
-      answers: {
-        group_pref: groupPref,
-        weekly_freq: weeklyFreq.trim(),
-        longest_run: longestRun.trim(),
-      },
+      // 有啟用方案才送 selected_tier_id；沒有方案設定的場次不送（後端沿用 fee_cents）
+      ...(hasTiers && selectedTier ? { selected_tier_id: selectedTier.id } : {}),
+      answers: plainAnswers,
       disclaimer_accepted: agreed,
-      proof_path: proofPath,
+      // 免費方案不送 proof_path（後端應視為免付款）
+      ...(isFree ? {} : { proof_path: proofPath }),
     });
 
     if (res.ok) {
@@ -208,15 +280,34 @@ export function RegisterWizard({
         <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.18em] text-emerald-300">
           <CheckCircle2 size={15} /> 已提交
         </div>
-        <h2 className="mt-3 text-xl font-black tracking-tight md:text-2xl">
-          報名已提交，等待確認付款
+        <h2 className="mt-3 break-words text-xl font-black tracking-tight md:text-2xl">
+          {config.copy.success_title}
         </h2>
         <p className="mt-3 break-words text-sm leading-relaxed text-white/70">
-          報名已提交，等待確認付款。確認後會加 {paidEventBonus} 積分。
+          {config.copy.success_message}
         </p>
-        <p className="mt-2 break-words text-xs leading-relaxed text-white/55">
-          管理員會在核對轉帳截圖後更新狀態。活動日前提早 10 分鐘到場報到。
-        </p>
+        {!isFree && (
+          <p className="mt-2 break-words text-xs leading-relaxed text-white/55">
+            確認付款後會加 {paidEventBonus} 積分。
+          </p>
+        )}
+
+        {/* 所選方案明細：讓會員之後對帳時看得到自己買了什麼 */}
+        <dl className="mt-5 grid gap-2 border-t border-[var(--line-fine)] pt-4 text-sm">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <dt className="text-xs uppercase tracking-[0.16em] text-white/45">方案</dt>
+            <dd className="min-w-0 break-words font-semibold text-white/85">
+              {planLabel}
+            </dd>
+          </div>
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <dt className="text-xs uppercase tracking-[0.16em] text-white/45">金額</dt>
+            <dd className="stat-figure text-lg font-black text-white">
+              {isFree ? "免費" : mopText(payableCents)}
+            </dd>
+          </div>
+        </dl>
+
         <div className="mt-6 flex flex-col gap-2 sm:flex-row">
           <Link
             href="/hyrox"
@@ -255,7 +346,7 @@ export function RegisterWizard({
       */}
       <input type="hidden" name="event_id" value={event.id} />
 
-      <StepIndicator current={step} />
+      <StepIndicator current={step} labels={config.copy.step_labels} />
 
       {/* 錯誤區：可讀訊息 + 依 code 的下一步 */}
       {error && (
@@ -302,9 +393,11 @@ export function RegisterWizard({
       {/* ================= Step 1 ================= */}
       {step === 1 && (
         <section className="card-dark p-6 md:p-8">
-          <h2 className="text-lg font-black tracking-tight">確認你的資料</h2>
+          <h2 className="break-words text-lg font-black tracking-tight">
+            {config.copy.step1_title}
+          </h2>
           <p className="mt-1.5 break-words text-xs leading-relaxed text-white/55">
-            這些資料會用於活動報名與保險登記。電話與顯示名稱之後可在「我的帳戶 → 個人資料」修改。
+            {config.copy.step1_profile_hint}
           </p>
 
           {hasMissing && (
@@ -402,73 +495,102 @@ export function RegisterWizard({
             </div>
           </div>
 
-          {/* 報名專屬三題 */}
-          <div className="mt-8 border-t border-[var(--line-fine)] pt-6">
-            <h3 className="text-[11px] font-bold uppercase tracking-[0.22em] text-white/45">
-              報名問題（只用於本次活動分組）
-            </h3>
+          {/* 收費方案（後台有啟用方案時才顯示；預設不預選） */}
+          {hasTiers && (
+            <div className="mt-8 border-t border-[var(--line-fine)] pt-6">
+              <h3 className="break-words text-[11px] font-bold uppercase tracking-[0.22em] text-white/45">
+                {config.copy.pricing_section_title}
+              </h3>
+              <p className="mt-1.5 break-words text-xs leading-relaxed text-white/55">
+                {config.copy.pricing_section_hint}
+              </p>
 
-            <fieldset className="mt-4 min-w-0">
-              <legend className="label">希望參與的組別？</legend>
-              <div className="mt-1 grid gap-2 sm:grid-cols-2">
-                {HYROX_GROUP_OPTIONS.map((g) => (
-                  <label
-                    key={g.value}
-                    className={`flex min-h-11 cursor-pointer items-center gap-2.5 border px-3 py-2 text-sm transition ${
-                      groupPref === g.value
-                        ? "border-vital/60 bg-vital/10 text-white"
-                        : "border-[var(--line-fine)] bg-white/[0.02] text-white/75 hover:border-white/30"
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="group_pref"
-                      value={g.value}
-                      checked={groupPref === g.value}
-                      onChange={() => setGroupPref(g.value)}
-                      className="h-4 w-4 flex-none accent-[var(--color-vital)]"
-                    />
-                    <span className="min-w-0 break-words">{g.label}</span>
-                  </label>
+              <fieldset className="mt-4 min-w-0">
+                <legend className="sr-only">
+                  {config.copy.pricing_section_title}
+                </legend>
+                <div className="grid gap-3">
+                  {tiers.map((tier) => {
+                    const checked = tierId === tier.id;
+                    return (
+                      <label
+                        key={tier.id}
+                        className={`slab min-w-0 cursor-pointer border p-4 transition ${
+                          checked
+                            ? "border-vital/60 bg-vital/10"
+                            : "border-[var(--line-fine)] bg-white/[0.02] hover:border-white/30"
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-start gap-3">
+                          <input
+                            type="radio"
+                            name="selected_tier_id"
+                            value={tier.id}
+                            checked={checked}
+                            onChange={() => setTierId(tier.id)}
+                            onBlur={() => setTierTouched(true)}
+                            className="mt-1 h-4 w-4 flex-none accent-[var(--color-vital)]"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="min-w-0 break-words text-sm font-bold text-white">
+                                {tier.label}
+                              </span>
+                              {tier.badge && (
+                                <span className="slab border border-vital/40 bg-vital/15 px-2 py-0.5 text-[10px] font-bold tracking-[0.08em] text-vital-bright">
+                                  {tier.badge}
+                                </span>
+                              )}
+                            </div>
+                            {tier.description && (
+                              <p className="mt-1.5 whitespace-pre-line break-words text-xs leading-relaxed text-white/60">
+                                {tier.description}
+                              </p>
+                            )}
+                            <p className="stat-figure mt-2 break-words text-2xl font-black leading-none text-white">
+                              {tier.price_cents === 0 ? "免費" : mopText(tier.price_cents)}
+                            </p>
+                          </div>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
+
+              {(tierTouched || showAllErrors) && fieldErrors.selected_tier_id && (
+                <p className="mt-2 break-words text-xs font-semibold text-red-300">
+                  {fieldErrors.selected_tier_id}
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* 動態問卷（依 config.fields 順序；支援 6 種題型） */}
+          {config.fields.length > 0 && (
+            <div className="mt-8 border-t border-[var(--line-fine)] pt-6">
+              <h3 className="break-words text-[11px] font-bold uppercase tracking-[0.22em] text-white/45">
+                {config.copy.questions_section_title}
+              </h3>
+
+              <div className="mt-4 space-y-5">
+                {config.fields.map((field) => (
+                  <QuestionField
+                    key={field.id}
+                    field={field}
+                    value={answers[field.id]}
+                    error={
+                      touched[field.id] || showAllErrors
+                        ? fieldErrors[field.id]
+                        : undefined
+                    }
+                    onChange={(value) => setAnswer(field.id, value)}
+                    onBlur={() => markTouched(field.id)}
+                  />
                 ))}
               </div>
-            </fieldset>
-
-            <div className="mt-4 grid gap-4 sm:grid-cols-2">
-              <div className="min-w-0">
-                <label className="label" htmlFor="weekly_freq">
-                  請問您目前每週運動次數？（必填）
-                </label>
-                <input
-                  id="weekly_freq"
-                  name="weekly_freq"
-                  type="text"
-                  maxLength={200}
-                  required
-                  value={weeklyFreq}
-                  onChange={(e) => setWeeklyFreq(e.target.value)}
-                  className="field"
-                  placeholder="例如 3 次"
-                />
-              </div>
-              <div className="min-w-0">
-                <label className="label" htmlFor="longest_run">
-                  曾跑過最長的跑步距離？（必填）
-                </label>
-                <input
-                  id="longest_run"
-                  name="longest_run"
-                  type="text"
-                  maxLength={200}
-                  required
-                  value={longestRun}
-                  onChange={(e) => setLongestRun(e.target.value)}
-                  className="field"
-                  placeholder="例如 10 公里"
-                />
-              </div>
             </div>
-          </div>
+          )}
 
           <div className="mt-7 flex justify-end">
             <button
@@ -476,7 +598,8 @@ export function RegisterWizard({
               onClick={handleNext}
               className="btn-base btn-vital btn-slab min-h-11 w-full sm:w-auto"
             >
-              下一步：免責聲明 <ArrowRight size={16} />
+              下一步：{config.copy.step_labels[1]}{" "}
+              <ArrowRight size={16} />
             </button>
           </div>
         </section>
@@ -485,13 +608,15 @@ export function RegisterWizard({
       {/* ================= Step 2 ================= */}
       {step === 2 && (
         <section className="card-dark p-6 md:p-8">
-          <h2 className="text-lg font-black tracking-tight">免責聲明</h2>
+          <h2 className="break-words text-lg font-black tracking-tight">
+            {config.copy.step2_title}
+          </h2>
           <p className="mt-1.5 break-words text-xs leading-relaxed text-white/55">
-            請完整讀一次。同意後才可進入付款步驟。
+            {config.copy.step2_subtitle}
           </p>
 
           <div className="mt-4 border border-[var(--line-fine)] bg-black/25 p-4 md:p-5">
-            <DisclaimerText />
+            <DisclaimerText customText={config.copy.disclaimer_text} />
           </div>
 
           <label className="mt-5 flex min-h-11 cursor-pointer items-start gap-3 border border-[var(--line-fine)] bg-white/[0.03] px-4 py-3">
@@ -503,7 +628,7 @@ export function RegisterWizard({
               required
             />
             <span className="min-w-0 break-words text-sm leading-relaxed text-white/85">
-              我已閱讀並同意上述免責聲明
+              {config.copy.disclaimer_agree_label}
             </span>
           </label>
 
@@ -532,12 +657,12 @@ export function RegisterWizard({
               disabled={!agreed}
               className="btn-base btn-vital btn-slab min-h-11 w-full sm:w-auto disabled:cursor-not-allowed disabled:opacity-50"
             >
-              下一步：付款 <ArrowRight size={16} />
+              下一步：{config.copy.step_labels[2]} <ArrowRight size={16} />
             </button>
           </div>
           {!agreed && (
             <p className="mt-3 break-words text-right text-xs text-white/45">
-              勾選「我已閱讀並同意」後才能繼續。
+              勾選「{config.copy.disclaimer_agree_label}」後才能繼續。
             </p>
           )}
         </section>
@@ -546,78 +671,115 @@ export function RegisterWizard({
       {/* ================= Step 3 ================= */}
       {step === 3 && (
         <section className="card-dark p-6 md:p-8">
-          <h2 className="text-lg font-black tracking-tight">付款</h2>
+          <h2 className="break-words text-lg font-black tracking-tight">
+            {config.copy.step3_title}
+          </h2>
 
-          <div className="mt-4 grid gap-5 sm:grid-cols-[auto_1fr] sm:items-start">
-            {/* 收款 QR／佔位框 */}
-            <div className="min-w-0 sm:w-44">
-              {qrUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={qrUrl}
-                  alt="MSW 街健館收款 QR Code"
-                  loading="lazy"
-                  decoding="async"
-                  className="w-full max-w-[220px] border border-[var(--line-fine)] bg-white object-contain p-2"
-                />
-              ) : (
-                <div className="flex aspect-square w-full max-w-[220px] flex-col items-center justify-center gap-2 border border-dashed border-white/25 bg-black/30 px-3 text-center">
-                  <span className="text-xs font-semibold text-white/70">
-                    收款碼未上架
-                  </span>
-                  <span className="break-words text-[11px] leading-relaxed text-white/50">
-                    請向管理員索取收款碼
-                  </span>
-                </div>
-              )}
+          {/* 已選方案摘要卡：名稱／包含內容／應付金額（大字），避免轉錯金額 */}
+          <div className="slab mt-4 border border-vital/40 bg-vital/[0.07] p-4 md:p-5">
+            <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-white/50">
+              已選方案
+            </p>
+            <p className="mt-1.5 break-words text-sm font-bold text-white">
+              {planLabel}
+            </p>
+            {planDescription && (
+              <p className="mt-1 whitespace-pre-line break-words text-xs leading-relaxed text-white/60">
+                {planDescription}
+              </p>
+            )}
+            <p className="mt-4 text-[11px] font-bold uppercase tracking-[0.22em] text-white/50">
+              應付金額
+            </p>
+            <p className="stat-figure mt-1 break-words text-3xl font-black text-white">
+              {isFree ? "免費" : mopText(payableCents)}
+            </p>
+          </div>
+
+          {isFree ? (
+            /* 0 元方案：不顯示 QR、不要求截圖 */
+            <div className="mt-5 border border-emerald-500/35 bg-emerald-500/10 px-4 py-3">
+              <p className="break-words text-sm leading-relaxed text-emerald-100/90">
+                這個方案免費，不需要轉帳或上傳截圖，按下面按鈕即完成報名。
+              </p>
             </div>
+          ) : (
+            <>
+              <div className="mt-5 grid gap-5 sm:grid-cols-[auto_1fr] sm:items-start">
+                {/* 收款 QR／佔位框 */}
+                <div className="min-w-0 sm:w-44">
+                  {qrUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={qrUrl}
+                      alt="MSW 街健館收款 QR Code"
+                      loading="lazy"
+                      decoding="async"
+                      className="w-full max-w-[220px] border border-[var(--line-fine)] bg-white object-contain p-2"
+                    />
+                  ) : (
+                    <div className="flex aspect-square w-full max-w-[220px] flex-col items-center justify-center gap-2 border border-dashed border-white/25 bg-black/30 px-3 text-center">
+                      <span className="text-xs font-semibold text-white/70">
+                        收款碼未上架
+                      </span>
+                      <span className="break-words text-[11px] leading-relaxed text-white/50">
+                        請向管理員索取收款碼
+                      </span>
+                    </div>
+                  )}
+                </div>
 
-            <div className="min-w-0">
-              <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-white/45">
-                MSW 街健館收款碼
-              </p>
-              <p className="stat-figure mt-2 break-words text-xl font-black text-white">
-                費用：{feeLabel(event.fee_cents ?? 5000)}
-              </p>
-              <p className="mt-1 break-words text-xs text-white/60">
-                （轉帳後請截圖上傳轉帳證明）
-              </p>
-
-              <div className="mt-4 space-y-1.5 border-t border-[var(--line-fine)] pt-4 text-sm">
-                <p className="break-words text-white/75">
-                  收款電話：
-                  <span className="stat-figure ml-1 text-white">
-                    {event.payment_phone ?? "請向管理員索取"}
-                  </span>
-                </p>
-                {event.payment_note && (
-                  <p className="break-words text-xs leading-relaxed text-white/55">
-                    {event.payment_note}
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-white/45">
+                    MSW 街健館收款碼
                   </p>
-                )}
+                  <p className="stat-figure mt-2 break-words text-xl font-black text-white">
+                    費用：{mopText(payableCents)}
+                  </p>
+                  <p className="mt-1 break-words text-xs text-white/60">
+                    （轉帳後請截圖上傳轉帳證明）
+                  </p>
+
+                  <div className="mt-4 space-y-1.5 border-t border-[var(--line-fine)] pt-4 text-sm">
+                    <p className="break-words text-white/75">
+                      收款電話：
+                      <span className="stat-figure ml-1 text-white">
+                        {event.payment_phone ?? "請向管理員索取"}
+                      </span>
+                    </p>
+                    {event.payment_note && (
+                      <p className="break-words text-xs leading-relaxed text-white/55">
+                        {event.payment_note}
+                      </p>
+                    )}
+                  </div>
+
+                  <p className="mt-3 flex items-start gap-2 break-words text-xs leading-relaxed text-white/60">
+                    <Smartphone
+                      size={14}
+                      className="mt-0.5 flex-none text-vital-bright"
+                    />
+                    {config.copy.step3_payment_guide}
+                  </p>
+                </div>
               </div>
 
-              <p className="mt-3 flex items-start gap-2 break-words text-xs leading-relaxed text-white/60">
-                <Smartphone size={14} className="mt-0.5 flex-none text-vital-bright" />
-                開啟「MPay」App 掃瞄上方 QR Code 轉賬
-              </p>
-            </div>
-          </div>
-
-          {/* 上傳區 */}
-          <div className="mt-7 border-t border-[var(--line-fine)] pt-6">
-            <label className="label" htmlFor="hyrox-proof">
-              轉帳證明上傳
-            </label>
-            <p className="mb-2 break-words text-xs text-white/55">
-              {UPLOAD_LIMIT_HINT}
-            </p>
-            <ProofUploader
-              value={proofPath}
-              onChange={setProofPath}
-              disabled={pending}
-            />
-          </div>
+              {/* 上傳區（只有付費方案才需要） */}
+              <div className="mt-7 border-t border-[var(--line-fine)] pt-6">
+                <label className="label" htmlFor="hyrox-proof">
+                  轉帳證明上傳
+                </label>
+                <p className="mb-2 break-words text-xs text-white/55">
+                  {UPLOAD_LIMIT_HINT}
+                </p>
+                <ProofUploader
+                  value={proofPath}
+                  onChange={setProofPath}
+                  disabled={pending}
+                />
+              </div>
+            </>
+          )}
 
           {/* 提交 */}
           {pending && (
@@ -648,12 +810,16 @@ export function RegisterWizard({
             </button>
             <button
               type="submit"
-              disabled={!proofPath || pending}
+              disabled={(!isFree && !proofPath) || pending}
               className="btn-base btn-vital btn-slab min-h-11 w-full sm:w-auto disabled:cursor-not-allowed disabled:opacity-50"
             >
               {pending ? (
                 <>
                   <Loader2 size={16} className="animate-spin" /> 提交中…
+                </>
+              ) : isFree ? (
+                <>
+                  <CheckCircle2 size={16} /> 確認免費報名
                 </>
               ) : (
                 <>
@@ -662,7 +828,7 @@ export function RegisterWizard({
               )}
             </button>
           </div>
-          {!proofPath && (
+          {!isFree && !proofPath && (
             <p className="mt-3 break-words text-right text-xs text-white/45">
               上傳轉帳截圖後才能提交。
             </p>
@@ -671,6 +837,235 @@ export function RegisterWizard({
       )}
     </form>
   );
+}
+
+/* =============================================================
+ * 單一題目（6 種題型）
+ * ============================================================= */
+
+function QuestionField({
+  field,
+  value,
+  error,
+  onChange,
+  onBlur,
+}: {
+  field: HyroxFormField;
+  value: string | string[] | undefined;
+  error?: string;
+  onChange: (value: string | string[]) => void;
+  onBlur: () => void;
+}) {
+  const inputId = `q_${field.id}`;
+  const describedBy = field.description ? `${inputId}_desc` : undefined;
+  const errorClasses = error ? "border-red-500/70" : "";
+
+  const description = field.description ? (
+    <p
+      id={`${inputId}_desc`}
+      className="mt-1 break-words text-xs leading-relaxed text-white/50"
+    >
+      {field.description}
+    </p>
+  ) : null;
+
+  const errorText = error ? (
+    <p className="mt-1.5 break-words text-xs font-semibold text-red-300">
+      {error}
+    </p>
+  ) : null;
+
+  const title = (
+    <>
+      {field.label}
+      {field.required ? (
+        <span className="ml-1 text-vital-bright" aria-hidden="true">
+          ＊
+        </span>
+      ) : (
+        <span className="ml-2 text-[11px] font-normal tracking-normal text-white/40">
+          選填
+        </span>
+      )}
+    </>
+  );
+
+  /* ---- 單選（卡片式） ---- */
+  if (field.type === "radio") {
+    const current = typeof value === "string" ? value : "";
+    return (
+      <fieldset className="min-w-0">
+        <legend className="label">{title}</legend>
+        {field.required && <span className="sr-only">（必填）</span>}
+        {description}
+        <div className="mt-1.5 grid gap-2 sm:grid-cols-2">
+          {(field.options ?? []).map((option) => {
+            const checked = current === option.value;
+            return (
+              <label
+                key={option.value}
+                className={`flex min-h-11 cursor-pointer items-center gap-2.5 border px-3 py-2 text-sm transition ${
+                  checked
+                    ? "border-vital/60 bg-vital/10 text-white"
+                    : "border-[var(--line-fine)] bg-white/[0.02] text-white/75 hover:border-white/30"
+                }`}
+              >
+                <input
+                  type="radio"
+                  name={inputId}
+                  value={option.value}
+                  checked={checked}
+                  onChange={() => onChange(option.value)}
+                  onBlur={onBlur}
+                  aria-describedby={describedBy}
+                  className="h-4 w-4 flex-none accent-[var(--color-vital)]"
+                />
+                <span className="min-w-0 break-words">{option.label}</span>
+              </label>
+            );
+          })}
+        </div>
+        {errorText}
+      </fieldset>
+    );
+  }
+
+  /* ---- 多選（存陣列） ---- */
+  if (field.type === "checkbox") {
+    const current = Array.isArray(value) ? value : [];
+    return (
+      <fieldset className="min-w-0">
+        <legend className="label">{title}</legend>
+        {field.required && <span className="sr-only">（必填）</span>}
+        {description}
+        <div className="mt-1.5 grid gap-2 sm:grid-cols-2">
+          {(field.options ?? []).map((option) => {
+            const checked = current.includes(option.value);
+            return (
+              <label
+                key={option.value}
+                className={`flex min-h-11 cursor-pointer items-center gap-2.5 border px-3 py-2 text-sm transition ${
+                  checked
+                    ? "border-vital/60 bg-vital/10 text-white"
+                    : "border-[var(--line-fine)] bg-white/[0.02] text-white/75 hover:border-white/30"
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  name={inputId}
+                  value={option.value}
+                  checked={checked}
+                  onChange={() =>
+                    onChange(
+                      checked
+                        ? current.filter((v) => v !== option.value)
+                        : [...current, option.value]
+                    )
+                  }
+                  onBlur={onBlur}
+                  aria-invalid={error ? true : undefined}
+                  aria-describedby={describedBy}
+                  className="h-4 w-4 flex-none accent-[var(--color-vital)]"
+                />
+                <span className="min-w-0 break-words">{option.label}</span>
+              </label>
+            );
+          })}
+        </div>
+        {errorText}
+      </fieldset>
+    );
+  }
+
+  /* ---- 下拉選單 ---- */
+  if (field.type === "select") {
+    const current = typeof value === "string" ? value : "";
+    return (
+      <div className="min-w-0">
+        <label className="label" htmlFor={inputId}>
+          {title}
+        </label>
+        {description}
+        <select
+          id={inputId}
+          name={inputId}
+          value={current}
+          onChange={(e) => onChange(e.target.value)}
+          onBlur={onBlur}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={describedBy}
+          className={`field ${errorClasses}`}
+        >
+          <option value="">請選擇</option>
+          {(field.options ?? []).map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+        {errorText}
+      </div>
+    );
+  }
+
+  /* ---- 多行詳答 ---- */
+  if (field.type === "long_text") {
+    return (
+      <div className="min-w-0">
+        <label className="label" htmlFor={inputId}>
+          {title}
+        </label>
+        {description}
+        <textarea
+          id={inputId}
+          name={inputId}
+          rows={4}
+          maxLength={2000}
+          value={typeof value === "string" ? value : ""}
+          onChange={(e) => onChange(e.target.value)}
+          onBlur={onBlur}
+          placeholder={field.placeholder ?? undefined}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={describedBy}
+          className={`field ${errorClasses}`}
+        />
+        {errorText}
+      </div>
+    );
+  }
+
+  /* ---- 單行簡答 / 數字 ---- */
+  if (field.type === "short_text" || field.type === "number") {
+    const isNumber = field.type === "number";
+    return (
+      <div className="min-w-0">
+        <label className="label" htmlFor={inputId}>
+          {title}
+        </label>
+        {description}
+        <input
+          id={inputId}
+          name={inputId}
+          type="text"
+          // 數字題用 inputMode 帶出數字鍵盤，但不靠 input type=number 的原生限制，
+          // 讓「-1.5」「+3」等格式與後端 NUMBER_RE 完全一致
+          inputMode={isNumber ? "decimal" : undefined}
+          maxLength={isNumber ? 40 : 200}
+          value={typeof value === "string" ? value : ""}
+          onChange={(e) => onChange(e.target.value)}
+          onBlur={onBlur}
+          placeholder={field.placeholder ?? undefined}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={describedBy}
+          className={`field ${errorClasses}`}
+        />
+        {errorText}
+      </div>
+    );
+  }
+
+  // 後台把題型打錯時（不在 6 種之內）寧可不渲染，也不要丟一個壞掉的輸入框
+  return null;
 }
 
 /** 缺欄位提示用的中文名稱 */
