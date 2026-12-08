@@ -108,6 +108,27 @@ export function patchHyrox<T extends object>(
  * POST /api/hyrox/register
  * ============================================================= */
 
+/**
+ * 單題答案。口徑與 src/lib/hyrox-form-config.ts 的
+ * validateAndNormalizeSubmission() 一致：
+ *   · radio / select          → string（選項 value）
+ *   · short_text / long_text  → string
+ *   · number                  → string 或 number（後端一律 trim 成字串）
+ *   · checkbox                → string[]
+ *   · 未填                    → null 或直接省略該 key
+ */
+export type HyroxAnswerValue = string | number | string[] | null;
+
+/**
+ * POST /api/hyrox/register 的請求 body。
+ * 契約來源：src/app/api/hyrox/register/route.ts 檔頭（定稿）＋實際讀取的欄位：
+ *   event_id, profile{full_name,gender,phone,id_last4}, selected_tier_id?,
+ *   answers?, disclaimer_accepted, proof_path?
+ *
+ * 舊三題（group_pref / weekly_freq / longest_run）沒有獨立欄位，
+ * 它們只是預設題目 id，照樣放進 answers 內；後端只認 registration_config.fields
+ * 有定義的 id，未知 key 直接丟棄並雙寫回舊欄位。
+ */
 export interface RegisterPayload {
   event_id: string;
   profile: {
@@ -116,13 +137,14 @@ export interface RegisterPayload {
     phone: string;
     id_last4: string;
   };
-  answers: {
-    group_pref: string;
-    weekly_freq: string;
-    longest_run: string;
-  };
+  /** 多方案場次必填（有啟用 pricing_options 時）；無方案場次省略或 null → 後端沿用 events.fee_cents */
+  selected_tier_id?: string | null;
+  /** 動態問卷：key = 場次 registration_config.fields[].id，value = 該題答案 */
+  answers?: Record<string, HyroxAnswerValue>;
+  /** 只認 boolean true（後端 body.disclaimer_accepted !== true → 400 DISCLAIMER_REQUIRED） */
   disclaimer_accepted: boolean;
-  proof_path: string;
+  /** 應付金額為 0 的免費方案可省略（路徑須落在 `${user.id}/` 下） */
+  proof_path?: string | null;
 }
 
 export type RegisterResponse = {
