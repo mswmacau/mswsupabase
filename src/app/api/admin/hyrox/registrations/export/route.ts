@@ -16,7 +16,12 @@
  *   固定後段：付款狀態、免責聲明同意時間、報名時間、出席、管理員備註
  *
  *   取值規則：custom_answers 優先（新紀錄），沒有才回退舊三欄（舊紀錄）；
- *   checkbox 陣列以「、」串接；所有文字都經 csvCell()／textCell() 防公式注入。
+ *   radio / checkbox / select 的選項 value 會用該題 config.fields[].options
+ *   反查成 label（與後台名單畫面一致，例 "A" → 「A組（配速 4:00-4:30/km）」），
+ *   查不到就保留原值；checkbox 陣列逐項映射後仍以「、」串接；
+ *   所有文字都經 csvCell()／textCell() 防公式注入。
+ *   ⚠️ 這只是輸出時的顯示轉換：資料庫內容（custom_answers / group_pref 的原始
+ *   value）完全不動，歷史資料以 value 對照後輸出，不影響原始資料庫內容。
  *
  * 【四個必查安全項】
  *   · 越權：authorizeModule('events', { write:false })（匯出檔含姓名與電話，第一行就擋）
@@ -61,6 +66,7 @@ import {
 import { HYROX_SERIES } from "@/app/api/hyrox/_shared/contract";
 import {
   resolveRegistrationConfig,
+  type HyroxFormField,
   type HyroxRegistrationConfig,
   type HyroxStoredAnswersMap,
 } from "@/lib/hyrox-form-config";
@@ -162,12 +168,78 @@ function mopText(cents: number | null | undefined): string {
   return Number.isInteger(mop) ? String(mop) : mop.toFixed(2);
 }
 
-/** 單題儲存值 → 儲存格文字（checkbox 陣列以「、」串接） */
+/* ===== 選項標籤映射 BEGIN（僅本檔使用） =====
+ *
+ * 後台名單畫面把選項代碼譯成人話（group_pref 的 "A" → 「A組（配速 4:00-4:30/km）」），
+ * CSV 若輸出原始 value，站主拿檔案給人看時會看不懂。所以在匯出時用
+ * config.fields[].options 反查 label。
+ *
+ * 鐵則：
+ *   · 只對 radio / checkbox / select 映射；文字／數字題完全不動。
+ *   · 查不到（舊資料、後台已刪的選項、手改過的文字）→ **保留原值**，
+ *     不輸出空字串、不報錯：CSV 寧可看得懂原本的資料，也不能弄丟。
+ *   · checkbox 是陣列，逐項映射後仍以「、」串接。
+ *
+ * ⚠️ 這是「輸出時的顯示轉換」：資料庫內的 custom_answers / group_pref 一律
+ * 維持原始 value，歷史資料以 value 對照後輸出，不影響原始資料庫內容。
+ */
+
+/** 單題儲存值 → 原始文字（checkbox 陣列以「、」串接）；歷史欄位仍原樣輸出 */
 function answerText(entry: HyroxStoredAnswersMap[string] | undefined): string {
   if (!entry) return "";
   const v = entry.value;
   return Array.isArray(v) ? v.join("、") : v;
 }
+
+/** 選項題才有 value → label 對照表；其他題型（或沒有選項）回 null = 不映射 */
+function optionLabels(field: HyroxFormField | undefined): Map<string, string> | null {
+  if (!field) return null;
+  if (field.type !== "radio" && field.type !== "checkbox" && field.type !== "select") {
+    return null;
+  }
+  const map = new Map<string, string>();
+  for (const option of field.options ?? []) {
+    if (typeof option.value === "string" && typeof option.label === "string") {
+      map.set(option.value, option.label);
+    }
+  }
+  return map.size > 0 ? map : null;
+}
+
+/** 單一 value → 顯示文字；映射不到（或 label 是空字串）就保留原值 */
+function mapOptionValue(value: string, labels: Map<string, string> | null): string {
+  if (!labels) return value;
+  const hit = labels.get(value);
+  return hit !== undefined && hit !== "" ? hit : value;
+}
+
+/**
+ * 一題的回答 → 儲存格文字（人話優先，映射不到保留原值）。
+ * entry 可能來自 custom_answers（陣列＝checkbox）或舊三欄（單一字串）。
+ */
+function renderAnswer(
+  entry: HyroxStoredAnswersMap[string] | undefined,
+  field: HyroxFormField | undefined
+): string {
+  if (!entry) return "";
+  const labels = optionLabels(field);
+  const v = entry.value;
+  if (Array.isArray(v)) return v.map((item) => mapOptionValue(item, labels)).join("、");
+  return mapOptionValue(v, labels);
+}
+
+/** 舊三欄的原始字串 → 人話（該題若還在設定裡，同樣套 value → label 映射） */
+function renderLegacyValue(
+  raw: string,
+  field: HyroxFormField | undefined
+): string {
+  if (raw === "") return "";
+  const labels = optionLabels(field);
+  return field && (field.type === "checkbox" || field.type === "radio" || field.type === "select")
+    ? mapOptionValue(raw, labels)
+    : raw;
+}
+/* ===== 選項標籤映射 END ===== */
 
 /** 舊三欄取值（改版前的紀錄只有這三欄） */
 function legacyValue(row: RawRow, fieldId: string): string {
@@ -195,11 +267,11 @@ function buildDynamicColumns(
   const columns: ColumnSpec[] = config.fields.map((field) => ({
     header: field.label,
     cell: (row) => {
-      // 新紀錄：custom_answers 有值優先（題目名稱／選項文字都是當時的快照）
-      const fresh = answerText(row.custom_answers?.[field.id]);
+      // 新紀錄：custom_answers 有值優先（value 經該題 options 反查成人話）
+      const fresh = renderAnswer(row.custom_answers?.[field.id], field);
       if (fresh !== "") return csvCell(fresh);
-      // 舊紀錄：只有舊三欄有答案
-      return csvCell(legacyValue(row, field.id));
+      // 舊紀錄：只有舊三欄有答案（同題若在設定裡，也套同一套映射）
+      return csvCell(renderLegacyValue(legacyValue(row, field.id), field));
     },
   }));
 
