@@ -103,10 +103,12 @@ export default async function HyroxResultsPage({
     : [];
 
   /* ===== 8 站榜（2026-11-29；?s=<station>）=====
-   *   · rank 在 DB 是 dense_rank() 分區 (station_code, division_code)
-   *     → 榜體必須鎖定一個組別，否則同一站會出現重複名次
-   *   · 沒帶 ?d= 時，挑「這一站資料最多的組別」，而不是沿用完賽榜的預設
-   *     （否則常出現「此站暫無資料」而其實別的組別有成績）
+   *   Wave 1（2026-12-08）三個連動 bug 的修正口徑：
+   *     ① 卡片筆數＝**這一站**的各組別分段筆數（stationDivisionCounts），
+   *        不再用 12 組別加總的 stationAll 當分母 → 卡片上的數字點進去就看得到
+   *     ② 預設視角＝該站「全部組別」（?s= 或 ?d=all&s=）——正式資料只有
+   *        men_open 帶分段，沿用總完賽榜的預設組別必然「此站暫無資料」
+   *     ③ 只有使用者明確帶了合法 ?d=<組別> 才鎖定該組別；?d= 不再優先於站榜自身邏輯
    */
   const stationCounts = new Map<string, number>();
   for (const row of stationAll) {
@@ -118,6 +120,7 @@ export default async function HyroxResultsPage({
     ? stationAll.filter((row) => row.station_code === activeStation.code)
     : [];
 
+  /** 該站各組別的分段筆數（＝卡片筆數口徑，點進去看的就是這個數） */
   const stationDivisionCounts = new Map<string, number>();
   for (const row of stationRows) {
     stationDivisionCounts.set(
@@ -125,31 +128,62 @@ export default async function HyroxResultsPage({
       (stationDivisionCounts.get(row.division_code) ?? 0) + 1
     );
   }
-  const busiestStationDivision =
-    divisions.length > 0
-      ? divisions.reduce((best, cur) =>
-          (stationDivisionCounts.get(cur.code) ?? 0) > (stationDivisionCounts.get(best.code) ?? 0)
-            ? cur
-            : best
-        )
-      : null;
 
-  const stationDivision = activeStation
-    ? (divisions.find((x) => x.code === dParam) ?? busiestStationDivision ?? active)
-    : null;
+  /** 使用者明確指定的合法組別（?d=all、沒帶 ?d=、或組別不存在 → null） */
+  const explicitDivision = divisions.find((x) => x.code === dParam) ?? null;
+  /** 站榜視角：有合法組別才鎖定，否則全部組別 */
+  const stationDivision = activeStation ? explicitDivision : null;
 
-  const stationBoard = activeStation
-    ? stationRows
-        .filter((row) => row.division_code === stationDivision?.code)
-        .slice()
-        .sort((a, b) => a.rank - b.rank || a.seconds - b.seconds)
-    : [];
+  /**
+   * 站榜列：跨組別時必須自己重算名次。
+   * DB 的 rank 是 dense_rank() 分區 (station_code, division_code)，
+   * 全部組別混在一起直接沿用會出現好幾個第 1 名；這裡按 seconds 重算
+   * 「同秒同名次」（1,2,2,4）。排序鍵：秒數 → 組別 → 公開代號（穩定）。
+   * 回傳新物件、不改動 cache() 取回的列（同 request 內會被其它地方重用）。
+   */
+  const stationBoard = (() => {
+    if (!activeStation) return [];
+    const source = stationDivision
+      ? stationRows.filter((row) => row.division_code === stationDivision.code)
+      : stationRows;
+    const sorted = source.slice().sort(
+      (a, b) =>
+        a.seconds - b.seconds ||
+        a.division_label.localeCompare(b.division_label) ||
+        (a.public_code || a.result_id).localeCompare(b.public_code || b.result_id)
+    );
+    let lastSeconds: number | null = null;
+    let lastRank = 0;
+    return sorted.map((row, index) => {
+      if (row.seconds !== lastSeconds) {
+        lastRank = index + 1;
+        lastSeconds = row.seconds;
+      }
+      return { ...row, rank: lastRank };
+    });
+  })();
 
-  /** 切換站別時保留目前的組別（?d=），沒有就交給頁面自己挑 */
-  const stationHref = (code: string) => {
-    const d = active?.code ?? dParam;
-    return d ? `/hyrox/results?d=${d}&s=${code}` : `/hyrox/results?s=${code}`;
-  };
+  /**
+   * 總完賽榜連結：?d= 是有效組別才帶上；?d=all 或沒帶 → 裸網址（頁面自己挑預設組別）。
+   * 站別 pill 的「再點一次取消」也共用這條。
+   */
+  const totalHref = explicitDivision
+    ? `/hyrox/results?d=${explicitDivision.code}`
+    : "/hyrox/results";
+
+  /**
+   * 切換站別：
+   *   · 單項榜且已選定組別 → 保留該組別（?d=men_open&s=…）
+   *   · 其餘（總完賽榜、全部組別）→ ?d=all&s=…（保證看得到排名）
+   */
+  const stationHref = (code: string) =>
+    stationDivision
+      ? `/hyrox/results?d=${stationDivision.code}&s=${code}`
+      : `/hyrox/results?d=all&s=${code}`;
+
+  /** 類別卡片的筆數口徑：單項榜用「該站」、總完賽榜用「該組別」 */
+  const chipCount = (code: string) =>
+    activeStation ? (stationDivisionCounts.get(code) ?? 0) : (countByDivision.get(code) ?? 0);
 
   const podium = board.slice(0, 3);
   const rest = board.slice(3);
@@ -231,57 +265,38 @@ export default async function HyroxResultsPage({
             </div>
 
             <ChipScroller label="比賽類別" variant="divisions">
-              {divisions.map((dv) => {
-                const isActive = active?.code === dv.code;
-                const count = countByDivision.get(dv.code) ?? 0;
-                const en = divisionEn(dv.code, dv.label);
-                return (
-                  <Link
-                    key={dv.code}
-                    href={
-                      activeStation
-                        ? `/hyrox/results?d=${dv.code}&s=${activeStation.code}`
-                        : `/hyrox/results?d=${dv.code}`
-                    }
-                    aria-current={isActive ? "true" : undefined}
-                    aria-label={`${dv.label}，${count} 筆已確認成績`}
-                    className={`hyrox-filter-pill group flex min-h-12 shrink-0 flex-col justify-between rounded-xl border px-3 py-2 text-left transition md:min-w-0 ${
-                      isActive
-                        ? "border-vital/80 bg-vital/15 text-white shadow-[0_8px_24px_-12px_rgba(227,0,27,0.75)]"
-                        : count > 0
-                          ? "border-white/12 bg-white/[0.03] text-white/85 hover:border-white/30 hover:bg-white/[0.06] hover:text-white"
-                          : "border-white/[0.07] bg-white/[0.015] text-white/50 hover:border-white/20 hover:bg-white/[0.04] hover:text-white/80"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-sm font-bold leading-snug">
-                        {dv.label}
-                      </span>
-                      <span
-                        aria-hidden
-                        className={`tnum shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-bold leading-none ${
-                          isActive
-                            ? "bg-vital text-white"
-                            : count > 0
-                              ? "bg-vital/15 text-vital-bright"
-                              : "bg-white/[0.06] text-white/30"
-                        }`}
-                      >
-                        {count}
-                      </span>
-                    </div>
-                    {en && (
-                      <span
-                        className={`mt-0.5 truncate text-[10px] font-medium tracking-wide ${
-                          isActive ? "text-white/75" : "text-white/35 group-hover:text-white/55"
-                        }`}
-                      >
-                        {en}
-                      </span>
-                    )}
-                  </Link>
-                );
-              })}
+              {/* 單項榜才插入「全部組別」：這裡的筆數與下方榜體同一口徑 */}
+              {activeStation && (
+                <DivisionChip
+                  label="全部組別"
+                  en="All Divisions"
+                  href={`/hyrox/results?d=all&s=${activeStation.code}`}
+                  count={stationRows.length}
+                  isActive={stationDivision === null}
+                  ariaLabel={`全部組別，${stationRows.length} 筆分段成績`}
+                />
+              )}
+              {divisions.map((dv) => (
+                <DivisionChip
+                  key={dv.code}
+                  label={dv.label}
+                  en={divisionEn(dv.code, dv.label)}
+                  href={
+                    activeStation
+                      ? `/hyrox/results?d=${dv.code}&s=${activeStation.code}`
+                      : `/hyrox/results?d=${dv.code}`
+                  }
+                  count={chipCount(dv.code)}
+                  isActive={
+                    activeStation
+                      ? stationDivision?.code === dv.code
+                      : active?.code === dv.code
+                  }
+                  ariaLabel={`${dv.label}，${chipCount(dv.code)} 筆${
+                    activeStation ? "分段" : "已確認"
+                  }成績`}
+                />
+              ))}
             </ChipScroller>
           </div>
 
@@ -293,7 +308,7 @@ export default async function HyroxResultsPage({
                   8 站單項榜
                 </p>
                 <Link
-                  href={active?.code ? `/hyrox/results?d=${active.code}` : "/hyrox/results"}
+                  href={totalHref}
                   aria-current={!activeStation ? "true" : undefined}
                   className={`inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
                     !activeStation
@@ -316,14 +331,11 @@ export default async function HyroxResultsPage({
               {HYROX_STATIONS.map((station) => {
                 const isActive = activeStation?.code === station.code;
                 const count = stationCounts.get(station.code) ?? 0;
-                const offHref = stationDivision?.code
-                  ? `/hyrox/results?d=${stationDivision.code}`
-                  : "/hyrox/results";
                 const idxLabel = String(station.order).padStart(2, "0");
                 return (
                   <Link
                     key={station.code}
-                    href={isActive ? offHref : stationHref(station.code)}
+                    href={isActive ? totalHref : stationHref(station.code)}
                     aria-current={isActive ? "true" : undefined}
                     aria-label={`${station.en} ${station.zh}，${count} 筆成績`}
                     className={`hyrox-filter-pill group flex min-h-12 shrink-0 flex-col justify-between rounded-xl border px-3 py-2 text-left transition md:min-w-0 ${
@@ -385,6 +397,8 @@ export default async function HyroxResultsPage({
               station={activeStation}
               divisionLabel={stationDivision?.label ?? null}
               rows={stationBoard}
+              totalStationCount={stationRows.length}
+              allDivisionsHref={`/hyrox/results?d=all&s=${activeStation.code}`}
             />
           ) : (
             <>
@@ -501,6 +515,66 @@ export default async function HyroxResultsPage({
       </div>
 
     </div>
+  );
+}
+
+/**
+ * 比賽類別卡片（單張 chip）。抽出來是為了讓「全部組別」卡與 12 個組別卡
+ * 共用同一套樣式／aria 約定——兩邊各抄一份遲早會漂移（Wave 1 新增全部組別卡）。
+ */
+function DivisionChip({
+  label,
+  en,
+  href,
+  count,
+  isActive,
+  ariaLabel,
+}: {
+  label: string;
+  en?: string | null;
+  href: string;
+  count: number;
+  isActive: boolean;
+  ariaLabel: string;
+}) {
+  return (
+    <Link
+      href={href}
+      aria-current={isActive ? "true" : undefined}
+      aria-label={ariaLabel}
+      className={`hyrox-filter-pill group flex min-h-12 shrink-0 flex-col justify-between rounded-xl border px-3 py-2 text-left transition md:min-w-0 ${
+        isActive
+          ? "border-vital/80 bg-vital/15 text-white shadow-[0_8px_24px_-12px_rgba(227,0,27,0.75)]"
+          : count > 0
+            ? "border-white/12 bg-white/[0.03] text-white/85 hover:border-white/30 hover:bg-white/[0.06] hover:text-white"
+            : "border-white/[0.07] bg-white/[0.015] text-white/50 hover:border-white/20 hover:bg-white/[0.04] hover:text-white/80"
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate text-sm font-bold leading-snug">{label}</span>
+        <span
+          aria-hidden
+          className={`tnum shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-bold leading-none ${
+            isActive
+              ? "bg-vital text-white"
+              : count > 0
+                ? "bg-vital/15 text-vital-bright"
+                : "bg-white/[0.06] text-white/30"
+          }`}
+        >
+          {count}
+        </span>
+      </div>
+      {en && (
+        <span
+          className={`mt-0.5 truncate text-[10px] font-medium tracking-wide ${
+            isActive ? "text-white/75" : "text-white/35 group-hover:text-white/55"
+          }`}
+        >
+          {en}
+        </span>
+      )}
+    </Link>
   );
 }
 

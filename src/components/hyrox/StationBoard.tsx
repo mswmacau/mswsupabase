@@ -12,10 +12,14 @@
  *   · 390 / 375：縮成「名次＋會員／時間」兩列式清單（表格在窄螢幕必然溢出）
  *   · 前三名沿用頒獎台的金／銀／銅（同一組 --color-* 變數）
  *   · 無資料 → 「此站暫無資料」（工單 §五-5 凍結字串，逐字不改）
+ *   · Wave 1（2026-12-08）：divisionLabel = null 代表「全部組別」視角；
+ *     若使用者手動停在一個**這一站沒有分段**的組別、而該站別的組別有資料，
+ *     空狀態要給「查看全部組別」的出口，而不是一句「此站暫無資料」把人鎖死。
  *
  * Owner：方砚（frontend-engineer）
  */
 
+import Link from "next/link";
 import { Trophy } from "lucide-react";
 import { formatDate } from "@/lib/utils";
 import { formatStationTime } from "@/lib/hyrox-stations";
@@ -34,11 +38,22 @@ export function StationBoard({
   station,
   divisionLabel,
   rows,
+  totalStationCount = 0,
+  allDivisionsHref = null,
 }: {
   station: { code: string; en: string; zh: string };
+  /** null = 全部組別視角 */
   divisionLabel: string | null;
   rows: HyroxStationLeaderboardRow[];
+  /** 這一站（不分組別）的分段總筆數，用來判斷空狀態要不要給「全部組別」出口 */
+  totalStationCount?: number;
+  /** 「查看全部組別」的空狀態 CTA 目標（沒給就不顯示 CTA） */
+  allDivisionsHref?: string | null;
 }) {
+  /** 停在一個「本站無分段」的組別、但別的組別有資料 → 給出口，而不是死路 */
+  const showAllDivisionsCta =
+    rows.length === 0 && !!divisionLabel && totalStationCount > 0 && !!allDivisionsHref;
+
   return (
     <>
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--line-hairline-strong)] pb-4">
@@ -47,14 +62,31 @@ export function StationBoard({
           <span className="ml-2 text-base font-bold text-white/45">{station.zh}</span>
         </h2>
         <span className="text-xs text-white/45">
-          {divisionLabel ? `${divisionLabel} · ` : ""}共 {rows.length} 筆成績
+          {divisionLabel ? `${divisionLabel} · ` : "全部組別 · "}共 {rows.length} 筆成績
         </span>
       </div>
 
       {rows.length === 0 ? (
         <div className="mt-6 card-dark border-dashed p-8 text-center">
           <Trophy size={26} className="mx-auto text-white/35" />
-          <p className="mt-4 text-sm leading-relaxed text-white/70">此站暫無資料</p>
+          {showAllDivisionsCta ? (
+            <>
+              <p className="mt-4 text-sm leading-relaxed text-white/70">
+                「{divisionLabel}」在此站暫無分段紀錄
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-white/45">
+                這一站的其他組別有分段成績，切到全部組別就看得到。
+              </p>
+              <Link
+                href={allDivisionsHref as string}
+                className="btn-base btn-vital btn-slab mt-5 inline-flex min-h-11 items-center justify-center px-5 text-sm"
+              >
+                查看 {station.en} {station.zh} 全部組別成績（共 {totalStationCount} 筆）
+              </Link>
+            </>
+          ) : (
+            <p className="mt-4 text-sm leading-relaxed text-white/70">此站暫無資料</p>
+          )}
         </div>
       ) : (
         <>
