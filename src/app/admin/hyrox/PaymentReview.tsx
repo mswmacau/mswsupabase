@@ -366,6 +366,8 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
    */
   const [tierStats, setTierStats] = useState<TierStat[]>([]);
   const [fieldOrder, setFieldOrder] = useState<string[]>([]);
+  /** 題目 ID → 目前題目名稱（站主改過標題時以設定為準，不吃舊快照） */
+  const [fieldLabels, setFieldLabels] = useState<Map<string, string>>(new Map());
   const [optionMaps, setOptionMaps] = useState<Map<string, Map<string, string>>>(
     new Map()
   );
@@ -401,6 +403,7 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
       setRows([]);
       setTierStats([]);
       setFieldOrder([]);
+      setFieldLabels(new Map());
       setOptionMaps(new Map());
       setError(null);
       setLoading(false);
@@ -421,6 +424,8 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
         res.event?.registration_config ?? res.registration_config ?? null
       );
       setFieldOrder(config.fields.map((f) => f.id));
+      // 欄名以場次設定為準（站主改過題目文字時，舊報名也顯示新名稱）
+      setFieldLabels(new Map(config.fields.map((f) => [f.id, f.label])));
       const maps = new Map<string, Map<string, string>>();
       for (const field of config.fields) {
         if (field.options && field.options.length > 0) {
@@ -437,6 +442,7 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
       setRows([]);
       setTierStats([]);
       setFieldOrder([]);
+      setFieldLabels(new Map());
       setOptionMaps(new Map());
       setError(res.error);
     }
@@ -752,6 +758,7 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
               tierStats={tierStats}
               optionMaps={optionMaps}
               fieldOrder={fieldOrder}
+              fieldLabels={fieldLabels}
               busy={busyId === row.registration_id}
               attendanceEnabled={attendanceEnabled}
               attendanceBusy={attendanceBusyId === row.registration_id}
@@ -785,6 +792,7 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
                 tierStats={tierStats}
                 optionMaps={optionMaps}
                 fieldOrder={fieldOrder}
+                fieldLabels={fieldLabels}
                 busy={busyId === row.registration_id}
                 showPaymentActions={false}
                 attendanceEnabled={attendanceEnabled}
@@ -815,6 +823,7 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
               tierStats={tierStats}
               optionMaps={optionMaps}
               fieldOrder={fieldOrder}
+              fieldLabels={fieldLabels}
               busy={busyId === row.registration_id}
               attendanceEnabled={attendanceEnabled}
               attendanceBusy={attendanceBusyId === row.registration_id}
@@ -931,6 +940,7 @@ function ReviewCard({
   tierStats,
   optionMaps,
   fieldOrder,
+  fieldLabels,
   busy,
   showPaymentActions = true,
   attendanceEnabled,
@@ -947,6 +957,8 @@ function ReviewCard({
   optionMaps: Map<string, Map<string, string>>;
   /** 場次設定的題目順序；空 = 照 API 原順序 */
   fieldOrder: string[];
+  /** 題目 ID → 目前題目名稱（設定裡沒有的歷史題才退回回答快照的 label） */
+  fieldLabels: Map<string, string>;
   busy: boolean;
   /** 已確認分組不顯示「確認收款／拒絕」（付款已定案，只剩點名） */
   showPaymentActions?: boolean;
@@ -1075,7 +1087,7 @@ function ReviewCard({
                 {answers.map(([key, entry]) => (
                   <Cell
                     key={key}
-                    k={entry.label}
+                    k={fieldLabels.get(key) ?? entry.label}
                     v={displayAnswer(entry, optionMaps.get(key))}
                   />
                 ))}
