@@ -21,6 +21,7 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
@@ -28,10 +29,11 @@ import {
   ArrowUpCircle,
   CalendarDays,
   ClipboardCheck,
+  FileText,
   Loader2,
-  Pencil,
   Plus,
   RefreshCw,
+  Settings2,
   Users,
 } from "lucide-react";
 import { AdminError, AdminNotice } from "@/components/admin/ui";
@@ -378,13 +380,24 @@ export function HyroxAdmin({ initialEvents }: { initialEvents: HyroxEvent[] }) {
                       </div>
 
                       <div className="flex w-full flex-none flex-col gap-2 sm:w-auto">
+                        {/*
+                          入口①（Wave 4A）：報名表單與流程編輯器。
+                          主色按鈕擺第一顆，讓站主一眼看到「表單」在哪裡改；
+                          舊的「編輯」改名為「場次基本設定」，語意才不會跟表單混淆。
+                        */}
+                        <Link
+                          href={`/admin/hyrox/${e.id}/form`}
+                          className="btn-base btn-cobalt min-h-11 w-full px-3 py-2 text-sm sm:w-auto"
+                        >
+                          <FileText size={15} /> 編輯報名表單與流程
+                        </Link>
                         <button
                           type="button"
                           onClick={() => openForm(e)}
                           disabled={busyId === e.id}
                           className="btn-base btn-ghost min-h-11 w-full px-3 py-2 text-sm sm:w-auto"
                         >
-                          <Pencil size={15} /> 編輯
+                          <Settings2 size={15} /> 場次基本設定
                         </button>
                         <button
                           type="button"

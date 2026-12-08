@@ -17,12 +17,14 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   Check,
   Download,
   ExternalLink,
+  FileText,
   ImageOff,
   Loader2,
   RefreshCw,
@@ -38,6 +40,11 @@ import {
   type HyroxAdminRegistrationRow,
   type HyroxEvent,
 } from "@/components/hyrox/shared";
+import { resolveRegistrationConfig } from "@/lib/hyrox-form-config";
+import type {
+  HyroxRegistrationConfig,
+  HyroxStoredAnswerEntry,
+} from "@/lib/hyrox-form-config";
 import { formatDate, formatDateTime } from "@/lib/utils";
 
 /**
@@ -100,6 +107,245 @@ const GENDER_LABEL: Record<string, string> = {
   undisclosed: "不透露",
 };
 
+/* =============================================================
+ * 名單端點的回應（Wave 3 起多了方案與問卷欄位）
+ * ============================================================= */
+
+/**
+ * GET /api/admin/hyrox/registrations 的回應。
+ * 三欄都是「契約可能還沒上線」的選填欄：
+ *   · registrations[].selected_tier_id / selected_tier_label / custom_answers
+ *   · tier_summary（各方案已報名／已確認人數；沒方案時為空陣列）
+ *   · event.registration_config（題目順序與選項文案，已合併預設值）
+ * 沒回就全部走舊行為（顯示原本三題），不顯示 0、不 throw。
+ */
+type RegistrationListPayload = {
+  registrations?: RowWithAttendance[];
+  tier_summary?: unknown;
+  registration_config?: unknown;
+  event?: { id?: string; title?: string; registration_config?: unknown };
+};
+
+/** 正規化後的方案統計（給頂部統計條與卡片徽章用） */
+type TierStat = {
+  /** 方案 ID；tier_summary 只回名稱時為 null */
+  id: string | null;
+  label: string;
+  /** 金額（分）；未知為 null */
+  priceCents: number | null;
+  /** 已報名人數 */
+  count: number;
+};
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function str(v: unknown): string | null {
+  return typeof v === "string" && v.trim() !== "" ? v : null;
+}
+
+function intOrNull(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : null;
+}
+
+/** 人數欄位可能是 registrations_count / registered / count…（依先後取第一個數字） */
+function pickCount(r: Record<string, unknown>): number {
+  for (const key of [
+    "registrations_count",
+    "registered",
+    "count",
+    "total",
+    "people",
+    "registered_count",
+    "confirmed_count",
+    "confirmed",
+  ]) {
+    const n = intOrNull(r[key]);
+    if (n !== null) return n;
+  }
+  return 0;
+}
+
+/**
+ * tier_summary 兩種形狀都吃：
+ *   · 陣列：[{ tier_id, label, price_cents, registered }]
+ *   · 物件：{ <tier_id>: 6 } 或 { <tier_id>: { label, registered } }
+ * 回傳空陣列 = 沒資料 → 上層整條統計不渲染。
+ */
+function readTierSummary(raw: unknown): TierStat[] {
+  if (raw == null) return [];
+
+  if (Array.isArray(raw)) {
+    return raw.flatMap((item) => {
+      const r = asRecord(item);
+      if (!r) return [];
+      const count = pickCount(r);
+      // 已停用又 0 人的方案不佔版面（停用但仍有人選的照樣列出，讓站主看得見）
+      if (r.enabled === false && count === 0) return [];
+      return [
+        {
+          id: str(r.tier_id) ?? str(r.id),
+          label: str(r.label) ?? str(r.tier_label) ?? str(r.name) ?? "",
+          priceCents: intOrNull(r.price_cents),
+          count,
+        },
+      ];
+    });
+  }
+
+  const rec = asRecord(raw);
+  if (!rec) return [];
+  return Object.entries(rec)
+    .map(([key, value]) => {
+      const inner = asRecord(value);
+      if (!inner) {
+        return { id: key, label: "", priceCents: null, count: intOrNull(value) ?? 0 };
+      }
+      return {
+        id: str(inner.tier_id) ?? key,
+        label: str(inner.label) ?? str(inner.tier_label) ?? "",
+        priceCents: intOrNull(inner.price_cents),
+        count: pickCount(inner),
+      };
+    })
+    .filter((t) => t.label !== "" || t.count > 0);
+}
+
+/** 用場次設定補齊 tier_summary 缺的名稱／金額（設定是最可信的來源） */
+function buildTierStats(raw: unknown, config: HyroxRegistrationConfig): TierStat[] {
+  const byId = new Map(config.pricing_options.map((o) => [o.id, o]));
+  return readTierSummary(raw)
+    .map((t) => {
+      const option = t.id ? byId.get(t.id) : undefined;
+      const optionPrice =
+        option && Number.isFinite(option.price_cents)
+          ? Math.trunc(option.price_cents)
+          : null;
+      return {
+        id: t.id,
+        label: t.label || option?.label || t.id || "未命名方案",
+        priceCents: t.priceCents ?? optionPrice,
+        count: t.count,
+      };
+    })
+    .filter((t) => t.label !== "" || t.count > 0);
+}
+
+/** 分 → MOP 數字（整數不帶小數） */
+function mopText(cents: number): string {
+  const mop = cents / 100;
+  return Number.isInteger(mop) ? String(mop) : mop.toFixed(2);
+}
+
+/**
+ * 舊版單價場次沒有方案 → 卡片只顯示原有「自填金額」。
+ * 有方案時把 selected_tier_label（「聖誕全套組（澳門幣 80 元）」）拆成
+ * 名稱 + 金額，避免把整串括號文案塞進徽章。
+ */
+function splitTierLabel(raw: string): { name: string; amountCents: number | null } {
+  const text = raw.trim();
+  if (text === "") return { name: "", amountCents: null };
+  if (/[（(]\s*免費\s*[）)]\s*$/u.test(text)) {
+    return { name: text.replace(/[（(]\s*免費\s*[）)]\s*$/u, "").trim(), amountCents: 0 };
+  }
+  const m = text.match(
+    /^(.*?)\s*[（(]\s*(?:澳門幣|MOP)?\s*([\d]+(?:\.\d+)?)\s*元?\s*[）)]\s*$/iu
+  );
+  if (m) {
+    return {
+      name: m[1].trim(),
+      amountCents: Math.round(Number(m[2]) * 100),
+    };
+  }
+  return { name: text, amountCents: null };
+}
+
+/** 卡片上的方案徽章資料；null = 這筆沒有方案（舊報名／單價場次） */
+function resolveRowTier(
+  row: HyroxAdminRegistrationRow,
+  stats: TierStat[]
+): { label: string; amountCents: number | null } | null {
+  const tierId = row.selected_tier_id ?? null;
+  const label = row.selected_tier_label ?? null;
+  const stat = tierId ? stats.find((s) => s.id === tierId) : undefined;
+
+  if (stat) {
+    const parsed = label ? splitTierLabel(label) : { name: "", amountCents: null };
+    return {
+      label: parsed.name || label || stat.label,
+      amountCents: stat.priceCents ?? parsed.amountCents,
+    };
+  }
+
+  if (label) {
+    const parsed = splitTierLabel(label);
+    return { label: parsed.name || label, amountCents: parsed.amountCents };
+  }
+  return null;
+}
+
+/* ---- 自訂題目回答 ---- */
+
+/** custom_answers 的正規化（jsonb 可能是任意形狀，壞資料一律忽略該題） */
+function readAnswers(raw: unknown): Array<[string, HyroxStoredAnswerEntry]> {
+  const rec = asRecord(raw);
+  if (!rec) return [];
+  const out: Array<[string, HyroxStoredAnswerEntry]> = [];
+  for (const [key, value] of Object.entries(rec)) {
+    const entry = asRecord(value);
+    if (!entry) continue;
+    const v = entry.value;
+    if (typeof v !== "string" && !Array.isArray(v)) continue;
+    out.push([
+      key,
+      {
+        label: str(entry.label) ?? key,
+        type: (str(entry.type) ?? "short_text") as HyroxStoredAnswerEntry["type"],
+        value: v as string | string[],
+      },
+    ]);
+  }
+  return out;
+}
+
+/** 依場次設定的題目順序排；設定裡沒有的題目接在後面（維持 API 原順序） */
+function orderAnswers(
+  entries: Array<[string, HyroxStoredAnswerEntry]>,
+  fieldOrder: string[]
+): Array<[string, HyroxStoredAnswerEntry]> {
+  if (fieldOrder.length === 0) return entries;
+  const rank = new Map(fieldOrder.map((id, i) => [id, i]));
+  return [...entries].sort((a, b) => {
+    const ra = rank.get(a[0]) ?? Number.MAX_SAFE_INTEGER;
+    const rb = rank.get(b[0]) ?? Number.MAX_SAFE_INTEGER;
+    return ra - rb;
+  });
+}
+
+/** 選項值 → 顯示文字（radio／select 存的是 value，例如 group_pref 的 "A"） */
+function displayAnswer(
+  entry: HyroxStoredAnswerEntry,
+  options?: Map<string, string>
+): string {
+  const one = (v: string): string => {
+    const trimmed = v.trim();
+    if (trimmed === "") return "";
+    return options?.get(trimmed) ?? trimmed;
+  };
+  if (Array.isArray(entry.value)) {
+    const joined = entry.value
+      .map(one)
+      .filter((v) => v !== "")
+      .join("、");
+    return joined === "" ? "—" : joined;
+  }
+  const text = one(entry.value);
+  return text === "" ? "—" : text;
+}
+
 export function PaymentReview({ events }: { events: HyroxEvent[] }) {
   const router = useRouter();
 
@@ -112,6 +358,17 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
   const [loading, setLoading] = useState(false);
   const [slow, setSlow] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  /**
+   * 方案統計（各方案已報名人數）與表單欄位順序／選項文案。
+   * API 沒回任何一項時：tierStats = [] → 頂部統計條整條不渲染；
+   * fieldOrder = [] → 回答照 API 原順序（仍是有效的降級）。
+   */
+  const [tierStats, setTierStats] = useState<TierStat[]>([]);
+  const [fieldOrder, setFieldOrder] = useState<string[]>([]);
+  const [optionMaps, setOptionMaps] = useState<Map<string, Map<string, string>>>(
+    new Map()
+  );
 
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -142,6 +399,9 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
     const seq = ++seqRef.current;
     if (!id) {
       setRows([]);
+      setTierStats([]);
+      setFieldOrder([]);
+      setOptionMaps(new Map());
       setError(null);
       setLoading(false);
       return;
@@ -149,14 +409,35 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
     setLoading(true);
     setSlow(false);
     setError(null);
-    const res = await getHyrox<{ registrations?: RowWithAttendance[] }>(
+    const res = await getHyrox<RegistrationListPayload>(
       `/api/admin/hyrox/registrations?event_id=${encodeURIComponent(id)}`
     );
     if (seq !== seqRef.current) return; // 已經換場次，丟掉這個回應
     if (res.ok) {
       setRows(res.registrations ?? []);
+      // 場次設定：題目順序與選項文案（API 回在 event.registration_config，已合併預設值；
+      // 若日後改回頂層也吃得到）。完全沒回 → 用系統預設（舊三題）也無害。
+      const config = resolveRegistrationConfig(
+        res.event?.registration_config ?? res.registration_config ?? null
+      );
+      setFieldOrder(config.fields.map((f) => f.id));
+      const maps = new Map<string, Map<string, string>>();
+      for (const field of config.fields) {
+        if (field.options && field.options.length > 0) {
+          maps.set(
+            field.id,
+            new Map(field.options.map((o) => [o.value, o.label]))
+          );
+        }
+      }
+      setOptionMaps(maps);
+      // tier_summary 沒回 → 空陣列 → 統計條不渲染（不顯示 0）
+      setTierStats(buildTierStats(res.tier_summary, config));
     } else {
       setRows([]);
+      setTierStats([]);
+      setFieldOrder([]);
+      setOptionMaps(new Map());
       setError(res.error);
     }
     setLoading(false);
@@ -294,6 +575,15 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
   const confirmedCount = confirmedRows.length;
   const shownError = actionError ?? error;
 
+  /**
+   * 各方案人數統計條：只有在名單端點真的回了 tier_summary 才出現。
+   * 「總計」用實際列數（含沒有方案的舊報名），方案逐項照 API 給的人數，
+   * 不自己補 0 的方案——站主要看的是「要準備幾支蜂蜜水」。
+   */
+  const tierTotal =
+    rows.length > 0 ? rows.length : tierStats.reduce((n, t) => n + t.count, 0);
+  const showTierBar = !loading && !error && tierStats.length > 0 && tierTotal > 0;
+
   /* 連一場都沒有 → 先請管理員建立場次 */
   if (events.length === 0) {
     return (
@@ -336,6 +626,15 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
               );
             })}
           </select>
+          {/* 入口④（Wave 4A）：直接跳去這場的報名表單編輯器 */}
+          {eventId && (
+            <Link
+              href={`/admin/hyrox/${eventId}/form`}
+              className="mt-1.5 inline-flex min-h-11 items-center gap-1.5 text-xs font-semibold text-blue-200 underline-offset-4 transition hover:text-white hover:underline"
+            >
+              <FileText size={13} /> 編輯此場次報名表
+            </Link>
+          )}
         </div>
         <button
           type="button"
@@ -369,6 +668,25 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
           <Download size={16} /> 匯出 CSV
         </a>
       </div>
+
+      {/* 各方案人數統計條（390 自動換行；API 沒回 tier_summary 時整條不渲染） */}
+      {showTierBar && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border border-cobalt/40 bg-cobalt/10 px-3 py-2 text-xs text-white/80">
+          <span className="font-semibold text-white">總計 {tierTotal} 人</span>
+          {tierStats.map((t) => (
+            <span key={t.id ?? t.label} className="inline-flex items-center gap-2">
+              <span aria-hidden className="text-white/25">
+                ｜
+              </span>
+              <span className="min-w-0 break-words">
+                {t.label}
+                {t.priceCents !== null ? ` MOP ${mopText(t.priceCents)}` : ""}：
+                <span className="font-semibold text-white"> {t.count} 人</span>
+              </span>
+            </span>
+          ))}
+        </div>
+      )}
 
       <p className="text-xs text-white/60">
         待審 {pendingRows.length} 筆，已拒絕 {rejectedRows.length} 筆，已確認{" "}
@@ -431,6 +749,9 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
             <ReviewCard
               key={row.registration_id}
               row={row}
+              tierStats={tierStats}
+              optionMaps={optionMaps}
+              fieldOrder={fieldOrder}
               busy={busyId === row.registration_id}
               attendanceEnabled={attendanceEnabled}
               attendanceBusy={attendanceBusyId === row.registration_id}
@@ -461,6 +782,9 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
               <ReviewCard
                 key={row.registration_id}
                 row={row}
+                tierStats={tierStats}
+                optionMaps={optionMaps}
+                fieldOrder={fieldOrder}
                 busy={busyId === row.registration_id}
                 showPaymentActions={false}
                 attendanceEnabled={attendanceEnabled}
@@ -488,6 +812,9 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
             <ReviewCard
               key={row.registration_id}
               row={row}
+              tierStats={tierStats}
+              optionMaps={optionMaps}
+              fieldOrder={fieldOrder}
               busy={busyId === row.registration_id}
               attendanceEnabled={attendanceEnabled}
               attendanceBusy={attendanceBusyId === row.registration_id}
@@ -601,6 +928,9 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
 /** 一筆報名：390 卡片直排，sm 以上左圖右資料 */
 function ReviewCard({
   row,
+  tierStats,
+  optionMaps,
+  fieldOrder,
   busy,
   showPaymentActions = true,
   attendanceEnabled,
@@ -611,6 +941,12 @@ function ReviewCard({
   onZoom,
 }: {
   row: RowWithAttendance;
+  /** 各方案統計（含金額）→ 卡片的方案徽章與應付金額 */
+  tierStats: TierStat[];
+  /** 題目 ID → (選項值 → 顯示文字)，讓 "A" 這種代碼顯示成人看得懂的組別 */
+  optionMaps: Map<string, Map<string, string>>;
+  /** 場次設定的題目順序；空 = 照 API 原順序 */
+  fieldOrder: string[];
   busy: boolean;
   /** 已確認分組不顯示「確認收款／拒絕」（付款已定案，只剩點名） */
   showPaymentActions?: boolean;
@@ -635,6 +971,12 @@ function ReviewCard({
    */
   const [imgLoaded, setImgLoaded] = useState(false);
   const showProof = Boolean(row.proof_url) && !imgFailed;
+
+  /** 方案徽章（舊報名／單價場次為 null，整行不顯示） */
+  const tier = resolveRowTier(row, tierStats);
+  /** 自訂題目回答；舊報名（無 custom_answers）退回落格顯示原本三題 */
+  const answers = orderAnswers(readAnswers(row.custom_answers), fieldOrder);
+  const hasCustomAnswers = answers.length > 0;
 
   return (
     <article className="card-dark min-w-0 p-4 md:p-5">
@@ -687,13 +1029,28 @@ function ReviewCard({
             <PaymentBadge status={row.payment_status} size="sm" />
           </div>
 
+          {/* 所選方案 + 應付金額（唯讀：金額由報名當下的方案快照決定，
+              管理員在這裡不改它，只核對截圖金額是否相符） */}
+          {tier && (
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+              <span className="slab border border-cobalt/50 bg-cobalt/15 px-2 py-0.5 font-bold text-blue-200">
+                {tier.label}
+              </span>
+              {tier.amountCents !== null && (
+                <span className="text-white/75">
+                  應付{" "}
+                  <span className="font-semibold text-white">
+                    MOP {mopText(tier.amountCents)}
+                  </span>
+                </span>
+              )}
+            </div>
+          )}
+
           <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-3">
             <Cell k="性別" v={GENDER_LABEL[row.gender ?? ""] ?? "—"} />
             <Cell k="電話" v={row.phone || "—"} mono />
             <Cell k="身份證後四位" v={row.id_last4 || "—"} mono />
-            <Cell k="組別" v={groupLabel(row.group_pref)} />
-            <Cell k="每週運動" v={row.weekly_freq || "—"} />
-            <Cell k="最長跑距" v={row.longest_run || "—"} />
             <Cell k="報名時間" v={formatDateTime(row.created_at)} />
             <Cell
               k="自填金額"
@@ -706,6 +1063,31 @@ function ReviewCard({
               }
             />
           </dl>
+
+          {/* 問卷回答：新版依場次設定逐題動態列出（含新增題、多選題）；
+              舊報名沒有 custom_answers → 平滑退回原本的組別／每週運動／最長跑距 */}
+          {hasCustomAnswers ? (
+            <div className="mt-3 border-t border-[var(--line-fine)] pt-3">
+              <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-white/45">
+                表單回答
+              </p>
+              <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-2">
+                {answers.map(([key, entry]) => (
+                  <Cell
+                    key={key}
+                    k={entry.label}
+                    v={displayAnswer(entry, optionMaps.get(key))}
+                  />
+                ))}
+              </dl>
+            </div>
+          ) : (
+            <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-3">
+              <Cell k="組別" v={groupLabel(row.group_pref)} />
+              <Cell k="每週運動" v={row.weekly_freq || "—"} />
+              <Cell k="最長跑距" v={row.longest_run || "—"} />
+            </dl>
+          )}
 
           {row.admin_note && (
             <p className="mt-3 break-words border-l-2 border-red-500/60 bg-red-500/10 px-3 py-2 text-xs leading-relaxed text-red-200">

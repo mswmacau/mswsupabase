@@ -2,6 +2,7 @@ import Link from "next/link";
 import { getAdminAccess } from "@/app/admin/_components/adminAccess";
 import { AdminDeniedCard } from "@/app/admin/_components/AdminDeniedCard";
 import { MODULE_LABELS, canView } from "@/components/adminModules";
+import { HYROX_GROUP_OPTIONS } from "@/components/hyrox/shared";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata = { title: "活動名單" };
@@ -33,6 +34,80 @@ type RosterRow = {
   session_approved: boolean;
   first_at: string | null;
 };
+
+/** 問卷單題回答（custom_answers 的一項） */
+type AnswerEntry = {
+  label: string;
+  value: string | string[];
+};
+
+/** 一筆活動報名的補充資訊（方案／金額／問卷回答） */
+type RegInfo = {
+  status: string | null;
+  tierLabel: string | null;
+  amountCents: number | null;
+  /** 依 JSON 原順序（= 報名當下的題目順序） */
+  answers: Array<[string, AnswerEntry]>;
+};
+
+/** custom_answers（jsonb）→ 逐題回答；壞資料忽略該題，絕不 throw */
+function readAnswerEntries(raw: unknown): Array<[string, AnswerEntry]> {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return [];
+  const out: Array<[string, AnswerEntry]> = [];
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof value !== "object" || value === null) continue;
+    const entry = value as { label?: unknown; value?: unknown };
+    const v = entry.value;
+    if (typeof v !== "string" && !Array.isArray(v)) continue;
+    out.push([
+      key,
+      {
+        label:
+          typeof entry.label === "string" && entry.label.trim() !== ""
+            ? entry.label
+            : key,
+        value: v as string | string[],
+      },
+    ]);
+  }
+  return out;
+}
+
+/** 選項值 → 顯示文字；group_pref 的 A/B/C/D 用共用對照表 */
+function answerText(key: string, entry: AnswerEntry): string {
+  const one = (v: string): string => {
+    const t = v.trim();
+    if (t === "") return "";
+    if (key === "group_pref") {
+      return HYROX_GROUP_OPTIONS.find((o) => o.value === t)?.label ?? t;
+    }
+    return t;
+  };
+  if (Array.isArray(entry.value)) {
+    const joined = entry.value.map(one).filter((v) => v !== "").join("、");
+    return joined === "" ? "—" : joined;
+  }
+  const text = one(entry.value);
+  return text === "" ? "—" : text;
+}
+
+/** 分 → MOP 文字（整數不帶小數） */
+function mopText(cents: number): string {
+  const mop = cents / 100;
+  return Number.isInteger(mop) ? String(mop) : mop.toFixed(2);
+}
+
+/**
+ * 方案欄文字：優先用 selected_tier_label（伺服器快照，含金額），
+ * 沒有就用自填金額；兩者都沒有顯示「—」。舊報名（單價場次）只會有金額。
+ */
+function tierCellText(reg: RegInfo | undefined): string {
+  if (!reg) return "—";
+  const parts: string[] = [];
+  if (reg.tierLabel) parts.push(reg.tierLabel);
+  if (reg.amountCents !== null) parts.push(`MOP ${mopText(reg.amountCents)}`);
+  return parts.length > 0 ? parts.join(" · ") : "—";
+}
 
 function fmtTime(iso: string | null): string {
   if (!iso) return "—";
@@ -102,7 +177,7 @@ export default async function AdminEventRosterPage({
   // 可選活動：未封存的活動，新的排前面
   const { data: eventsRaw } = await supabase
     .from("events")
-    .select("id, title, event_date, start_time, fee_cents, status")
+    .select("id, title, event_date, start_time, fee_cents, status, series")
     .neq("status", "archived")
     .neq("status", "draft")
     .order("event_date", { ascending: false })
@@ -115,6 +190,7 @@ export default async function AdminEventRosterPage({
     start_time: string | null;
     fee_cents: number | null;
     status: string;
+    series: string | null;
   }[];
 
   const currentId = selectedId || events[0]?.id || "";
@@ -122,7 +198,10 @@ export default async function AdminEventRosterPage({
 
   let rows: RosterRow[] = [];
   const names = new Map<string, { name: string; phone: string | null }>();
-  const payments = new Map<string, string | null>();
+  const payments = new Map<string, RegInfo>();
+
+  /** 是否為 HYROX 系列場次（決定要不要顯示表單編輯／完整匯出入口） */
+  const isHyrox = current?.series === "hyrox";
 
   if (currentId) {
     const { data: summaryRaw } = await supabase
@@ -149,16 +228,45 @@ export default async function AdminEventRosterPage({
         names.set(p.id, { name: p.full_name || p.display_name || "（未命名）", phone: p.phone });
       }
 
-      const { data: regsRaw } = await supabase
-        .from("event_registrations")
-        .select("user_id, payment_status")
-        .eq("event_id", currentId)
-        .in("user_id", ids);
-      for (const r of (regsRaw ?? []) as {
+      /*
+       * 方案／金額／問卷回答是 migration-20261208-hyrox-form-builder.sql 才有的欄。
+       * migration 未貼時整支查詢會報 42703：退回只查 payment_status，
+       * 名單照常可用（方案欄顯示「—」），不要整頁 500。
+       */
+      const regQuery = (columns: string) =>
+        supabase
+          .from("event_registrations")
+          .select(columns)
+          .eq("event_id", currentId)
+          .in("user_id", ids);
+
+      let regResult = await regQuery(
+        "user_id, payment_status, selected_tier_label, payment_amount_cents, custom_answers"
+      );
+      if (regResult.error) {
+        regResult = await regQuery("user_id, payment_status");
+      }
+      for (const r of (regResult.data ?? []) as unknown as {
         user_id: string;
         payment_status: string | null;
+        selected_tier_label?: string | null;
+        payment_amount_cents?: number | null;
+        custom_answers?: unknown;
       }[]) {
-        payments.set(r.user_id, r.payment_status);
+        payments.set(r.user_id, {
+          status: r.payment_status,
+          tierLabel:
+            typeof r.selected_tier_label === "string" &&
+            r.selected_tier_label.trim() !== ""
+              ? r.selected_tier_label
+              : null,
+          amountCents:
+            typeof r.payment_amount_cents === "number" &&
+            Number.isFinite(r.payment_amount_cents)
+              ? Math.trunc(r.payment_amount_cents)
+              : null,
+          answers: readAnswerEntries(r.custom_answers),
+        });
       }
     }
 
@@ -205,22 +313,43 @@ export default async function AdminEventRosterPage({
       </div>
 
       {current && (
-        <div className="border border-white/10 bg-white/[0.02] px-4 py-3 text-sm text-white/70">
-          <span className="font-semibold text-white">{current.title}</span>
-          <span className="ml-3 text-white/50">
-            {current.event_date ?? "—"} {current.start_time ? `· ${current.start_time.slice(0, 5)}` : ""}
-          </span>
-          {Number(current.fee_cents ?? 0) > 0 && (
-            <span className="ml-3 text-amber-300">
-              費用 MOP {Math.round(Number(current.fee_cents) / 100)}
+        <div className="flex flex-wrap items-center justify-between gap-3 border border-white/10 bg-white/[0.02] px-4 py-3 text-sm text-white/70">
+          <div className="min-w-0">
+            <span className="font-semibold text-white">{current.title}</span>
+            <span className="ml-3 text-white/50">
+              {current.event_date ?? "—"} {current.start_time ? `· ${current.start_time.slice(0, 5)}` : ""}
             </span>
+            {Number(current.fee_cents ?? 0) > 0 && (
+              <span className="ml-3 text-amber-300">
+                費用 MOP {Math.round(Number(current.fee_cents) / 100)}
+              </span>
+            )}
+          </div>
+          {isHyrox && (
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Wave 4A 入口⑤：名單頁直接跳到這場的報名表單編輯器 */}
+              <Link
+                href={`/admin/hyrox/${current.id}/form`}
+                className="inline-flex min-h-9 items-center gap-1.5 border border-cobalt/50 bg-cobalt/15 px-3 text-xs font-semibold text-blue-200 transition hover:bg-cobalt/25"
+              >
+                編輯報名表單
+              </Link>
+              {/* 完整 CSV：動態欄位（含方案、金額、全部問卷回答）由匯出端點產生 */}
+              <a
+                href={`/api/admin/hyrox/registrations/export?event_id=${encodeURIComponent(current.id)}&type=roster`}
+                download
+                className="inline-flex min-h-9 items-center gap-1.5 border border-white/20 px-3 text-xs font-semibold text-white/80 transition hover:border-white/45 hover:text-white"
+              >
+                匯出完整 CSV
+              </a>
+            </div>
           )}
         </div>
       )}
 
       {/* 桌機表格 */}
       <div className="hidden overflow-x-auto border border-white/10 md:block">
-        <table className="w-full min-w-[760px] text-sm">
+        <table className="w-full min-w-[1000px] text-sm">
           <thead className="bg-white/[0.04] text-left text-xs text-white/50">
             <tr>
               <th className="px-4 py-3 font-medium">#</th>
@@ -228,16 +357,19 @@ export default async function AdminEventRosterPage({
               <th className="px-4 py-3 font-medium">電話</th>
               <th className="px-4 py-3 font-medium">來源</th>
               <th className="px-4 py-3 font-medium">付款</th>
+              <th className="px-4 py-3 font-medium">方案／金額</th>
               <th className="px-4 py-3 font-medium">簽到</th>
               <th className="px-4 py-3 font-medium">首次報名</th>
+              <th className="px-4 py-3 font-medium">表單回答</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((r, i) => {
               const person = names.get(r.user_id);
-              const pay = paymentLabel(payments.get(r.user_id) ?? null);
+              const reg = payments.get(r.user_id);
+              const pay = paymentLabel(reg?.status ?? null);
               return (
-                <tr key={r.user_id} className="border-t border-white/10">
+                <tr key={r.user_id} className="border-t border-white/10 align-top">
                   <td className="px-4 py-3 text-white/40">{i + 1}</td>
                   <td className="px-4 py-3 font-semibold text-white">
                     {person?.name ?? "（查無資料）"}
@@ -245,16 +377,20 @@ export default async function AdminEventRosterPage({
                   <td className="px-4 py-3 text-white/60">{person?.phone ?? "—"}</td>
                   <td className="px-4 py-3 text-white/60">{sourceLabel(r)}</td>
                   <td className={`px-4 py-3 ${pay.cls}`}>{pay.text}</td>
+                  <td className="px-4 py-3 text-white/70">{tierCellText(reg)}</td>
                   <td className="px-4 py-3 text-white/60">
                     {r.session_approved ? "已核准" : r.session_pending ? "待審核" : "—"}
                   </td>
                   <td className="px-4 py-3 text-white/45">{fmtTime(r.first_at)}</td>
+                  <td className="px-4 py-3">
+                    <AnswerCell answers={reg?.answers ?? []} />
+                  </td>
                 </tr>
               );
             })}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={7} className="px-4 py-8 text-center text-white/45">
+                <td colSpan={9} className="px-4 py-8 text-center text-white/45">
                   這個活動目前還沒有人報名。
                 </td>
               </tr>
@@ -267,7 +403,8 @@ export default async function AdminEventRosterPage({
       <ul className="space-y-3 md:hidden">
         {rows.map((r, i) => {
           const person = names.get(r.user_id);
-          const pay = paymentLabel(payments.get(r.user_id) ?? null);
+          const reg = payments.get(r.user_id);
+          const pay = paymentLabel(reg?.status ?? null);
           return (
             <li key={r.user_id} className="border border-white/10 bg-white/[0.02] px-4 py-3">
               <div className="flex items-baseline justify-between gap-3">
@@ -280,6 +417,12 @@ export default async function AdminEventRosterPage({
                 {sourceLabel(r)} · {person?.phone ?? "—"} ·{" "}
                 {r.session_approved ? "已核准" : r.session_pending ? "待審核" : "未簽到"}
               </div>
+              <div className="mt-1 text-xs text-white/60">
+                方案／金額：{tierCellText(reg)}
+              </div>
+              <div className="mt-2">
+                <AnswerCell answers={reg?.answers ?? []} compact />
+              </div>
             </li>
           );
         })}
@@ -290,5 +433,56 @@ export default async function AdminEventRosterPage({
         )}
       </ul>
     </div>
+  );
+}
+
+/**
+ * 表單回答摘要：表格／卡片共用。
+ * 收起時只露前兩題（一行標籤＋一行值），點「展開」用原生 <details> 看全部
+ * ——伺服器元件不需要任何 JS，390 寬也不會撐破版面。
+ */
+function AnswerCell({
+  answers,
+  compact = false,
+}: {
+  answers: Array<[string, AnswerEntry]>;
+  compact?: boolean;
+}) {
+  if (answers.length === 0) {
+    return <span className="text-xs text-white/35">—</span>;
+  }
+
+  const preview = answers
+    .slice(0, 2)
+    .map(([key, entry]) => `${entry.label}：${answerText(key, entry)}`)
+    .join("　");
+
+  return (
+    <details className="group">
+      <summary className="flex min-h-9 cursor-pointer list-none items-center gap-1.5 text-xs text-white/55 [&::-webkit-details-marker]:hidden">
+        <span className={`min-w-0 break-words ${compact ? "line-clamp-2" : "line-clamp-1"}`}>
+          {preview}
+          {answers.length > 2 ? " …" : ""}
+        </span>
+        <span className="flex-none font-semibold text-blue-200 group-open:hidden">
+          展開
+        </span>
+        <span className="hidden flex-none font-semibold text-blue-200 group-open:inline">
+          收起
+        </span>
+      </summary>
+      <dl className="mt-2 space-y-1 border-l border-white/15 pl-3 text-xs">
+        {answers.map(([key, entry]) => (
+          <div key={key} className="min-w-0">
+            <dt className="text-[10px] uppercase tracking-[0.12em] text-white/40">
+              {entry.label}
+            </dt>
+            <dd className="min-w-0 break-words text-white/80">
+              {answerText(key, entry)}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </details>
   );
 }

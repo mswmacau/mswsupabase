@@ -25,6 +25,7 @@ import {
   ArrowRight,
   ChevronDown,
   ChevronUp,
+  FileText,
   Loader2,
   Pencil,
   Plus,
@@ -962,6 +963,16 @@ function EventRow({
 
       {/* 手機：按鈕列另起一列（w-full），唔會再擠壓上面嘅文字欄 */}
       <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto">
+        {/* 入口③（Wave 4A）：HYROX 系列場次的報名表單編輯器快捷入口
+            （不分上下架狀態都給，已下架場次也能改文案後再上架） */}
+        {ev.series === "hyrox" && (
+          <Link
+            href={`/admin/hyrox/${ev.id}/form`}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-cobalt/50 bg-cobalt/15 px-3 py-1.5 text-xs font-semibold text-blue-200 transition hover:bg-cobalt/25 md:min-h-0"
+          >
+            <FileText size={14} /> 編輯報名表
+          </Link>
+        )}
         {ev.status !== "archived" && (
           <>
             <button

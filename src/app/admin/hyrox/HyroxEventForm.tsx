@@ -20,8 +20,9 @@
  */
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Loader2, Save } from "lucide-react";
+import { AlertTriangle, FileText, Loader2, Save } from "lucide-react";
 import { AdminModal, Field, AdminError } from "@/components/admin/ui";
 import { AssetUploader } from "@/components/AssetUploader";
 import { EventPhotoManager } from "@/components/hyrox/EventPhotoManager";
@@ -206,6 +207,18 @@ export function HyroxEventForm({
     >
       <div className="space-y-4">
         {error && <AdminError message={error} />}
+
+        {/* 入口②（Wave 4A）：這個彈窗只管場次基本資料，表單題目／價格方案／文案
+            在另一個專用編輯器；已存在的場次才給這顆入口（新增時還沒有 id）。 */}
+        {isEdit && event?.id && (
+          <Link
+            href={`/admin/hyrox/${event.id}/form`}
+            className="btn-base btn-ghost flex min-h-11 w-full items-center justify-center gap-2 px-3 py-2 text-sm"
+          >
+            <FileText size={15} />
+            前往編輯報名表單、價格方案與文案 →
+          </Link>
+        )}
 
         <Field label="場次標題" htmlFor="hx-title" error={fieldErrors.title}>
           <input
