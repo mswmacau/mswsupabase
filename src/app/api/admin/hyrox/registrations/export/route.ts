@@ -199,18 +199,19 @@ function optionLabels(field: HyroxFormField | undefined): Map<string, string> | 
   }
   const map = new Map<string, string>();
   for (const option of field.options ?? []) {
-    if (typeof option.value === "string" && typeof option.label === "string") {
-      map.set(option.value, option.label);
-    }
+    if (typeof option.value !== "string" || typeof option.label !== "string") continue;
+    // 空 value 或空白 label（後台未填完）不登錄 → 輸出時自然保留原值，不會出現空格儲存格
+    if (option.value === "" || option.label.trim() === "") continue;
+    map.set(option.value, option.label);
   }
   return map.size > 0 ? map : null;
 }
 
-/** 單一 value → 顯示文字；映射不到（或 label 是空字串）就保留原值 */
+/** 單一 value → 顯示文字；映射不到（或 label 只有空白）就保留原值 */
 function mapOptionValue(value: string, labels: Map<string, string> | null): string {
   if (!labels) return value;
   const hit = labels.get(value);
-  return hit !== undefined && hit !== "" ? hit : value;
+  return hit !== undefined && hit.trim() !== "" ? hit : value;
 }
 
 /**
