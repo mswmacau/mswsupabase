@@ -244,22 +244,30 @@ function mopText(cents: number): string {
  * 舊版單價場次沒有方案 → 卡片只顯示原有「自填金額」。
  * 有方案時把 selected_tier_label（「聖誕全套組（澳門幣 80 元）」）拆成
  * 名稱 + 金額，避免把整串括號文案塞進徽章。
+ *
+ * 從**最後一個**左括號往右切：方案名稱本身可能含括號（例如「聖誕（限定）全套」），
+ * 從第一個「（」切會把名稱鋸斷、甚至把「（2）」誤讀成金額。
  */
 function splitTierLabel(raw: string): { name: string; amountCents: number | null } {
   const text = raw.trim();
   if (text === "") return { name: "", amountCents: null };
-  if (/[（(]\s*免費\s*[）)]\s*$/u.test(text)) {
-    return { name: text.replace(/[（(]\s*免費\s*[）)]\s*$/u, "").trim(), amountCents: 0 };
-  }
-  const m = text.match(
-    /^(.*?)\s*[（(]\s*(?:澳門幣|MOP)?\s*([\d]+(?:\.\d+)?)\s*元?\s*[）)]\s*$/iu
+
+  const openIdx = Math.max(text.lastIndexOf("（"), text.lastIndexOf("("));
+  if (openIdx < 0) return { name: text, amountCents: null };
+
+  const head = text.slice(0, openIdx).trim();
+  const tail = text.slice(openIdx).trim(); // 含左括號
+  const name = head === "" ? text : head;
+
+  // feeLabel 對 0 元回「免費」→「免費體驗（免費）」
+  if (/^[（(]\s*免費\s*[）)]$/u.test(tail)) return { name, amountCents: 0 };
+
+  const m = tail.match(
+    /^[（(]\s*(?:澳門幣|MOP)?\s*([\d]+(?:\.\d+)?)\s*元?\s*[）)]$/iu
   );
-  if (m) {
-    return {
-      name: m[1].trim(),
-      amountCents: Math.round(Number(m[2]) * 100),
-    };
-  }
+  if (m) return { name, amountCents: Math.round(Number(m[1]) * 100) };
+
+  // 拆不開（名稱自帶括號）→ 整串當名稱，金額交給 tier_summary
   return { name: text, amountCents: null };
 }
 
@@ -686,7 +694,12 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
               </span>
               <span className="min-w-0 break-words">
                 {t.label}
-                {t.priceCents !== null ? ` MOP ${mopText(t.priceCents)}` : ""}：
+                {t.priceCents === null
+                  ? ""
+                  : t.priceCents === 0
+                    ? " 免費"
+                    : ` MOP ${mopText(t.priceCents)}`}
+                ：
                 <span className="font-semibold text-white"> {t.count} 人</span>
               </span>
             </span>
@@ -1048,14 +1061,17 @@ function ReviewCard({
               <span className="slab border border-cobalt/50 bg-cobalt/15 px-2 py-0.5 font-bold text-blue-200">
                 {tier.label}
               </span>
-              {tier.amountCents !== null && (
-                <span className="text-white/75">
-                  應付{" "}
-                  <span className="font-semibold text-white">
-                    MOP {mopText(tier.amountCents)}
+              {tier.amountCents !== null &&
+                (tier.amountCents === 0 ? (
+                  <span className="text-white/75">免費</span>
+                ) : (
+                  <span className="text-white/75">
+                    應付{" "}
+                    <span className="font-semibold text-white">
+                      MOP {mopText(tier.amountCents)}
+                    </span>
                   </span>
-                </span>
-              )}
+                ))}
             </div>
           )}
 
