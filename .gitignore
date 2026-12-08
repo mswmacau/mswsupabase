@@ -52,3 +52,10 @@ next-env.d.ts
 /_incoming/
 *.log
 /supabase/.temp/
+
+# 建置前備份目錄（改名避開 .next 鎖時產生；不進版控）
+/.next-prebuild-*/
+/.next-sandbox-*/
+
+# WorkBuddy 工作階段記憶（本機工具產物）
+/.workbuddy/
