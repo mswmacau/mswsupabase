@@ -43,13 +43,30 @@ import {
   readJson,
 } from "@/lib/api";
 import { HYROX_SERIES, hyroxErr } from "@/app/api/hyrox/_shared/contract";
+import {
+  validateRegistrationConfig,
+  type HyroxRegistrationConfig,
+} from "@/lib/hyrox-form-config";
 import type { EventStatus, HyroxEvent, HyroxEventWithCounts } from "@/lib/types";
 
-/** 後台列表要抓的欄位（與 GET 契約一致） */
-const EVENT_COLUMNS =
+/** 後台列表要抓的欄位（與 GET 契約一致；不含 migration 才有的 registration_config） */
+const EVENT_BASE_COLUMNS =
   "id,title,subtitle,body,event_date,end_date,start_time,end_time,location," +
   "capacity,fee_cents,payment_qr_path,payment_phone,payment_note,status," +
   "sort_order,cover_path,series,created_by,created_at,updated_at";
+
+/**
+ * registration_config 由 migration-20261208-hyrox-form-builder.sql 新增
+ * （報名流程文案／多方案收費／自訂題目）。
+ *
+ * PostgREST 只要 select 碰到不存在的欄位就整支 400（42703），所以一律：
+ *   ① 先試含該欄的 EVENT_COLUMNS
+ *   ② 命中「欄位不存在」→ 退回 EVENT_BASE_COLUMNS 重試一次
+ * 未貼 migration 時後台照舊可新增／編輯場次（只是讀不到表單設定），
+ * 這條路徑也是 Wave 3 的降級硬要求。
+ */
+const CONFIG_COLUMN = "registration_config";
+const EVENT_COLUMNS = `${EVENT_BASE_COLUMNS},${CONFIG_COLUMN}`;
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 /** cover_path 的 DB check（schema-r6.sql events.cover_path） */
@@ -245,6 +262,81 @@ function parseEventFields(
 }
 
 /**
+ * 「欄位不存在」（migration 未跑）：42703 / PGRST204，或訊息講明找不到某欄。
+ * 與 admin/hyrox/registrations、…/export 兩支端點同款判斷。
+ */
+function isMissingColumn(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const code = "code" in error ? String((error as { code?: unknown }).code ?? "") : "";
+  if (code === "42703" || code === "PGRST204") return true;
+  const message =
+    "message" in error ? String((error as { message?: unknown }).message ?? "") : "";
+  return /column .* does not exist|could not find the .*column/i.test(message);
+}
+
+type EventSelectResult = { data: unknown; error: unknown };
+
+/**
+ * 執行一次 events 查詢；若因 registration_config 缺欄失敗，
+ * 改用不含該欄的欄位清單重試（同條件、同排序，只換 select 清單）。
+ * 其他錯誤原樣回傳，由呼叫端轉成 500。
+ */
+async function selectEventColumns(
+  run: (cols: string) => PromiseLike<EventSelectResult>
+): Promise<EventSelectResult> {
+  const first = await run(EVENT_COLUMNS);
+  if (first.error && isMissingColumn(first.error)) return run(EVENT_BASE_COLUMNS);
+  return first;
+}
+
+/**
+ * 解析 body.registration_config（後台表單設定）。
+ *
+ * · 沒帶這個鍵 → provided:false（update 時不動現有設定）
+ * · 明確帶 null → 寫入 null（= 還原系統預設三步＋預設三題）
+ * · 其餘一律交給 validateRegistrationConfig() 驗證；失敗時把可讀的中文訊息
+ *   集中寫進 fields.registration_config（欄位級錯誤，前端可直接顯示在表單上）。
+ *
+ * 刻意只回 { provided, value } 而不 throw：呼叫端決定要不要 jsonValidation。
+ */
+function parseRegistrationConfigField(
+  body: Record<string, unknown>,
+  fields: Record<string, string>
+): { provided: boolean; value: HyroxRegistrationConfig | null } {
+  if (!Object.prototype.hasOwnProperty.call(body, "registration_config")) {
+    return { provided: false, value: null };
+  }
+  const raw = body.registration_config;
+  if (raw === null || raw === undefined) return { provided: true, value: null };
+
+  const result = validateRegistrationConfig(raw);
+  if (!result.ok) {
+    // 最多列 8 條（其餘收尾成「…等 N 項」），避免一次幾十條把訊息撐爆
+    const shown = result.errors.slice(0, 8);
+    const more = result.errors.length - shown.length;
+    fields.registration_config =
+      shown.join(" ") + (more > 0 ? ` …等共 ${result.errors.length} 項。` : "");
+    return { provided: true, value: null };
+  }
+  return { provided: true, value: result.config };
+}
+
+/**
+ * 啟用方案中的最低金額（分）；沒有啟用方案回 null。
+ *
+ * 用途：events.fee_cents 是「這個場次最少要付多少」的單一數字（列表卡片、
+ * 舊版前端、DB trigger 的備援都比對它）。一旦設了多方案，就把 fee_cents
+ * 同步成最低價，讓沒讀 registration_config 的地方也顯示正確的「起價」。
+ */
+function minEnabledPriceCents(config: HyroxRegistrationConfig): number | null {
+  const prices = config.pricing_options
+    .filter((o) => o.enabled && Number.isFinite(o.price_cents))
+    .map((o) => Math.trunc(o.price_cents))
+    .filter((n) => n >= 0);
+  return prices.length === 0 ? null : Math.min(...prices);
+}
+
+/**
  * DB 錯誤 → 可讀的 400／500。
  * 23502（not null 違反）目前只會來自 event_date：線上 events.event_date 仍是
  * `date not null`，後台若真的存空日期，這裡回可讀的 400 而不是 500。
@@ -310,6 +402,9 @@ function revalidateHyrox() {
   for (const p of ["/", "/events", "/hyrox", "/admin/hyrox", "/admin/events"]) {
     revalidatePath(p);
   }
+  // 報名頁與場次詳情頁都會顯示「收費方案／表單題目」，改了設定必須跟著失效
+  revalidatePath("/hyrox/register");
+  revalidatePath("/hyrox/[id]", "page");
   revalidatePath("/training/[date]", "page");
 }
 
@@ -325,13 +420,15 @@ export async function GET() {
     // 一頁上限 200：契約沒有分頁參數，超量時明確告知（不靜默截斷）
     const PAGE_LIMIT = 200;
 
-    const { data, error } = await supabase
-      .from("events")
-      .select(EVENT_COLUMNS)
-      .eq("series", HYROX_SERIES)
-      .order("event_date", { ascending: false, nullsFirst: false })
-      .order("sort_order", { ascending: false })
-      .limit(PAGE_LIMIT);
+    const { data, error } = await selectEventColumns((cols) =>
+      supabase
+        .from("events")
+        .select(cols)
+        .eq("series", HYROX_SERIES)
+        .order("event_date", { ascending: false, nullsFirst: false })
+        .order("sort_order", { ascending: false })
+        .limit(PAGE_LIMIT)
+    );
 
     if (error) return jsonInternal("GET /api/admin/hyrox/events", error);
 
@@ -373,6 +470,28 @@ export async function POST(request: Request) {
     const fields: Record<string, string> = {};
     const patch = parseEventFields(body, fields, { partial: action === "update" });
 
+    /*
+     * 報名表單設定（多方案收費＋自訂題目）。
+     * 驗證不通過時 fields.registration_config 已經有可讀訊息，下面兩個分支
+     * （create 的 `if (fields)` / update 的 `if (fields)`）會一起回 400，
+     * 所以驗證失敗時不動 patch，避免半套資料寫進 DB。
+     */
+    const configField = parseRegistrationConfigField(body, fields);
+    if (configField.provided && !fields.registration_config) {
+      if (configField.value) {
+        patch.registration_config = configField.value;
+
+        // 有啟用方案 → fee_cents 一律由伺服器同步成「最低啟用方案金額」。
+        // 不信任 body.fee_cents：舊版前端只會送單一價格，容易與方案清單不一致
+        // （例如方案 50/60/80 卻留著 fee_cents=5000 的舊值）。
+        const minFee = minEnabledPriceCents(configField.value);
+        if (minFee !== null) patch.fee_cents = minFee;
+      } else {
+        // 明確送 null = 還原系統預設（單一 price 場次）
+        patch.registration_config = null;
+      }
+    }
+
     if (action === "create") {
       if (Object.keys(fields).length > 0) return jsonValidation(fields);
 
@@ -393,11 +512,9 @@ export async function POST(request: Request) {
         created_by: actorId,
       };
 
-      const { data, error } = await supabase
-        .from("events")
-        .insert(insertPayload)
-        .select(EVENT_COLUMNS)
-        .single();
+      const { data, error } = await selectEventColumns((cols) =>
+        supabase.from("events").insert(insertPayload).select(cols).single()
+      );
 
       if (error) return handleWriteError("POST /api/admin/hyrox/events insert", error);
 
@@ -459,23 +576,18 @@ export async function POST(request: Request) {
 
     if (Object.keys(patch).length === 0) {
       // 沒有可寫入的欄位：回目前內容，避免無意義的 update
-      const { data } = await supabase
-        .from("events")
-        .select(EVENT_COLUMNS)
-        .eq("id", id)
-        .single();
+      const { data } = await selectEventColumns((cols) =>
+        supabase.from("events").select(cols).eq("id", id).single()
+      );
       return jsonOk({
         event: data as unknown as HyroxEvent,
         message: "沒有需要更新的欄位。",
       });
     }
 
-    const { data, error } = await supabase
-      .from("events")
-      .update(patch)
-      .eq("id", id)
-      .select(EVENT_COLUMNS)
-      .single();
+    const { data, error } = await selectEventColumns((cols) =>
+      supabase.from("events").update(patch).eq("id", id).select(cols).single()
+    );
 
     if (error) return handleWriteError("POST /api/admin/hyrox/events update", error);
 

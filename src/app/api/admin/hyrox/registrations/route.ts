@@ -1,21 +1,31 @@
 /**
  * GET /api/admin/hyrox/registrations?event_id=<uuid> — 某場 HYROX 的報名名單（管理員限定）
  *
- * 回傳：{ ok:true, event:{id,title}, registrations:[{
- *   registration_id, display_name, full_name, gender, phone, id_last4,
- *   group_pref, weekly_freq, longest_run, payment_status, admin_note,
- *   created_at, proof_url }] }
+ * 回傳：{ ok:true,
+ *   event:{id,title,registration_config},       // 場次目前最新題目／方案清單
+ *   registrations:[{
+ *     registration_id, display_name, full_name, gender, phone, id_last4,
+ *     group_pref, weekly_freq, longest_run,
+ *     selected_tier_id, selected_tier_label, custom_answers,
+ *     payment_status, payment_amount_cents, admin_note, created_at, proof_url }],
+ *   tier_summary:[{ tier_id,label,price_cents,enabled,registrations_count,confirmed_count }] }
  *
  * 契約要點：
  *   · proof_url 用 signed URL（1 小時），因為付款截圖放在私有桶 run-screenshots。
  *   · 只列 status='registered' 的列（會員取消報名是 DELETE 該列，理論上不會有
  *     cancelled，但仍以 status 過濾，避免日後軟取消把名單弄亂）。
  *   · event_id 必須是 HYROX 場次；一般活動的報名名單請走別的端點。
+ *   · event.registration_config 是**已合併預設值**的完整設定（resolveRegistrationConfig），
+ *     所以舊場次／migration 未貼時後台仍拿得到預設三題與空方案清單，不必自行補洞。
  *
  * 安全：
- *   · 全部經 authorizeAdmin()：未設定 400 / 未登入 401 / 非管理員 403。
+ *   · 全部經 authorizeModule('events', { write:false })：未設定 400 / 未登入 401 / 非管理員 403。
  *   · event_id 先驗 uuid，不讓 Postgres 22P02 變 500。
  *   · 個資（姓名／電話／證件後四位）只在這裡回給已授權管理員；server log 不印。
+ *
+ * 降級：selected_tier_id / selected_tier_label / custom_answers（migration-20261208）、
+ * attended_at（migration-event-attendance）都用「先探測再選欄」處理，
+ * migration 未貼時退回舊欄位清單，名單照常列出，不是 500。
  *
  * Owner：白客（backend-engineer）
  */
@@ -26,6 +36,11 @@ import {
   PROOF_BUCKET,
   PROOF_URL_TTL,
 } from "@/app/api/hyrox/_shared/contract";
+import {
+  resolveRegistrationConfig,
+  type HyroxRegistrationConfig,
+  type HyroxStoredAnswersMap,
+} from "@/lib/hyrox-form-config";
 import type { HyroxAdminRegistrationRow, PaymentStatus } from "@/lib/types";
 
 const NOT_FOUND_MSG = "找不到這筆 HYROX 場次。";
@@ -43,6 +58,11 @@ type RawRow = {
   admin_note: string | null;
   /** 出席點名（migration-event-attendance.sql）；未跑該 migration 時查不到此欄 */
   attended_at?: string | null;
+  /** 所選收費方案快照（migration-20261208-hyrox-form-builder.sql） */
+  selected_tier_id?: string | null;
+  selected_tier_label?: string | null;
+  /** 自訂問卷答案快照；migration 未貼或舊報名紀錄時為 undefined */
+  custom_answers?: HyroxStoredAnswersMap | null;
   profile: {
     display_name: string | null;
     full_name: string | null;
@@ -53,15 +73,29 @@ type RawRow = {
 };
 
 /**
- * 回傳列的型別：既有的 HyroxAdminRegistrationRow 再補 attended_at。
+ * 回傳列的型別：既有的 HyroxAdminRegistrationRow 再補 attended_at 與方案／問卷欄位。
  *
  * 為什麼不直接改 src/lib/types.ts 的介面：那支是共用檔（前端型別也在用），
- * 本輪只動本檔；這裡用交集型別達到同樣效果，回應多了 attended_at 但既有
- * 欄位一個都沒少，前端加欄位即可讀。
+ * 本輪只動本檔；這裡用交集型別達到同樣效果，回應多了欄位但既有欄位一個都沒少。
  */
 type RegistrationWithAttendance = HyroxAdminRegistrationRow & {
   /** 已點名的時間（ISO）；null = 未點名。migration 未跑時一律 null */
   attended_at: string | null;
+  /** 所選方案 ID／名稱快照；無方案場次或 migration 未跑時為 null */
+  selected_tier_id: string | null;
+  selected_tier_label: string | null;
+  /** 自訂問卷答案快照；migration 未跑或舊紀錄時為 null */
+  custom_answers: HyroxStoredAnswersMap | null;
+};
+
+/** 每個方案的報名人數／已確認人數（後台方案統計列用） */
+type TierSummaryRow = {
+  tier_id: string;
+  label: string;
+  price_cents: number;
+  enabled: boolean;
+  registrations_count: number;
+  confirmed_count: number;
 };
 
 const BASE_COLUMNS =
@@ -71,12 +105,14 @@ const BASE_COLUMNS =
   "display_name,full_name,gender,phone,id_last4)";
 
 /** 出席點名欄位（migration-event-attendance.sql §1） */
-const COLUMNS_WITH_ATTENDANCE = `${BASE_COLUMNS},attended_at`;
+const ATTENDANCE_COLUMN = "attended_at";
+/** 多方案／自訂問卷三欄（migration-20261208-hyrox-form-builder.sql §2） */
+const TIER_COLUMNS = "selected_tier_id,selected_tier_label,custom_answers";
 
 /**
  * 欄位不存在（migration 未跑）：42703 / PGRST204。
- * 命中時退回不含 attended_at 的查詢，attended_at 一律回 null，
- * **不是** 500（降級硬要求）。判斷與名單匯出端點同款。
+ * 命中時退回不含該欄的查詢（該欄一律回 null），**不是** 500（降級硬要求）。
+ * 判斷與名單匯出端點同款。
  */
 function isMissingColumn(error: unknown): boolean {
   if (typeof error !== "object" || error === null) return false;
@@ -86,6 +122,14 @@ function isMissingColumn(error: unknown): boolean {
     "message" in error ? String((error as { message?: unknown }).message ?? "") : "";
   return /column .* does not exist|could not find the .*column/i.test(message);
 }
+
+/** 場次列（本檔只用到這三欄；registration_config 為 migration 才有） */
+type EventRow = {
+  id: string;
+  title: string;
+  series: string | null;
+  registration_config?: unknown;
+};
 
 export async function GET(request: Request) {
   try {
@@ -98,16 +142,66 @@ export async function GET(request: Request) {
     if (!isUuid(eventId)) return jsonValidation({ event_id: "編號格式錯誤。" });
 
     // 先確認場次存在且屬於 HYROX（避免用一般活動的 id 撈到別的模組的報名）
-    const { data: event, error: eventErr } = await supabase
-      .from("events")
-      .select("id, title, series")
-      .eq("id", eventId)
-      .maybeSingle();
+    // registration_config 缺欄（migration 未貼）→ 退回不含該欄的查詢
+    const readEvent = async (
+      cols: string
+    ): Promise<{ row: EventRow | null; error: unknown }> => {
+      const { data, error } = await supabase
+        .from("events")
+        .select(cols)
+        .eq("id", eventId)
+        .maybeSingle();
+      return { row: (data as unknown as EventRow | null) ?? null, error };
+    };
+
+    let { row: event, error: eventErr } = await readEvent(
+      "id, title, series, registration_config"
+    );
+    if (eventErr && isMissingColumn(eventErr)) {
+      const fallback = await readEvent("id, title, series");
+      event = fallback.row;
+      eventErr = fallback.error;
+    }
 
     if (eventErr) return jsonInternal("GET /api/admin/hyrox/registrations read event", eventErr);
-    if (!event || (event as { series: string | null }).series !== HYROX_SERIES) {
+    if (!event || event.series !== HYROX_SERIES) {
       return jsonNotFound(NOT_FOUND_MSG);
     }
+
+    // 後台要看到「最新題目＋方案清單」：一律回已合併預設值的完整設定
+    const config: HyroxRegistrationConfig = resolveRegistrationConfig(
+      event.registration_config
+    );
+
+    /**
+     * 探測新欄位是否存在（migration 未貼 → 42703/PGRST204 → 不選它）。
+     * 用呼叫端自己的 client 探測，和 src/lib/queries.ts 的 hasColumnForServer 同一招，
+     * 只是這裡的名單頁不像會員頁需要跨請求快取，直接每請求問一次即可。
+     */
+    const columnExists = async (column: string): Promise<boolean> => {
+      try {
+        const { error } = await supabase
+          .from("event_registrations")
+          .select(column)
+          .limit(0);
+        if (!error) return true;
+        if (!isMissingColumn(error)) {
+          console.warn(
+            `[admin/hyrox] 探測 event_registrations.${column} 失敗（當作不存在）：`,
+            (error as { message?: unknown }).message
+          );
+        }
+        return false;
+      } catch (err) {
+        console.warn(`[admin/hyrox] 探測 event_registrations.${column} 例外：`, err);
+        return false;
+      }
+    };
+
+    const [hasTierColumns, hasAttendance] = await Promise.all([
+      columnExists("selected_tier_id"),
+      columnExists(ATTENDANCE_COLUMN),
+    ]);
 
     /**
      * event_registrations 有兩條 FK 指向 profiles（user_id / reviewed_by），
@@ -116,6 +210,11 @@ export async function GET(request: Request) {
     // 一頁上限 500：契約沒有分頁參數，超量時明確告知（不靜默截斷，
     // 免得管理員以為名單只有 500 人）
     const PAGE_LIMIT = 500;
+
+    const buildColumns = (withTier: boolean, withAttendanceCol: boolean) =>
+      BASE_COLUMNS +
+      (withTier ? `,${TIER_COLUMNS}` : "") +
+      (withAttendanceCol ? `,${ATTENDANCE_COLUMN}` : "");
 
     const queryRows = (cols: string) =>
       supabase
@@ -126,9 +225,9 @@ export async function GET(request: Request) {
         .order("created_at", { ascending: true })
         .limit(PAGE_LIMIT);
 
-    // 先試含出席欄的查詢；欄位不存在（migration 未跑）就退回不含該欄的版本。
-    // 兩次查詢的條件完全相同，只是 select 清單不同。
-    let result = await queryRows(COLUMNS_WITH_ATTENDANCE);
+    // 先試完整欄位；若仍因缺欄失敗（探測與查詢之間站主剛跑 migration 等邊界情況）
+    // 就退回只有既有欄位的版本，名單本身照常回。
+    let result = await queryRows(buildColumns(hasTierColumns, hasAttendance));
     if (result.error && isMissingColumn(result.error)) {
       result = await queryRows(BASE_COLUMNS);
     }
@@ -171,18 +270,55 @@ export async function GET(request: Request) {
       group_pref: r.group_pref,
       weekly_freq: r.weekly_freq,
       longest_run: r.longest_run,
+      // 新三欄：migration 未跑時鍵不存在 → 一律回 null（不是 undefined、不是省略）
+      selected_tier_id: r.selected_tier_id ?? null,
+      selected_tier_label: r.selected_tier_label ?? null,
+      custom_answers: r.custom_answers ?? null,
       payment_status: r.payment_status,
       payment_amount_cents: r.payment_amount_cents,
       admin_note: r.admin_note,
       created_at: r.created_at,
       proof_url: r.payment_proof_path ? (urlMap.get(r.payment_proof_path) ?? null) : null,
-      // 未跑 migration 時這個鍵不存在 → 一律回 null（不是 undefined、不是省略）
+      // 未跑 migration 時這個鍵不存在 → 一律回 null
       attended_at: r.attended_at ?? null,
     }));
 
+    /*
+     * 方案統計：依 selected_tier_id 分組。
+     * 名單只含 status='registered'，所以 registrations_count 就是「已報名人數」；
+     * confirmed_count 再篩 payment_status='confirmed'（已確認付款）。
+     * 停用的方案也列出來（enabled:false），讓後台看得出「這個方案還有人選但已停用」。
+     */
+    const buckets = new Map<string, { total: number; confirmed: number }>();
+    for (const r of rows) {
+      const key = r.selected_tier_id ?? "";
+      const cur = buckets.get(key) ?? { total: 0, confirmed: 0 };
+      cur.total += 1;
+      if (r.payment_status === "confirmed") cur.confirmed += 1;
+      buckets.set(key, cur);
+    }
+
+    const tier_summary: TierSummaryRow[] = config.pricing_options.map((o) => {
+      const hit = buckets.get(o.id);
+      return {
+        tier_id: o.id,
+        label: o.label,
+        price_cents: o.price_cents,
+        enabled: o.enabled,
+        registrations_count: hit?.total ?? 0,
+        confirmed_count: hit?.confirmed ?? 0,
+      };
+    });
+
     return jsonOk({
-      event: { id: (event as { id: string }).id, title: (event as { title: string }).title },
+      event: {
+        id: event.id,
+        title: event.title,
+        /** 已合併預設值的完整設定：題目清單、方案清單、各步驟文案 */
+        registration_config: config,
+      },
       registrations,
+      tier_summary,
       /** true = 已達 500 筆上限，名單可能未列完（契約外加欄位） */
       truncated: rows.length >= PAGE_LIMIT,
     });
