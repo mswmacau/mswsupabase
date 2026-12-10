@@ -11,7 +11,8 @@
  */
 
 import { useMemo } from "react";
-import { AlertCircle, CalendarPlus, Pencil, RotateCw, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { AlertCircle, CalendarPlus, Pencil, RotateCw, Trash2, Users } from "lucide-react";
 import type { ScheduleSession, SessionStatus } from "./api";
 import { colorBarClass, dateGroupLabel, timeRange } from "./format";
 
@@ -43,10 +44,13 @@ function groupByDate(sessions: ScheduleSession[]) {
 
 function SessionRow({
   session,
+  rosterMonth,
   onEdit,
   onDelete,
 }: {
   session: ScheduleSession;
+  /** 目前月份（YYYY-MM），用來組「報名名單」連結 */
+  rosterMonth: string;
   onEdit: (session: ScheduleSession) => void;
   onDelete: (session: ScheduleSession) => void;
 }) {
@@ -115,6 +119,21 @@ function SessionRow({
 
         {/* 手機：兩顆並排的 44px 觸控目標；≥768px 還原原本的 28px 小按鈕 */}
         <div className="ml-auto flex shrink-0 basis-full items-center justify-end gap-2 sm:basis-auto sm:justify-start md:gap-1">
+          {/*
+            2026-12-11：站主回報「確認後名單消失、看不到報名人數」。
+            每一場都給一個明確入口，直接看該場全部報名（含已確認）。
+          */}
+          <Link
+            href={`/admin/schedule/roster?month=${rosterMonth}&session=${session.id}`}
+            aria-label={`查看 ${dateGroupLabel(session.session_date)} ${timeRange(
+              session.start_time,
+              session.end_time
+            )} 的 ${name} 報名名單`}
+            className="inline-flex min-h-11 items-center gap-1 rounded-lg px-3 text-sm font-semibold text-blue-200/90 transition hover:bg-white/10 hover:text-blue-100 md:min-h-0 md:px-2.5 md:py-1.5 md:text-xs"
+          >
+            <Users size={13} />
+            報名名單
+          </Link>
           <button
             type="button"
             onClick={() => onEdit(session)}
@@ -168,6 +187,7 @@ function SkeletonRows() {
 
 export function SessionList({
   sessions,
+  rosterMonth,
   loading,
   slow,
   error,
@@ -177,6 +197,8 @@ export function SessionList({
   onDelete,
 }: {
   sessions: ScheduleSession[] | null;
+  /** 目前月份（YYYY-MM），傳給每一列組報名名單連結 */
+  rosterMonth: string;
   loading: boolean;
   slow: boolean;
   error: string | null;
@@ -263,6 +285,7 @@ export function SessionList({
               <SessionRow
                 key={session.id}
                 session={session}
+                rosterMonth={rosterMonth}
                 onEdit={onEdit}
                 onDelete={onDelete}
               />

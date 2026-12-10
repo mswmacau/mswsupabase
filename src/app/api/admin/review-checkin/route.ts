@@ -156,6 +156,13 @@ export async function POST(request: Request) {
 
     revalidatePath("/admin/checkins");
     revalidatePath("/admin");
+    /*
+     * 2026-12-11：確認後紀錄會從待確認清單消失，改由「班表 → 報名名單」
+     * （/admin/schedule/roster）保留三種狀態。審核完要讓那一頁與月班表的
+     * 快取一起失效，否則站主按完確認過去看還是舊數字。
+     */
+    revalidatePath("/admin/schedule/roster");
+    revalidatePath("/admin/schedule");
 
     return jsonOk();
   } catch (err) {

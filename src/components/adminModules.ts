@@ -77,6 +77,10 @@ export const FULL_ACCESS: AdminAccess = {
 export const PATH_MODULE: Record<string, AdminModule> = {
   "/admin/analytics": "analytics",
   "/admin/schedule": "schedule",
+  // 班表報名名單（2026-12-11）：與班表同一個模組。
+  // 側欄沒有這個項目（由 /admin/schedule 每列與待審核頁進入），
+  // 列在這裡是為了讓「路徑→模組」的對照保持完整。
+  "/admin/schedule/roster": "schedule",
   "/admin/events": "events",
   // 賽事名單（HYROX 成績提交的下拉來源）與 HYROX 同一模組：
   // 兩者都是「活動」的子集，另開模組會多一個站主永遠不會單獨設定的權限格。

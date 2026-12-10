@@ -505,6 +505,7 @@ export function ScheduleManager({
 
       <SessionList
         sessions={sessions}
+        rosterMonth={monthKey}
         loading={sessionsLoading}
         slow={slowLoading}
         error={sessionsError?.message ?? null}
