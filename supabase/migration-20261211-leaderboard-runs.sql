@@ -40,7 +40,8 @@ left join (
    where status = 'approved'
    group by user_id
 ) r on r.user_id = p.id
-where p.role = 'member';
+where p.role = 'member'
+  and coalesce(p.is_test, false) = false;
 
 comment on view public.public_leaderboard is
   '對外累積總榜：只含 role=member。public_code = substr(md5(profiles.id::text),1,8)，'
@@ -63,7 +64,8 @@ select
   p.points
 from public.monthly_running_stats s
 join public.profiles p on p.id = s.user_id
-where p.role = 'member';
+where p.role = 'member'
+  and coalesce(p.is_test, false) = false;
 
 comment on view public.monthly_leaderboard is
   '對外月度里程榜：只含 role=member。public_code 與 public_leaderboard 同一個算法，'

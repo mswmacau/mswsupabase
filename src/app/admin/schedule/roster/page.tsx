@@ -341,7 +341,7 @@ export default async function ScheduleRosterPage({
                       <td className="px-4 py-2.5 text-white/55">
                         {s.coach_name?.trim() || "—"}
                       </td>
-                      <td className="px-4 py-2.5 text-white/55">{s.capacity}</td>
+                      <td className="px-4 py-2.5 text-white/55">{s.capacity > 0 ? s.capacity : "未定"}</td>
                       <td className="px-4 py-2.5">
                         <Num n={s.pending} tone="amber" />
                       </td>
@@ -349,7 +349,7 @@ export default async function ScheduleRosterPage({
                         <Num n={s.approved} tone="emerald" />
                       </td>
                       <td className="px-4 py-2.5 text-white/55">
-                        {s.remaining === null ? "不限" : s.remaining}
+                        {s.remaining === null ? "—" : s.remaining}
                       </td>
                       <td className="px-4 py-2.5">
                         <Link
@@ -394,12 +394,12 @@ export default async function ScheduleRosterPage({
                   </div>
                   <p className="mt-0.5 text-xs text-white/60">
                     {sessionName({ title: s.title, class_name: s.class_name })} · 名額{" "}
-                    {s.capacity}
+                    {s.capacity > 0 ? s.capacity : "未定"}
                   </p>
                   <p className="mt-1 text-xs text-white/50">
                     待確認 <span className="text-amber-200">{s.pending}</span> · 已確認{" "}
                     <span className="text-emerald-200">{s.approved}</span> · 剩餘{" "}
-                    {s.remaining === null ? "不限" : s.remaining}
+                    {s.remaining === null ? "—" : s.remaining}
                   </p>
                 </li>
               );

@@ -25,6 +25,31 @@
 -- =============================================================
 
 -- -------------------------------------------------------------
+-- §0 前置檢查（fail-fast）
+--
+-- plpgsql 函式本體在建立時不驗證欄位，缺欄位會在「第一次有人報名」時
+-- 才爆 42703，等於把錯誤延後到上線後。這裡先檢查，缺就立刻擋下。
+-- -------------------------------------------------------------
+do $$
+begin
+  if not exists (
+    select 1 from information_schema.columns
+     where table_schema = 'public' and table_name = 'events'
+       and column_name = 'registration_config'
+  ) then
+    raise exception '缺少 events.registration_config。請先執行 supabase/migration-20261208-hyrox-form-builder.sql';
+  end if;
+
+  if not exists (
+    select 1 from information_schema.columns
+     where table_schema = 'public' and table_name = 'event_registrations'
+       and column_name = 'payment_amount_cents'
+  ) then
+    raise exception '缺少 event_registrations.payment_amount_cents。請先執行 supabase/migration-paid-events-1.sql';
+  end if;
+end $$;
+
+-- -------------------------------------------------------------
 -- §1 計數函式（唯讀）
 -- -------------------------------------------------------------
 
@@ -103,6 +128,10 @@ begin
     return new;                       -- 名額不限
   end if;
 
+  -- 同一場活動的報名序列化，避免兩人同時送出時都讀到「還有一位」
+  -- （單純 count 後 insert 在高併發下會超賣；本鎖在交易結束自動釋放）
+  perform pg_advisory_xact_lock(hashtext(new.event_id::text));
+
   -- 排除自己那一列：重送／冪等寫入不應把自己算成第二位
   select count(*)::integer into v_taken
     from public.event_registrations r
@@ -137,10 +166,11 @@ security definer
 set search_path = public
 as $$
 declare
-  v_status text;
-  v_date   date;
-  v_start  time;
-  v_now    timestamp := (now() at time zone 'Asia/Macau');
+  v_status  text;
+  v_date    date;
+  v_start   text;   -- events.start_time 是 text（00:00~20 字元），不是 time
+  v_hhmm    text;
+  v_now     timestamp := (now() at time zone 'Asia/Macau');
 begin
   if public.is_admin() then
     return new;
@@ -160,7 +190,12 @@ begin
     if v_date < v_now::date then
       raise exception 'EVENT_CLOSED' using errcode = '23514',
         hint = '這個活動已經結束。';
-    elsif v_date = v_now::date and v_start is not null and v_now::time >= v_start then
+    /* 只認 HH:MM 或 HH:MM:SS 這兩種寫法（與前端 shortTime 的 slice(0,5) 同口徑）。
+       其他格式（例如「上午 9 時」）一律不判斷，寧可放行也不誤擋——
+       直接 cast 成 time 會在第一次報名時拋 22007，令整場活動無法報名。 */
+    elsif v_date = v_now::date
+          and v_start ~ '^[0-9]{2}:[0-9]{2}'
+          and substring(v_start from 1 for 5) <= to_char(v_now, 'HH24:MI') then
       raise exception 'EVENT_CLOSED' using errcode = '23514',
         hint = '這個活動已經開始，報名已截止。';
     end if;
@@ -182,12 +217,17 @@ create trigger event_reg_guard_open
 -- §4 付款狀態強制（L-01）
 --
 -- 規則（只針對非管理員）：
---   1. 應付金額 = events.fee_cents；若該活動有啟用的 pricing_options，
---      而呼叫端送來的金額「剛好等於其中一個方案價」，則沿用該金額。
---      （HYROX API 本來就在伺服器端算好金額；這裡是最後一道防線）
---   2. payment_amount_cents 一律以第 1 點重算，不信任呼叫端的任意數字。
---   3. payment_status 由金額決定：> 0 → pending_review，= 0 → not_required。
+--   1. 有 selected_tier_id（HYROX 方案報名）→ 以該方案在
+--      registration_config.pricing_options 內的 price_cents 為準，
+--      呼叫端送來的金額一律覆蓋。方案不存在／未啟用 → 退回 events.fee_cents。
+--   2. 沒有 selected_tier_id（通用活動）→ 一律以 events.fee_cents 為準。
+--      **不再**接受「剛好等於某個方案價」的呼叫端金額——否則同一場同時有
+--      免費方案與付費方案時，會員可用 REST 送 0 元混進付費場。
+--   3. payment_status 由最終金額決定：> 0 → pending_review，= 0 → not_required。
 --      呼叫端送 confirmed / rejected 一律被覆蓋。
+--
+-- 註：selected_tier_id 用 to_jsonb(new) 讀，欄位不存在（migration-20261208
+--     未貼）時只會得到 null，不會讓整個 trigger 編譯失敗。
 --
 -- 觸發器命名刻意排在其餘 event_reg_* 之後（Postgres 依名稱字母序觸發），
 -- 確保它是最後一個改寫 payment_status 的人。
@@ -199,10 +239,11 @@ security definer
 set search_path = public
 as $$
 declare
-  v_fee      integer;
-  v_config   jsonb;
-  v_amount   integer;
-  v_matched  boolean := false;
+  v_fee        integer;
+  v_config     jsonb;
+  v_amount     integer;
+  v_tier_id    text;
+  v_tier_price integer;
 begin
   if public.is_admin() then
     return new;
@@ -217,25 +258,22 @@ begin
    where e.id = new.event_id;
 
   v_fee := coalesce(v_fee, 0);
+  v_tier_id := nullif(to_jsonb(new) ->> 'selected_tier_id', '');
 
-  -- 是否為某個啟用方案的价格
-  if v_config is not null
+  -- 只認「該方案」的價，不是任意方案價
+  if v_tier_id is not null
+     and v_config is not null
      and jsonb_typeof(v_config -> 'pricing_options') = 'array' then
-    select exists (
-      select 1
-        from jsonb_array_elements(v_config -> 'pricing_options') opt
-       where coalesce(opt ->> 'enabled', 'true') <> 'false'
-         and (opt ->> 'price_cents') ~ '^[0-9]+$'
-         and (opt ->> 'price_cents')::integer
-             = coalesce(new.payment_amount_cents, -1)
-    ) into v_matched;
+    select (opt ->> 'price_cents')::integer
+      into v_tier_price
+      from jsonb_array_elements(v_config -> 'pricing_options') opt
+     where opt ->> 'id' = v_tier_id
+       and coalesce(opt ->> 'enabled', 'true') <> 'false'
+       and (opt ->> 'price_cents') ~ '^[0-9]+$'
+     limit 1;
   end if;
 
-  if v_matched then
-    v_amount := coalesce(new.payment_amount_cents, 0);
-  else
-    v_amount := v_fee;
-  end if;
+  v_amount := coalesce(v_tier_price, v_fee, 0);
 
   new.payment_amount_cents := v_amount;
   new.payment_status := case when v_amount > 0 then 'pending_review' else 'not_required' end;

@@ -155,7 +155,7 @@ export function EventCard({
           )}
           <div className="flex items-center gap-2">
             <Users size={15} className="shrink-0 text-vital-bright" />
-            {event.capacity ? `名額 ${event.capacity} 人` : "名額不限"}
+            {event.capacity ? `名額 ${event.capacity} 人` : "名額未定"}
           </div>
           {/* 費用：一般活動 fee_cents 為 null／0 → 「免費」；HYROX 有實際金額 */}
           <div className="flex items-center gap-2">

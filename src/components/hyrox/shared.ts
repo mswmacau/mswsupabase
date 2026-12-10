@@ -22,12 +22,15 @@ import type { HyroxEvent, PaymentStatus } from "@/lib/types";
  * 同一個 capacity=null 的場次，曾經在 hero 寫「名額有限」、資訊卡寫
  * 「名額不限」、CTA 寫「額滿即止」、日期頁寫「名額未定」——四種說法。
  * 之後任何地方要顯示名額，一律呼叫這支：
- *   · null／0／非數字 → 「名額未定」（不要猜「不限」，後台可能只是還沒填）
+ *   · null／0／非數字 → 「未定」（不要猜「不限」，後台可能只是還沒填）
  *   · 正整數          → 「N 人」
+ *
+ * ⚠️ 回傳值刻意**不含**「名額」二字：呼叫端的欄位標籤已是「名額」，
+ *    再帶一次會變成「名額 名額未定」（2026-12-11 截圖實測發現）。
  */
 export function capacityLabel(capacity: number | null | undefined): string {
   const n = Number(capacity);
-  if (!Number.isFinite(n) || n <= 0) return "名額未定";
+  if (!Number.isFinite(n) || n <= 0) return "未定";
   return `${n} 人`;
 }
 
