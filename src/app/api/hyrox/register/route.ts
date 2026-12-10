@@ -198,7 +198,8 @@ export async function POST(request: Request) {
       "event_capacity_left",
       { p_event_id: eventId }
     );
-    if (!leftErr) {
+    // 注意：RPC 回 null = 名額不限，不可用 Number(null)（會變 0 → 誤判額滿）
+    if (!leftErr && leftRaw !== null && leftRaw !== undefined) {
       const left = Number(leftRaw);
       if (Number.isFinite(left) && left <= 0) {
         return hyroxErr("EVENT_FULL", 409, "這場活動名額已滿。");
