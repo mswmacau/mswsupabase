@@ -1,5 +1,7 @@
 "use client";
 
+import { registrationRef } from "@/lib/ref-code";
+
 /**
  * src/components/hyrox/RegisterWizard.tsx — 三步報名流程（client）
  *
@@ -291,6 +293,22 @@ export function RegisterWizard({
             確認付款後會加 {paidEventBonus} 積分。
           </p>
         )}
+
+        {/* M-09：報名編號。沒有電郵通知，至少給一組可以對帳／報給管理員的編號 */}
+        {registrationRef(done.id) ? (
+          <div className="mt-5 border-l-2 border-vital/60 bg-white/[0.03] px-4 py-3">
+            <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-white/45">
+              報名編號
+            </p>
+            <p className="mt-1 select-all font-mono text-lg font-black tracking-wider text-white">
+              {registrationRef(done.id)}
+            </p>
+            <p className="mt-1 text-xs leading-relaxed text-white/55">
+              請截圖或記下這組編號。轉帳對帳、查詢報名狀態時報給管理員，
+              就不必重複轉帳。
+            </p>
+          </div>
+        ) : null}
 
         {/* 所選方案明細：讓會員之後對帳時看得到自己買了什麼 */}
         <dl className="mt-5 grid gap-2 border-t border-[var(--line-fine)] pt-4 text-sm">

@@ -42,6 +42,15 @@ export function LoginForm({
       setError(!emailValue ? "請填寫電郵。" : "請填寫密碼。");
       return;
     }
+    /*
+     * L-10（2026-12-11）：電郵格式在前端先判，不要送到伺服器才回錯。
+     * 表單已 noValidate，瀏覽器不會再彈英文原生氣泡；這裡補一個中文提示，
+     * 與註冊頁用同一個 pattern。
+     */
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailValue)) {
+      setError("電郵格式不正確，請檢查後再試。");
+      return;
+    }
 
     setPending(true);
     setError(null);

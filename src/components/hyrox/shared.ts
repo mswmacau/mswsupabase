@@ -16,6 +16,27 @@ export type {
 
 import type { HyroxEvent, PaymentStatus } from "@/lib/types";
 
+/**
+ * 名額文案（M-02：全站唯一口徑）。
+ *
+ * 同一個 capacity=null 的場次，曾經在 hero 寫「名額有限」、資訊卡寫
+ * 「名額不限」、CTA 寫「額滿即止」、日期頁寫「名額未定」——四種說法。
+ * 之後任何地方要顯示名額，一律呼叫這支：
+ *   · null／0／非數字 → 「名額未定」（不要猜「不限」，後台可能只是還沒填）
+ *   · 正整數          → 「N 人」
+ */
+export function capacityLabel(capacity: number | null | undefined): string {
+  const n = Number(capacity);
+  if (!Number.isFinite(n) || n <= 0) return "名額未定";
+  return `${n} 人`;
+}
+
+/** 名額是否真的有限（> 0）；用來決定「名額有限」這類文案要不要出現 */
+export function hasCapacity(capacity: number | null | undefined): boolean {
+  const n = Number(capacity);
+  return Number.isFinite(n) && n > 0;
+}
+
 /* =============================================================
  * 報名表選項（文案凍結：組別配速由站主提供，不可自行改數字）
  * ============================================================= */

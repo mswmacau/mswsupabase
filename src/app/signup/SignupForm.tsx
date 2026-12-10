@@ -145,6 +145,13 @@ export function SignupForm({
   const [done, setDone] = useState<string | null>(null);
   /** F-S1：blur 即時驗證嘅欄位錯誤 */
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  /*
+   * M-08（2026-12-11）：私隱政策同意。
+   * 註冊收集姓名、性別、電話、身份證後四位，但原本全頁沒有同意勾選，
+   * 只有一句「註冊即表示同意活動規則」且沒有連到 /privacy。
+   * 勾選狀態只在前端把關（後端契約未收這個欄位），但足以避免「未經同意收集」。
+   */
+  const [privacyAccepted, setPrivacyAccepted] = useState(false);
 
   /** 直接用 FormData 讀現有欄位，唔改 input 嘅受控／非受控行為 */
   function readFields(form: HTMLFormElement) {
@@ -173,6 +180,7 @@ export function SignupForm({
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
+
     const fd = new FormData(e.currentTarget);
     const values = readFields(e.currentTarget);
 
@@ -194,6 +202,12 @@ export function SignupForm({
       return;
     }
 
+    // M-08：欄位都填對之後，才檢查私隱政策（避免空表單先彈「請同意」）
+    if (!privacyAccepted) {
+      setError("請先閱讀並同意私隱政策，才可以完成註冊。");
+      return;
+    }
+
     setPending(true);
     setError(null);
 
@@ -209,6 +223,7 @@ export function SignupForm({
           gender: values.gender,
           phone: normalizePhone(values.phone),
           id_last4: values.idLast4.trim(),
+          privacy_accepted: true,
           next,
         }),
       });
@@ -517,6 +532,27 @@ export function SignupForm({
             用於活動報名及保險登記，只會儲存最後四位。
           </p>
         </div>
+
+        {/* M-08：私隱政策同意（必勾，連到 /privacy） */}
+        <label className="flex cursor-pointer items-start gap-3 border-l-2 border-cobalt/60 bg-white/[0.03] px-4 py-3 text-xs leading-relaxed text-white/75">
+          <input
+            type="checkbox"
+            name="privacy_accepted"
+            checked={privacyAccepted}
+            onChange={(e) => setPrivacyAccepted(e.target.checked)}
+            className="mt-0.5 h-4 w-4 flex-none accent-[var(--color-vital)]"
+          />
+          <span>
+            我已閱讀並同意{" "}
+            <Link
+              href="/privacy"
+              className="font-semibold text-accent-blue underline underline-offset-2 hover:text-white"
+            >
+              私隱政策
+            </Link>
+            ，並同意 MSW 為活動報名、保險登記與會員管理目的收集及使用上述個人資料。
+          </span>
+        </label>
 
         <button
           type="submit"

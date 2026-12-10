@@ -40,14 +40,17 @@ import {
 } from "@/lib/queries";
 import { getHyroxSlides } from "@/lib/home-slides";
 import { SlideCarousel } from "@/components/home/SlideCarousel";
-import { formatDate, todayISO, weekdayLabel } from "@/lib/utils";
+import { formatDate, isEventStarted, todayISO, weekdayLabel } from "@/lib/utils";
 import { publicAssetUrl } from "@/lib/assets";
+import { registrationRef } from "@/lib/ref-code";
 import { PaymentBadge } from "@/components/hyrox/PaymentBadge";
 import { loadPastEvents } from "@/components/hyrox/data";
 import {
   HYROX_GROUP_OPTIONS,
   HYROX_STATIONS,
   WEATHER_NOTICE,
+  capacityLabel,
+  hasCapacity,
   eventDateValue,
   photoCountLabel,
   pickNextEvent,
@@ -93,14 +96,21 @@ export default async function HyroxPage() {
   const nextQr = publicAssetUrl(next?.payment_qr_path);
 
   /* 費用呈現：後台有設定多個啟用方案 → 顯示區間「澳門幣 50 – 80 元」，並在費用卡列出可選方案 */
-  const nextFeeSummary = formatEventFeeSummary(
-    next?.fee_cents ?? 5000,
-    next?.registration_config
-  );
-  const nextTiers = resolveRegistrationConfig(
-    next?.registration_config,
-    next?.fee_cents ?? 5000
-  ).pricing_options.filter((o) => o.enabled);
+  /*
+   * M-12（2026-12-11）：沒有場次時不再用 `?? 5000` 假裝「澳門幣 50 元」。
+   * 有場次才計算；沒有場次 → nextFeeSummary 為 null，費用卡顯示「待公布」。
+   */
+  const nextFeeSummary = next
+    ? formatEventFeeSummary(next.fee_cents, next.registration_config)
+    : null;
+  const nextTiers = next
+    ? resolveRegistrationConfig(next.registration_config, next.fee_cents)
+        .pricing_options.filter((o) => o.enabled)
+    : [];
+  /** H-01：活動日已到開始時間 → 前台不再提供報名入口 */
+  const nextStarted = next
+    ? isEventStarted(next.event_date, next.start_time)
+    : false;
 
   return (
     <div className="pub-shell pb-16 pt-20 md:pb-20 md:pt-24">
@@ -139,7 +149,7 @@ export default async function HyroxPage() {
             </p>
             <p className="text-base leading-relaxed text-white/60">
               零基礎都可以來。教練會先帶熱身與動作示範，第一次參加的人通常做得到，
-              重點是完成，不是時間。有興趣就報名，名額有限。
+              重點是完成，不是時間。有興趣就報名。
             </p>
           </div>
         </div>
@@ -209,14 +219,12 @@ export default async function HyroxPage() {
                   <Row
                     icon={<Wallet size={15} />}
                     label="費用"
-                    value={nextFeeSummary}
+                    value={nextFeeSummary ?? "待公布"}
                   />
                   <Row
                     icon={<Users size={15} />}
                     label="名額"
-                    value={
-                      next.capacity ? `${next.capacity} 人` : "名額不限"
-                    }
+                    value={capacityLabel(next.capacity)}
                   />
                 </dl>
 
@@ -281,6 +289,12 @@ export default async function HyroxPage() {
                   <div className="mt-3">
                     <PaymentBadge status={myReg.payment_status} />
                   </div>
+                  {/* M-09：讓會員隨時找得回自己的報名編號 */}
+                  {registrationRef(myReg.id) ? (
+                    <p className="mt-2 font-mono text-xs tracking-wider text-white/55">
+                      報名編號 {registrationRef(myReg.id)}
+                    </p>
+                  ) : null}
                   <p className="mt-3 text-sm leading-relaxed text-white/65">
                     {myReg.payment_status === "confirmed"
                       ? "付款已確認，活動當日提早 10 分鐘到場報到。"
@@ -292,12 +306,20 @@ export default async function HyroxPage() {
               ) : (
                 <>
                   <h3 className="mt-3 text-lg font-black leading-snug">
-                    {nextDate ? "名額有限，額滿即止" : "開放報名後通知我"}
+                    {nextStarted
+                      ? "本場已開始，報名已截止"
+                      : nextDate
+                        ? hasCapacity(next?.capacity)
+                          ? "名額有限，額滿即止"
+                          : "立即報名"
+                        : "開放報名後通知我"}
                   </h3>
                   <p className="mt-2 text-sm leading-relaxed text-white/65">
-                    {nextDate
-                      ? "三步完成：確認資料、睇一次免責聲明、轉帳後上傳截圖。"
-                      : "日期未定，暫時未開放報名。加入會員後我們會通知你。"}
+                    {nextStarted
+                      ? "這一場已經開始，可以到場次頁查看詳情與往後場次。"
+                      : nextDate
+                        ? "三步完成：確認資料、睇一次免責聲明、轉帳後上傳截圖。"
+                        : "日期未定，暫時未開放報名。加入會員後我們會通知你。"}
                   </p>
                 </>
               )}
@@ -307,10 +329,16 @@ export default async function HyroxPage() {
               {!profile ? (
                 <>
                   <Link
-                    href={next ? `/hyrox/register?event=${next.id}` : "/hyrox/register"}
+                    href={
+                      nextStarted && next
+                        ? `/hyrox/${next.id}`
+                        : next
+                          ? `/hyrox/register?event=${next.id}`
+                          : "/hyrox/register"
+                    }
                     className="btn-base btn-vital btn-slab min-h-11 w-full"
                   >
-                    立即報名
+                    {nextStarted ? "查看場次詳情" : "立即報名"}
                   </Link>
                   <Link
                     href="/signup"
@@ -325,6 +353,13 @@ export default async function HyroxPage() {
                   className="btn-base btn-ghost btn-slab min-h-11 w-full"
                 >
                   查看我的報名
+                </Link>
+              ) : nextStarted && next ? (
+                <Link
+                  href={`/hyrox/${next.id}`}
+                  className="btn-base btn-ghost btn-slab min-h-11 w-full"
+                >
+                  查看場次詳情 <ArrowRight size={16} />
                 </Link>
               ) : next && !nextDate ? (
                 <Link
@@ -421,16 +456,22 @@ export default async function HyroxPage() {
                 <Wallet size={14} /> 費用
               </div>
               <p className="stat-figure mt-3 break-words text-2xl font-black text-white">
-                {nextFeeSummary}
+                {nextFeeSummary ?? "待公布"}
               </p>
               <p className="mt-2 text-xs leading-relaxed text-white/60">
-                {nextTiers.length > 1
-                  ? "報名時擇一方案，付款頁會顯示對應金額。"
-                  : "轉帳後上傳截圖，管理員核對後報名才算確認。"}
-                {nextTiers.some((t) => t.price_cents > 0) ||
-                nextTiers.length === 0
-                  ? `確認付款後加 ${pointRules.paidEventBonus} 積分。`
-                  : ""}
+                {!next ? (
+                  "場次公布後一併公布費用。"
+                ) : (
+                  <>
+                    {nextTiers.length > 1
+                      ? "報名時擇一方案，付款頁會顯示對應金額。"
+                      : "轉帳後上傳截圖，管理員核對後報名才算確認。"}
+                    {nextTiers.some((t) => t.price_cents > 0) ||
+                    nextTiers.length === 0
+                      ? `確認付款後加 ${pointRules.paidEventBonus} 積分。`
+                      : ""}
+                  </>
+                )}
               </p>
 
               {/* 多方案時簡要列出「名稱 + MOP 價格」，讓會員先知道有哪些選擇 */}

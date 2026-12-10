@@ -12,6 +12,10 @@
  *
  * 只接受單一斜線開頭的站內相對路徑，擋掉：
  *   //evil.com（協議相對）、/\evil.com（反斜線變體）、/api/*、控制字元（回應標頭注入）
+ *
+ * L-08（2026-12-11）追加：/login、/signup 一律回 fallback。
+ *   已登入會員帶 ?next=/login 會被 redirect 回自己 → 瀏覽器無限重導。
+ *   登入／註冊頁本來就不是「登入後該去的地方」，擋掉沒有任何副作用。
  */
 export function safeNext(raw: unknown, fallback: string): string {
   const v = typeof raw === "string" ? raw.trim() : "";
@@ -20,5 +24,9 @@ export function safeNext(raw: unknown, fallback: string): string {
   if (v.startsWith("//") || v.startsWith("/\\")) return fallback;
   if (v.startsWith("/api/")) return fallback;
   if (/[\u0000-\u001F\u007F]/.test(v)) return fallback; // C0 控制字元 + DEL（防回應標頭注入）
+
+  const pathOnly = v.split("?")[0].split("#")[0].replace(/\/+$/, "");
+  if (pathOnly === "/login" || pathOnly === "/signup") return fallback;
+
   return v;
 }

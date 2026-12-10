@@ -76,6 +76,12 @@ export type DatedSessionView = {
   paid: boolean;
   /** 報名費（分）；null = 免費／未定 */
   feeCents: number | null;
+  /**
+   * 費用的完整文案（M-03）。
+   * HYROX 有多個方案時是「澳門幣 60 – 80 元」；沒有這個欄位才退回 feeLabel(feeCents)。
+   * 為什麼不在這裡自己算：registration_config 只有 server 讀得到，客戶端不應重算價格。
+   */
+  feeText?: string | null;
 };
 
 /** 查詢狀態的機器狀態 */
@@ -339,7 +345,7 @@ export function DateSessionList({
                 {showFee && (
                   <span className="flex items-center gap-2">
                     <Ticket size={15} className="shrink-0 text-vital-bright" aria-hidden />
-                    {feeLabel(session.feeCents)}
+                    {session.feeText ?? feeLabel(session.feeCents)}
                   </span>
                 )}
                 {/* 賽事沒有名額欄（raceToView capacity 一律 null），

@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import { publicAssetUrl } from "@/lib/assets";
 import { getCurrentUser } from "@/lib/supabase/server";
-import { formatDate, todayISO, weekdayLabel } from "@/lib/utils";
+import { formatDate, isEventStarted, todayISO, weekdayLabel } from "@/lib/utils";
 import { PhotoGallery } from "@/components/hyrox/PhotoGallery";
 import { loadEventPhotos, loadPastEvent } from "@/components/hyrox/data";
 import { RegisterBar, type RegisterBarState } from "./RegisterBar";
@@ -43,12 +43,19 @@ export const dynamic = "force-dynamic";
 type PageProps = { params: Promise<{ id: string }> };
 
 /** 場次狀態 → 徽章文字（往期詳情頁只分「已結束」與「報名中」兩種講法） */
-function statusMeta(status: string, date: string | null): {
+function statusMeta(
+  status: string,
+  date: string | null,
+  startTime?: string | null
+): {
   label: string;
   className: string;
 } {
+  // H-01：活動日已到開始時間 → 對外就是「已結束」，不再顯示「報名中」
   const ended =
-    status === "archived" || (date !== null && date < todayISO());
+    status === "archived" ||
+    (date !== null && date < todayISO()) ||
+    isEventStarted(date, startTime);
   return ended
     ? {
         label: "已結束",
@@ -65,7 +72,8 @@ export async function generateMetadata({
 }: PageProps): Promise<Metadata> {
   const { id } = await params;
   const event = await loadPastEvent(id);
-  if (!event) return { title: "找不到場次" };
+  // M-10：不存在的場次在 metadata 階段 404，不要回 200 的空殼頁
+  if (!event) notFound();
 
   const date = eventDateValue(event.event_date);
   return {
@@ -89,7 +97,7 @@ export default async function HyroxEventDetailPage({ params }: PageProps) {
   });
 
   const date = eventDateValue(event.event_date);
-  const badge = statusMeta(event.status, date);
+  const badge = statusMeta(event.status, date, event.start_time);
   const timeText =
     [event.start_time, event.end_time].filter(Boolean).join(" – ") || "待公布";
 
@@ -100,9 +108,11 @@ export default async function HyroxEventDetailPage({ params }: PageProps) {
     event.fee_cents
   ).pricing_options.filter((o) => o.enabled);
 
-  // 場次是否已結束：已封存，或日期已過（日期待定不算結束）
+  // 場次是否已結束：已封存、日期已過，或活動日已到開始時間（H-01；日期待定不算結束）
   const ended =
-    event.status === "archived" || (date !== null && date < todayISO());
+    event.status === "archived" ||
+    (date !== null && date < todayISO()) ||
+    isEventStarted(date, event.start_time);
 
   /**
    * 名額判定
@@ -208,23 +218,27 @@ export default async function HyroxEventDetailPage({ params }: PageProps) {
         </div>
       </section>
 
-      {/* ===== 相片回顧 ===== */}
-      <section className="section-pad container-msw">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <h2 className="flex items-center gap-2 text-2xl font-black tracking-tight md:text-3xl">
-            <Camera size={22} className="text-white/45" /> 相片回顧
-          </h2>
-          <p className="text-xs text-white/50">
-            {galleryPhotos.length > 0
-              ? `共 ${galleryPhotos.length} 張，點相片睇大圖`
-              : "相片陸續補上"}
-          </p>
-        </div>
+      {/* ===== 相片回顧 =====
+          M-04：活動未結束且一張相都未有 → 整段不渲染。
+          原本無條件顯示，12/16 的場次在 12/10 就寫「當日相片正在整理」。 */}
+      {ended || galleryPhotos.length > 0 ? (
+        <section className="section-pad container-msw">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <h2 className="flex items-center gap-2 text-2xl font-black tracking-tight md:text-3xl">
+              <Camera size={22} className="text-white/45" /> 相片回顧
+            </h2>
+            <p className="text-xs text-white/50">
+              {galleryPhotos.length > 0
+                ? `共 ${galleryPhotos.length} 張，點相片睇大圖`
+                : "相片陸續補上"}
+            </p>
+          </div>
 
-        <div className="mt-6">
-          <PhotoGallery photos={galleryPhotos} />
-        </div>
-      </section>
+          <div className="mt-6">
+            <PhotoGallery photos={galleryPhotos} />
+          </div>
+        </section>
+      ) : null}
 
       {/* ===== 活動資訊 ===== */}
       <section className="section-pad container-msw">

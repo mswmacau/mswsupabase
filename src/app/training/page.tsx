@@ -189,12 +189,12 @@ export default async function TrainingPage() {
                           <span className="rank-figure text-2xl text-white/30">
                             {c.session?.session_date ?? "—"}
                           </span>
-                          <span className="ml-2 text-xs text-white/60">
-                            週
-                            {weekdayLabel(
-                              c.session?.session_date ?? new Date()
-                            )}
-                          </span>
+                          {/* L-07：沒有場次日期時不要用「今天」補位（會顯示成今天的星期） */}
+                          {c.session?.session_date ? (
+                            <span className="ml-2 text-xs text-white/60">
+                              週{weekdayLabel(c.session.session_date)}
+                            </span>
+                          ) : null}
                         </td>
                         <td className="min-w-0 text-white/75">
                           {c.session?.title ?? "—"}

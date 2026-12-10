@@ -31,7 +31,7 @@ export default async function LeaderboardPage({
 
   const [monthly, allTime, prevMonthly, pages, pointRules] = await Promise.all([
     getCachedMonthlyLeaderboard(month, 50),
-    getCachedAllTimeLeaderboard(20),
+    getCachedAllTimeLeaderboard(500),
     getCachedMonthlyLeaderboard(prevMonth, 50),
     getSitePages(),
     // ISSUE-16 殘留：月度目標改讀 DB，不再用寫死的 RULES.MONTHLY_GOAL_KM

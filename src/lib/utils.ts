@@ -32,6 +32,37 @@ export function todayISO(d: Date = new Date()): string {
   return toMacau(d).toISOString().slice(0, 10);
 }
 
+/**
+ * 以澳門時區判斷活動／場次是否已「開始」（H-01）。
+ *
+ * 為什麼不能只用 event_date < today：
+ *   12/16 當日 09:00 開場，但日期比較在 12/16 23:59 之前都算「未過期」，
+ *   結果活動開始後仍可報名付款（收錯錢、名額已滿仍收人）。
+ *
+ * 規則（與 isSessionEnded 對稱，同一套澳門時區位移）：
+ *   · 日期早於今日            → 已開始（true）
+ *   · 日期晚於今日            → 未開始（false）
+ *   · 今日且 start_time 有值  → 現在時刻 >= 開始時間 即視為已開始
+ *   · 今日但沒有 start_time   → 無法判斷，維持 false（當日仍可報名）
+ *
+ * 純函式、不依賴執行環境時區：伺服器（UTC）與瀏覽器（UTC+8）結果一致。
+ */
+export function isEventStarted(
+  eventDate: string | null | undefined,
+  startTime?: string | null,
+  d: Date = new Date()
+): boolean {
+  if (!eventDate) return false;
+  const t = toMacau(d);
+  const today = t.toISOString().slice(0, 10);
+  if (eventDate < today) return true;
+  if (eventDate > today) return false;
+  const start = shortTime(startTime);
+  if (!start) return false;
+  const nowHHMM = `${pad2(t.getUTCHours())}:${pad2(t.getUTCMinutes())}`;
+  return start <= nowHHMM;
+}
+
 /** 以澳門時區判斷某場次是否已結束（日期早於今日，或今日且已過結束時間） */
 export function isSessionEnded(
   sessionDate: string,
@@ -121,7 +152,17 @@ export function formatDateTime(iso: string | null | undefined): string {
  */
 
 export function weekdayLabel(d: Date | string): string {
+  /*
+   * L-05（2026-12-11）：純日期字串先走 weekdayLabelOfDate（Date.UTC + getUTCDay），
+   * 不再讓 `new Date('2026-12-16')` 的 UTC 午夜在 UTC-x 環境被解讀成前一天。
+   * 只有帶時間的 ISO 字串或 Date 物件才用本地 getDay()（那時兩邊一致）。
+   */
+  if (typeof d === "string") {
+    const fromDateOnly = weekdayLabelOfDate(d);
+    if (fromDateOnly) return fromDateOnly;
+  }
   const date = typeof d === "string" ? new Date(d) : d;
+  if (Number.isNaN(date.getTime())) return "";
   return ["日", "一", "二", "三", "四", "五", "六"][date.getDay()];
 }
 

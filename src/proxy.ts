@@ -20,7 +20,67 @@ import { NextResponse, type NextRequest } from "next/server";
 import { SUPABASE_ANON_KEY, SUPABASE_URL, isSupabaseConfigured } from "@/lib/supabase/env";
 import { withAuthCookieOptions } from "@/lib/supabase/cookie-options";
 
+/* =============================================================
+ * M-10：格式不合法的動態路由，在渲染前就回真正的 404
+ *
+ * 為什麼不在頁面裡 notFound()：
+ *   根層 app/loading.tsx 令動態頁一開始就串流，HTTP 200 早已送出，
+ *   之後的 notFound() 只換 UI、不改狀態碼（soft-404）。
+ *   Proxy 係唯一在渲染前介入的位置。
+ *
+ * 只驗「格式」不查 DB：/training/abc、/training/2026-13-45、
+ * /hyrox/not-a-uuid 這類一眼可判的錯路徑。比賽事的 slug 存在性仍由頁面判斷。
+ * ============================================================= */
+const HYROX_STATIC_SEGMENTS = new Set(["register", "results", "submit", "admin"]);
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function isBadDynamicPath(pathname: string): boolean {
+  const segs = pathname.replace(/\/+$/, "").split("/").filter(Boolean);
+  if (segs.length !== 2) return false;
+
+  if (segs[0] === "training") {
+    const raw = segs[1];
+    if (!DATE_RE.test(raw)) return true;
+    const y = Number(raw.slice(0, 4));
+    const m = Number(raw.slice(5, 7));
+    const d = Number(raw.slice(8, 10));
+    if (y < 2024 || y > 2100 || m < 1 || m > 12 || d < 1) return true;
+    const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    return d > lastDay;
+  }
+
+  if (segs[0] === "hyrox" && !HYROX_STATIC_SEGMENTS.has(segs[1])) {
+    return !UUID_RE.test(segs[1]);
+  }
+
+  // 賽事詳情以 id（uuid）為參數（src/lib/races.ts getRace 同樣先驗 isUuid）
+  if (segs[0] === "races") {
+    return !UUID_RE.test(segs[1]);
+  }
+
+  return false;
+}
+
 export default async function proxy(request: NextRequest) {
+  if (isBadDynamicPath(request.nextUrl.pathname)) {
+    const url = request.nextUrl.clone();
+    url.pathname = "/not-found-page";
+    url.search = "";
+    return NextResponse.rewrite(url, { status: 404 });
+  }
+
+  /*
+   * 公開路徑（/training、/hyrox、/races）只借用 Proxy 做 M-10 的格式驗證，
+   * 驗完就放行——不要為公開頁建立 Supabase client、也不要多打一次 getUser()，
+   * 否則每個訪客都會多一次 auth round-trip。
+   */
+  const pathname = request.nextUrl.pathname;
+  const needsAuth =
+    pathname.startsWith("/dashboard") || pathname.startsWith("/admin");
+  if (!needsAuth) return NextResponse.next({ request });
+
   let response = NextResponse.next({ request });
 
   if (!isSupabaseConfigured) return response;
@@ -47,8 +107,6 @@ export default async function proxy(request: NextRequest) {
   const {
     data: { user },
   } = await supabase.auth.getUser();
-
-  const { pathname } = request.nextUrl;
 
   if (!user && pathname.startsWith("/dashboard")) {
     const url = request.nextUrl.clone();
@@ -95,5 +153,16 @@ export default async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/dashboard/:path*", "/admin/:path*"],
+  /*
+   * /training/:path* 與 /hyrox/:path* 只為了 M-10 的格式驗證；
+   * isBadDynamicPath 回 false 時會在建立 Supabase client 之前就 return，
+   * 不會為公開頁多打一次 auth。
+   */
+  matcher: [
+    "/dashboard/:path*",
+    "/admin/:path*",
+    "/training/:path*",
+    "/hyrox/:path*",
+    "/races/:path*",
+  ],
 };

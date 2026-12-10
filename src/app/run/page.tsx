@@ -45,7 +45,8 @@ export default async function RunPage() {
 
   const goal = RULES.MONTHLY_GOAL_KM;
   const remaining = Math.max(0, goal - monthData.km);
-  const pct = Math.round((monthData.km / goal) * 100);
+  // L-06：goal 未設定／為 0 時不再顯示 NaN%（與 LeaderboardSearch／GoalRoute 同守衛）
+  const pct = goal > 0 ? Math.round((monthData.km / goal) * 100) : 0;
 
   /** 本月剩餘天數（既有 daysLeftInMonth()，唔另計） */
   const daysLeft = daysLeftInMonth();

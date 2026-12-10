@@ -39,7 +39,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
-import { todayISO } from "@/lib/utils";
+import { isEventStarted, todayISO } from "@/lib/utils";
 import {
   isUuid,
   jsonBadJson,
@@ -106,7 +106,7 @@ export async function POST(request: Request) {
     // NEW-P2-3：一併取 series，用來擋 HYROX 場次（見下方第 6 步）
     const { data: event } = await supabase
       .from("events")
-      .select("id, status, event_date, series")
+      .select("id, status, event_date, start_time, series")
       .eq("id", eventId)
       .maybeSingle();
     if (!event) return jsonNotFound("找不到這個活動。");
@@ -117,6 +117,28 @@ export async function POST(request: Request) {
     }
     if (event.event_date < todayISO()) {
       return jsonValidation({}, "這個活動已經結束。");
+    }
+    /*
+     * H-01（2026-12-11）：活動日開始後不得再報名。
+     * 原本只比日期，活動 09:00 開場後到當日 23:59 仍可報名。
+     */
+    if (isEventStarted(event.event_date, (event as { start_time?: string | null }).start_time)) {
+      return jsonValidation({}, "這個活動已經開始，報名已截止。");
+    }
+
+    /*
+     * L-02：名額在伺服器端強制（會員端 RLS 數不到總數，走 SECURITY DEFINER RPC）。
+     * RPC 未建立（migration 未貼）→ leftErr，不阻擋，維持原行為。
+     */
+    const { data: leftRaw, error: leftErr } = await supabase.rpc(
+      "event_capacity_left",
+      { p_event_id: eventId }
+    );
+    if (!leftErr) {
+      const left = Number(leftRaw);
+      if (Number.isFinite(left) && left <= 0) {
+        return jsonValidation({}, "這場活動名額已滿。");
+      }
     }
 
     /**
@@ -156,6 +178,15 @@ export async function POST(request: Request) {
       // unique (event_id, user_id) 衝突 → 中文 400（§8.4「重複報名」）
       if (error.code === "23505") {
         return jsonValidation({}, "你已經報名過這個活動。");
+      }
+      // DB 護欄（migration-20261211 §2／§3）：把資料庫例外翻成會員看得懂的中文
+      if (error.code === "23514") {
+        if (/EVENT_FULL/.test(error.message)) {
+          return jsonValidation({}, "這場活動名額已滿。");
+        }
+        if (/EVENT_CLOSED/.test(error.message)) {
+          return jsonValidation({}, "這個活動已經結束或已開始，報名已截止。");
+        }
       }
       return jsonDbError("POST /api/event-registrations insert", error);
     }

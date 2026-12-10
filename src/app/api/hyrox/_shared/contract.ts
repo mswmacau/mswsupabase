@@ -26,6 +26,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
  *  （已上架不可刪、已有報名紀錄不可刪），讓前端能分辨 409 的兩種原因。 */
 export type HyroxErrorCode =
   | "EVENT_CLOSED"
+  | "EVENT_FULL"
   | "DISCLAIMER_REQUIRED"
   | "PROOF_REQUIRED"
   | "ALREADY_REGISTERED"

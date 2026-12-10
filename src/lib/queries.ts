@@ -1471,14 +1471,33 @@ export async function getHyroxPastEvents(): Promise<HyroxPastEvent[]> {
       if (error) return [];
 
       type PastRow = HyroxEvent & { photos?: { count: number }[] | null };
-      return ((data as unknown as PastRow[]) ?? []).map((row) => {
-        const { photos, ...event } = row;
-        const count = Array.isArray(photos) ? Number(photos[0]?.count ?? 0) : 0;
-        return {
-          ...(event as HyroxEvent),
-          photo_count: Number.isFinite(count) && count > 0 ? count : 0,
-        };
-      });
+      return ((data as unknown as PastRow[]) ?? [])
+        .map((row) => {
+          const { photos, ...event } = row;
+          const count = Array.isArray(photos) ? Number(photos[0]?.count ?? 0) : 0;
+          return {
+            ...(event as HyroxEvent),
+            photo_count: Number.isFinite(count) && count > 0 ? count : 0,
+          };
+        })
+        /*
+         * M-01（2026-12-11）：往期回顧不收「空殼」場次。
+         *
+         * 舊行為把所有 archived 都列出來，連已下架的測試場次
+         * 「長長長長長長長」都掛在 /hyrox 底部公開展示。
+         * 判斷「空殼」用三個訊號：沒有相片、沒有日期、沒有文案。
+         * 三者全空 = 沒有任何可看的內容，只可能是測試／誤建的場次。
+         * 只要有一項有內容（例如 11/11 那場：有日期、有簡介、有地點）
+         * 就照常保留，不會因為「相片未上傳」而被藏起來。
+         */
+        .filter((event) => {
+          const hasPhotos = event.photo_count > 0;
+          const hasDate = Boolean(event.event_date);
+          const hasText = Boolean(
+            (event.subtitle ?? "").trim() || (event.body ?? "").trim()
+          );
+          return hasPhotos || hasDate || hasText;
+        });
     }),
     ["hyrox-past-events"],
     { tags: [HYROX_EVENTS_TAG, HYROX_PHOTOS_TAG], revalidate: 60 }
@@ -1559,30 +1578,58 @@ export function getCachedMonthlyLeaderboard(
   )();
 }
 
-/** 總排行榜（快取 60 秒，排行榜頁用） */
-export function getCachedAllTimeLeaderboard(limit = 20): Promise<LeaderRow[]> {
+/**
+ * 總排行榜（快取 60 秒，排行榜頁用）。
+ *
+ * M-06／M-07（2026-12-11）：
+ *   · 舊版 select 沒有 runs，view 也沒有這個欄位 → 每一列都顯示「0 次提交」。
+ *     現在優先讀 view 的 runs（migration-20261211-leaderboard-runs.sql）；
+ *     migration 未貼時退回不含 runs 的查詢，畫面照常，只是次數顯示 0。
+ *   · 預設上限由 20 提高到 500：現有 25 位會員，舊上限讓後 5 名完全
+ *     不出現在總榜，搜尋也搜不到。
+ */
+export function getCachedAllTimeLeaderboard(limit = 500): Promise<LeaderRow[]> {
   return unstable_cache(
     cache(async (): Promise<LeaderRow[]> => {
       const supabase = anonClient();
       if (!supabase) return [];
-      const { data, error } = await supabase
+      const ordered = () =>
+        supabase
+          .from("public_leaderboard")
+          .select("*")
+          .order("total_km", { ascending: false })
+          .order("points", { ascending: false })
+          .limit(limit);
+
+      // ① 新 view（public_code + runs）
+      const full = await supabase
+        .from("public_leaderboard")
+        .select("public_code, display_name, points, total_km, runs")
+        .order("total_km", { ascending: false })
+        .order("points", { ascending: false })
+        .limit(limit);
+      if (!full.error) return toLeaderRows((full.data as LeaderboardRawRow[]) ?? []);
+
+      // ② 有 public_code 但未有 runs（leaderboard-runs migration 未貼）
+      const noRuns = await supabase
         .from("public_leaderboard")
         .select("public_code, display_name, points, total_km")
         .order("total_km", { ascending: false })
         .order("points", { ascending: false })
         .limit(limit);
-      if (!error) return toLeaderRows((data as LeaderboardRawRow[]) ?? []);
+      if (!noRuns.error) {
+        console.warn(
+          "[leaderboard] public_leaderboard.runs 不存在，次數顯示 0（請執行 supabase/migration-20261211-leaderboard-runs.sql）"
+        );
+        return toLeaderRows((noRuns.data as LeaderboardRawRow[]) ?? []);
+      }
 
+      // ③ 最舊 view：連 public_code 都沒有
       console.warn(
         "[leaderboard] public_leaderboard.public_code 不存在，改用顯示名稱摘要（請執行 supabase/migration-leaderboard-no-id.sql）：",
-        error.message
+        noRuns.error.message
       );
-      const legacy = await supabase
-        .from("public_leaderboard")
-        .select("display_name, points, total_km")
-        .order("total_km", { ascending: false })
-        .order("points", { ascending: false })
-        .limit(limit);
+      const legacy = await ordered();
       return legacy.error
         ? []
         : toLeaderRows((legacy.data as LeaderboardRawRow[]) ?? []);

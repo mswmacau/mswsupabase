@@ -17,6 +17,7 @@ import {
   type DatedSessionRow,
 } from "@/lib/queries";
 import { anonClient } from "@/lib/supabase/anon";
+import { formatEventFeeSummary } from "@/lib/hyrox-form-config";
 import {
   WEEKDAY_LABELS,
   isoWeekdayIndex,
@@ -138,21 +139,39 @@ type HyroxDayRow = {
   end_time: string | null;
   location: string | null;
   fee_cents: number | null;
+  capacity: number | null;
   status: string;
+  /** migration-20261208 新增；未貼時不存在（下面的查詢會降級） */
+  registration_config?: unknown;
 };
 
 const getHyroxEventsForDate = cache(
   async (date: string): Promise<HyroxDayRow[]> => {
     const supabase = anonClient();
     if (!supabase) return [];
-    const { data, error } = await supabase
-      .from("events")
-      .select("id,title,start_time,end_time,location,fee_cents,status")
-      // 與 /events 月曆同口徑：published（現行）＋ archived（往期回顧）
-      .eq("series", "hyrox")
-      .eq("event_date", date)
-      .in("status", ["published", "archived"])
-      .order("start_time", { ascending: true });
+    /*
+     * M-02／M-03（2026-12-11）：本頁要與 /hyrox 用同一份資料口徑——
+     * 名額讀 events.capacity（不再硬寫 null → 四處說法不一），
+     * 費用讀 registration_config（多方案時顯示「60 – 80 元」而不是只有 60）。
+     * registration_config 由 migration-20261208 新增，未貼時退回不含該欄的查詢。
+     */
+    const baseCols = "id,title,start_time,end_time,location,fee_cents,capacity,status";
+    const query = (cols: string) =>
+      supabase
+        .from("events")
+        .select(cols)
+        // 與 /events 月曆同口徑：published（現行）＋ archived（往期回顧）
+        .eq("series", "hyrox")
+        .eq("event_date", date)
+        .in("status", ["published", "archived"])
+        .order("start_time", { ascending: true });
+
+    let { data, error } = await query(`${baseCols},registration_config`);
+    if (error) {
+      const fallback = await query(baseCols);
+      data = fallback.data;
+      error = fallback.error;
+    }
     if (error || !data) return [];
     return data as unknown as HyroxDayRow[];
   }
@@ -184,7 +203,7 @@ function hyroxDayToView(row: HyroxDayRow, isPast: boolean): DatedSessionView {
     endTime: row.end_time ? row.end_time.slice(0, 5) : null,
     coachName: null,
     location: row.location,
-    capacity: null,
+    capacity: row.capacity ?? null,
     remaining: null,
     taken: null,
     status: finished ? "closed" : "open",
@@ -203,6 +222,8 @@ function hyroxDayToView(row: HyroxDayRow, isPast: boolean): DatedSessionView {
         },
     paid: true,
     feeCents: row.fee_cents,
+    // M-03：與 /hyrox 同一支格式化（多方案 → 區間）
+    feeText: formatEventFeeSummary(row.fee_cents, row.registration_config),
   };
 }
 
@@ -260,9 +281,12 @@ export async function generateMetadata({
   params: Promise<Params>;
 }): Promise<Metadata> {
   const { date: raw } = await params;
-  if (!isRealISODate(raw)) {
-    return { title: "找不到這一天" };
-  }
+  /*
+   * M-10（2026-12-11）：非法日期在 metadata 階段就 404。
+   * 原本只回一個 title，頁面本體稍後才 notFound()——那時串流已開始，
+   * HTTP 狀態仍是 200（soft-404），搜尋引擎會把 /training/abc 當成有效頁。
+   */
+  if (!isRealISODate(raw)) notFound();
 
   const sessions = await getSessionsByDate(raw);
   const extra = await getExtraViewsForDate(raw);
@@ -368,7 +392,9 @@ export default async function TrainingDatePage({
                   : hasNonClass
                     ? // 有 HYROX／賽事時不能寫「定期訓練都不收費／可直接報名」那類假話
                       `當日共 ${sessionLabel}活動。時間、地點與名額都在下面。`
-                    : `當日共 ${sessionLabel}定期訓練。時間、教練、地點與名額都在下面，可直接報名。`}
+                    : isPast
+                      ? `當日共 ${sessionLabel}定期訓練。這一天已經過去，以下為當日場次紀錄。`
+                      : `當日共 ${sessionLabel}定期訓練。時間、教練、地點與名額都在下面，可直接報名。`}
               </p>
             </div>
 

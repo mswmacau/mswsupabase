@@ -51,7 +51,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
-import { todayISO } from "@/lib/utils";
+import { isEventStarted, todayISO } from "@/lib/utils";
 import { parseRealNameFields } from "@/lib/profile-fields";
 import {
   isUuid,
@@ -89,7 +89,8 @@ function isMissingColumn(error: unknown): boolean {
 }
 
 /** 場次需要讀的欄位；registration_config 由 migration-20261208 新增（見下方降級） */
-const EVENT_BASE_COLUMNS = "id, series, status, event_date, fee_cents";
+const EVENT_BASE_COLUMNS =
+  "id, series, status, event_date, start_time, capacity, fee_cents";
 const EVENT_COLUMNS = `${EVENT_BASE_COLUMNS}, registration_config`;
 
 /** 本檔實際會用到的場次欄位（動態 select 字串無法推型，統一在這裡收斂） */
@@ -98,6 +99,10 @@ type EventRow = {
   series: string | null;
   status: string;
   event_date: string | null;
+  /** H-01：活動日開始後即不可再報名（有 start_time 才判斷） */
+  start_time?: string | null;
+  /** L-02：名額上限；null = 不限／未定 */
+  capacity?: number | null;
   fee_cents: number | null;
   /** migration 未貼時不存在 */
   registration_config?: unknown;
@@ -173,6 +178,31 @@ export async function POST(request: Request) {
     }
     if (typeof event.event_date === "string" && event.event_date < todayISO()) {
       return hyroxErr("EVENT_CLOSED", 400, "這個活動已經結束。");
+    }
+    /*
+     * H-01（2026-12-11）：活動「當日開始後」不得再收報名。
+     * 原本只比 event_date < today，12/16 09:00 開場後到 23:59 仍可付款。
+     * 有 start_time 才判斷；沒有開始時間的場次維持當日可報名。
+     */
+    if (isEventStarted(event.event_date, event.start_time)) {
+      return hyroxErr("EVENT_CLOSED", 400, "這個活動已經開始，報名已截止。");
+    }
+
+    /*
+     * L-02：名額在伺服器端強制。
+     * 會員端的 event_registrations RLS 只讀得到自己那一列，數不到總數，
+     * 所以走 SECURITY DEFINER 的 event_capacity_left()（migration-20261211）。
+     * RPC 未建立（migration 未貼）時回 null = 不知道，不阻擋報名。
+     */
+    const { data: leftRaw, error: leftErr } = await supabase.rpc(
+      "event_capacity_left",
+      { p_event_id: eventId }
+    );
+    if (!leftErr) {
+      const left = Number(leftRaw);
+      if (Number.isFinite(left) && left <= 0) {
+        return hyroxErr("EVENT_FULL", 409, "這場活動名額已滿。");
+      }
     }
 
     // 6) 免責聲明必須明確勾選（只認 boolean true，字串 "true" 不收）
@@ -320,6 +350,15 @@ export async function POST(request: Request) {
     if (regErr) {
       if (regErr.code === "23505") {
         return hyroxErr("ALREADY_REGISTERED", 409, "你已經報名過這個活動。");
+      }
+      // DB 護欄（migration-20261211 §2／§3）：資料庫例外翻成中文，不要 500
+      if (regErr.code === "23514") {
+        if (/EVENT_FULL/.test(regErr.message)) {
+          return hyroxErr("EVENT_FULL", 409, "這場活動名額已滿。");
+        }
+        if (/EVENT_CLOSED/.test(regErr.message)) {
+          return hyroxErr("EVENT_CLOSED", 400, "這個活動已經開始，報名已截止。");
+        }
       }
       return jsonDbError("POST /api/hyrox/register insert", regErr);
     }

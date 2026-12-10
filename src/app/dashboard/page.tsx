@@ -318,7 +318,7 @@ export default async function DashboardPage() {
                 </div>
               </div>
               <span className="stat-figure flex-none text-2xl text-white">
-                {Math.round((monthKm.km / goal) * 100)}
+                {goal > 0 ? Math.round((monthKm.km / goal) * 100) : 0}
                 <span className="ml-0.5 font-sans text-xs font-semibold text-white/55">
                   %
                 </span>

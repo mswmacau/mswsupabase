@@ -90,6 +90,33 @@ export default async function RaceRegisterPage({ params }: PageProps) {
   const profile = await getCurrentProfile();
   const dateLabel = formatRaceDate(race);
 
+  /*
+   * L-09（2026-12-11）：先判「已截止」，再判「未登入」。
+   * 原本未登入會先看到「登入後即可報名這場賽事」，登入後才發現已截止，
+   * 白登入一次。已結束的賽事（status=closed/photos）對誰都不該給登入 CTA。
+   */
+  if (!profile && race.status !== "open") {
+    return (
+      <Shell race={race} dateLabel={dateLabel}>
+        <div className="mt-6 border-l-2 border-amber-400/60 bg-amber-400/[0.07] px-4 py-3">
+          <p className="flex items-start gap-2 text-sm font-bold text-amber-100/90">
+            <AlertCircle size={16} aria-hidden className="mt-0.5 flex-shrink-0" />
+            <span className="min-w-0 break-words">報名已截止</span>
+          </p>
+          <p className="mt-1 pl-6 text-[13px] leading-relaxed text-amber-100/75">
+            這場賽事已不接受報名，賽事資訊以賽事頁為準。
+          </p>
+        </div>
+        <Link
+          href={`/races/${race.slug}`}
+          className="btn-base btn-ghost btn-slab mt-5 min-h-11 w-full text-sm sm:w-auto"
+        >
+          返回賽事頁
+        </Link>
+      </Shell>
+    );
+  }
+
   /* --- 1. 未登入：登入引導（不自動 redirect） --- */
   if (!profile) {
     const next = `/races/${race.slug}/register`;

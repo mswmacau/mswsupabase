@@ -33,7 +33,7 @@ import {
   getMyHyroxRegistrations,
   getPointRules,
 } from "@/lib/queries";
-import { formatDate, todayISO, weekdayLabelOfDate } from "@/lib/utils";
+import { formatDate, isEventStarted, todayISO, weekdayLabelOfDate } from "@/lib/utils";
 import { publicAssetUrl } from "@/lib/assets";
 import { PaymentBadge } from "@/components/hyrox/PaymentBadge";
 import { RegisterWizard } from "@/components/hyrox/RegisterWizard";
@@ -66,9 +66,13 @@ type RequestedEvent =
   | { kind: "ended"; event: HyroxEvent }
   | { kind: "notfound"; event: null };
 
-/** 已結束 = 已封存，或日期已過。無日期（日期待定）不算結束。 */
+/**
+ * 已截止報名 = 已封存，或日期已過，或「活動日已到開始時間」（H-01）。
+ * 無日期（日期待定）不算結束；今日但未到 start_time 仍可報名。
+ */
 function isEventEnded(e: HyroxEvent, today: string): boolean {
   if (e.status === "archived") return true;
+  if (isEventStarted(e.event_date, e.start_time)) return true;
   return Boolean(e.event_date) && (e.event_date as string) < today;
 }
 
@@ -201,10 +205,10 @@ export default async function HyroxRegisterPage({
         {endedEvent ? (
           <div className="card-dark mt-4 p-6 md:p-8">
             <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.18em] text-white/55">
-              <Info size={14} className="flex-none" /> 已結束
+              <Info size={14} className="flex-none" /> 報名已截止
             </div>
             <h2 className="mt-3 text-lg font-black tracking-tight md:text-xl">
-              該場次已結束
+              該場次已截止報名
             </h2>
             <p className="mt-2 min-w-0 break-words text-sm leading-relaxed text-white/70">
               {endedDate
@@ -214,7 +218,7 @@ export default async function HyroxRegisterPage({
                 : endedEvent.title}
             </p>
             <p className="mt-2 break-words text-sm leading-relaxed text-white/70">
-              這一場已經完結，報名已關閉。
+              這一場已經開始或已完結，報名已關閉。
             </p>
             <div className="mt-6 flex flex-col gap-2 sm:flex-row">
               <Link

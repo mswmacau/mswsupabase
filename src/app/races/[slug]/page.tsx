@@ -104,13 +104,11 @@ export async function generateMetadata({
   const { slug } = await params;
   const race = await getRace(slug);
 
-  // 沒有賽事（不存在 / draft / archived）→ noindex
-  if (!race) {
-    return {
-      title: "找不到賽事",
-      robots: { index: false, follow: false },
-    };
-  }
+  /*
+   * M-10（2026-12-11）：不存在的賽事在 metadata 階段直接 404。
+   * 原本回 noindex + title，但頁面本體已經開始串流，狀態碼是 200。
+   */
+  if (!race) notFound();
 
   const dateLabel = formatRaceDate(race);
   const place = race.location ?? "";

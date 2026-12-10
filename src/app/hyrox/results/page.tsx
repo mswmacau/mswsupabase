@@ -622,10 +622,37 @@ function ExtraMetricsLine({
   row,
   indent = false,
 }: {
-  row: { extra_metrics?: Record<string, number> | null; age_group?: string | null };
+  row: {
+    extra_metrics?: Record<string, number> | null;
+    age_group?: string | null;
+    finish_seconds?: number | null;
+  };
   indent?: boolean;
 }) {
   const m = row.extra_metrics ?? {};
+
+  /*
+   * H-02（2026-12-11）：分段相加必須對得上總時間才公開。
+   *
+   * 實際案例：女子雙人 Pro 冠軍 finish 01:27:01，
+   * 但 extra_metrics 的跑步 01:22:36 ＋ 站點 00:51:48 ＋ Roxzone 00:10:04
+   * ＝ 02:24:28，相差 57 分鐘——同一張榜上自相矛盾。
+   * 這些數字是會員自填、管理員核實，程式不應該替它「選一個對的」，
+   * 但也不應該把對不上的分段當成事實公開。
+   *
+   * 規則：分段合計與 finish_seconds 相差超過 max(120 秒, 5%) → 不顯示分段，
+   * 只保留排名／配速（那兩個與總時間一致）。資料修正後自動恢復顯示。
+   */
+  const running = Number(m.running_seconds ?? 0);
+  const functional = Number(m.functional_seconds ?? 0);
+  const roxzone = Number(m.roxzone_seconds ?? 0);
+  const segmentSum = running + functional + roxzone;
+  const finish = Number(row.finish_seconds ?? 0);
+  const segmentsReconciled =
+    segmentSum <= 0 ||
+    finish <= 0 ||
+    Math.abs(segmentSum - finish) <= Math.max(120, finish * 0.05);
+
   const parts: string[] = [];
   if (m.ov_rank) parts.push(`總排名 ${m.ov_rank}`);
   if (m.ag_rank) parts.push(`組別排名 ${m.ag_rank}`);
@@ -633,9 +660,11 @@ function ExtraMetricsLine({
     const s = m.avg_pace_seconds_per_km;
     parts.push(`配速 ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}/km`);
   }
-  if (m.running_seconds) parts.push(`跑步 ${formatFinish(m.running_seconds)}`);
-  if (m.functional_seconds) parts.push(`站點 ${formatFinish(m.functional_seconds)}`);
-  if (m.roxzone_seconds) parts.push(`Roxzone ${formatFinish(m.roxzone_seconds)}`);
+  if (segmentsReconciled) {
+    if (m.running_seconds) parts.push(`跑步 ${formatFinish(m.running_seconds)}`);
+    if (m.functional_seconds) parts.push(`站點 ${formatFinish(m.functional_seconds)}`);
+    if (m.roxzone_seconds) parts.push(`Roxzone ${formatFinish(m.roxzone_seconds)}`);
+  }
   if (parts.length === 0 && !row.age_group) return null;
 
   return (
