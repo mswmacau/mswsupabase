@@ -9,16 +9,16 @@ import {
 import { createClient } from "@/lib/supabase/server";
 import { getAdminAccess } from "@/app/admin/_components/adminAccess";
 import { AdminDeniedCard } from "@/app/admin/_components/AdminDeniedCard";
-import { MODULE_LABELS, canView } from "@/components/adminModules";
+import { MODULE_LABELS, canView, isReadOnly } from "@/components/adminModules";
 import {
   loadMonthRoster,
   loadSessionRoster,
   sessionName,
-  statusText,
   timeRangeText,
-  type RosterEntry,
   type RosterSession,
 } from "@/lib/training-roster";
+import { ManualAddButton } from "./ManualAddDialog";
+import { RosterEntryList } from "./RosterEntryList";
 import {
   currentMacauMonth,
   monthDayLabel,
@@ -55,6 +55,8 @@ export default async function ScheduleRosterPage({
   if (!canView(access, "schedule")) {
     return <AdminDeniedCard moduleLabel={MODULE_LABELS.schedule} />;
   }
+  /** 只讀管理員看得到名單，但不給寫入按鈕（API 端另有 write 守衛，這裡只是不引誘） */
+  const canEdit = !isReadOnly(access, "schedule");
 
   const params = await searchParams;
   const monthParam =
@@ -126,7 +128,8 @@ export default async function ScheduleRosterPage({
           每一場的完整報名紀錄都在這裡——<span className="text-amber-200">待確認</span>、
           <span className="text-emerald-200">已確認</span>、
           <span className="text-red-200">已駁回</span> 三種狀態都會保留，
-          按完確認不會消失。可逐場或整月匯出 CSV（Excel 可直接開）。
+          按完確認不會消失。可直接在名單上確認／駁回／撤銷／刪除，也可手動補登現場報名；
+          逐場或整月都能匯出 CSV（Excel 可直接開）。
         </p>
       </div>
 
@@ -206,83 +209,31 @@ export default async function ScheduleRosterPage({
                 ）
               </p>
             </div>
-            <a
-              href={csvSession}
-              download
-              className="inline-flex min-h-9 items-center gap-1.5 border border-white/20 px-3 text-xs font-semibold text-white/85 transition hover:border-white/45 hover:text-white"
-            >
-              <Download size={13} aria-hidden />
-              匯出這場 CSV
-            </a>
+            <div className="flex flex-wrap items-center gap-2">
+              {canEdit && (
+                <ManualAddButton
+                  sessionId={detail.session.id}
+                  sessionLabel={`${monthDayLabel(detail.session.session_date)} · ${timeRangeText(
+                    detail.session.start_time,
+                    detail.session.end_time
+                  )} · ${sessionName({
+                    title: detail.session.title,
+                    class_name: detail.session.class_name,
+                  })}`}
+                />
+              )}
+              <a
+                href={csvSession}
+                download
+                className="inline-flex min-h-9 items-center gap-1.5 border border-white/20 px-3 text-xs font-semibold text-white/85 transition hover:border-white/45 hover:text-white"
+              >
+                <Download size={13} aria-hidden />
+                匯出這場 CSV
+              </a>
+            </div>
           </div>
 
-          {/* 桌機表格 */}
-          <div className="hidden overflow-x-auto md:block">
-            <table className="w-full min-w-[720px] text-sm">
-              <thead className="bg-white/[0.04] text-left text-xs text-white/50">
-                <tr>
-                  <th className="px-4 py-3 font-medium">#</th>
-                  <th className="px-4 py-3 font-medium">姓名</th>
-                  <th className="px-4 py-3 font-medium">電話</th>
-                  <th className="px-4 py-3 font-medium">狀態</th>
-                  <th className="px-4 py-3 font-medium">報名時間</th>
-                  <th className="px-4 py-3 font-medium">備註</th>
-                </tr>
-              </thead>
-              <tbody>
-                {detail.entries.map((e, i) => (
-                  <tr key={e.checkin_id} className="border-t border-white/10">
-                    <td className="px-4 py-3 text-white/40">{i + 1}</td>
-                    <td className="px-4 py-3 font-semibold text-white">{e.name}</td>
-                    <td className="px-4 py-3 text-white/60">{e.phone ?? "—"}</td>
-                    <td className="px-4 py-3">
-                      <StatusBadge entry={e} />
-                    </td>
-                    <td className="px-4 py-3 text-white/55">
-                      {formatMacau(e.created_at)}
-                    </td>
-                    <td className="px-4 py-3 text-white/50">
-                      {e.admin_note?.trim() || "—"}
-                    </td>
-                  </tr>
-                ))}
-                {detail.entries.length === 0 && (
-                  <tr>
-                    <td colSpan={6} className="px-4 py-8 text-center text-white/45">
-                      這一場目前還沒有人報名。
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          {/* 手機卡片 */}
-          <ul className="divide-y divide-white/10 md:hidden">
-            {detail.entries.map((e, i) => (
-              <li key={e.checkin_id} className="px-4 py-3">
-                <div className="flex items-baseline justify-between gap-3">
-                  <span className="min-w-0 font-semibold text-white">
-                    {i + 1}. {e.name}
-                  </span>
-                  <StatusBadge entry={e} />
-                </div>
-                <p className="mt-1 text-xs text-white/50">
-                  {e.phone ?? "—"} · 報名 {formatMacau(e.created_at)}
-                </p>
-                {e.admin_note?.trim() && (
-                  <p className="mt-1 break-words text-xs text-white/45">
-                    備註：{e.admin_note}
-                  </p>
-                )}
-              </li>
-            ))}
-            {detail.entries.length === 0 && (
-              <li className="px-4 py-6 text-center text-sm text-white/45">
-                這一場目前還沒有人報名。
-              </li>
-            )}
-          </ul>
+          <RosterEntryList entries={detail.entries} canEdit={canEdit} />
         </section>
       )}
 
@@ -419,48 +370,16 @@ export default async function ScheduleRosterPage({
         </div>
       )}
 
-      <p className="text-xs text-white/40">
-        說明：這頁只讀不寫。要確認／駁回報名，請到「待審核 → 簽到」；
-        確認後紀錄仍會留在本頁（狀態顯示「已確認」）。
+      <p className="text-xs leading-relaxed text-white/40">
+        說明：確認／駁回、撤銷已確認、刪除報名、手動補登都在本頁完成，每次寫入都會記入稽核紀錄。
+        撤銷或刪除已確認的報名時，系統會按積分帳本實際寫入的金額退回（一次確認約 60 分）。
+        會員的姓名與電話屬個人資料，只能由會員本人在帳戶設定修改，後台不提供代改。
       </p>
     </div>
   );
 }
 
 /* ---------------------------- 小元件 ---------------------------- */
-
-/** 澳門時間 yyyy/mm/dd hh:mm */
-function formatMacau(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Macau",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).formatToParts(d);
-  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
-  return `${get("year")}/${get("month")}/${get("day")} ${get("hour")}:${get("minute")}`;
-}
-
-function StatusBadge({ entry }: { entry: RosterEntry }) {
-  const cls =
-    entry.status === "approved"
-      ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
-      : entry.status === "rejected"
-        ? "border-red-500/40 bg-red-500/15 text-red-200"
-        : "border-amber-500/40 bg-amber-500/15 text-amber-200";
-  return (
-    <span
-      className={`inline-flex shrink-0 items-center border px-2 py-0.5 text-[11px] font-semibold ${cls}`}
-    >
-      {statusText(entry.status)}
-    </span>
-  );
-}
 
 function Num({ n, tone }: { n: number; tone: "amber" | "emerald" }) {
   if (n === 0) return <span className="text-white/30">0</span>;
