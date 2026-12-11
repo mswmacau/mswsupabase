@@ -215,6 +215,11 @@ async function checkColumn(url, key, target) {
 
 const TEST_MARKERS = ["test", "nokia", "測試", "testtest"];
 
+// 站主本人持有的帳號（2026-12-11 站主確認）：不算測試帳號污染的告警對象。
+// 若日後要讓它們從公開榜單消失，那是「後台標記 is_test」的決定，不是巡檢要報的事。
+// 沒有這份白名單，每天報告都會重複同一條 ⚠️，久了站主會習慣性忽略整份報告。
+const OWNER_ACCOUNTS = ["nokia chan", "nokiababy"];
+
 async function checkLeaderboard(url, key) {
   const res = await request(
     `${url}/rest/v1/public_leaderboard?select=public_code,display_name&limit=50`,
@@ -241,6 +246,14 @@ async function checkLeaderboard(url, key) {
   scanLeaderboard(rows, `共 ${rows.length} 筆`);
 }
 
+const normName = (v) => String(v ?? "").trim().toLowerCase();
+
+/** 只比對顯示名稱（站主帳號的身分依據），不是比對「哪個欄位剛好含 nokia」 */
+function isOwnerAccount(row) {
+  const name = normName(row?.display_name ?? row?.name ?? "");
+  return name !== "" && OWNER_ACCOUNTS.some((a) => normName(a) === name);
+}
+
 function scanLeaderboard(rows, note) {
   const hits = rows.filter((row) =>
     Object.values(row ?? {}).some(
@@ -248,17 +261,28 @@ function scanLeaderboard(rows, note) {
     )
   );
 
-  if (hits.length === 0) {
-    report("pass", "排行榜無測試帳號", `${note}，未發現 test／nokia／測試 字樣`);
+  // 先排除站主自有帳號，只有「白名單以外」的命中才算可疑
+  const ownerHits = hits.filter(isOwnerAccount);
+  const suspicious = hits.filter((r) => !isOwnerAccount(r));
+  const ownerNames = ownerHits.map((r) => r.display_name ?? r.name ?? "?").join("、");
+
+  if (suspicious.length === 0) {
+    report(
+      "pass",
+      ownerHits.length > 0 ? "排行榜：僅站主自有帳號（已排除）" : "排行榜無測試帳號",
+      `${note}，未發現白名單以外的 test／nokia／測試 字樣` +
+        (ownerHits.length > 0 ? `｜已排除站主帳號：${ownerNames}` : "")
+    );
     return;
   }
+
   report(
     "warn",
-    `排行榜疑似有測試帳號（${hits.length} 筆）`,
-    hits
+    `排行榜疑似有測試帳號（${suspicious.length} 筆）`,
+    suspicious
       .slice(0, 5)
       .map((r) => `${r.display_name ?? r.name ?? r.public_code ?? "?"}`)
-      .join("、")
+      .join("、") + (ownerHits.length > 0 ? `｜（站主帳號 ${ownerNames} 已排除）` : "")
   );
 }
 
