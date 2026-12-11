@@ -6,6 +6,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   BarChart3,
+  Bug,
   CalendarDays,
   CalendarRange,
   ClipboardCheck,
@@ -52,8 +53,9 @@ import { useOverlay } from "@/app/admin/members/useOverlay";
  * ── 為什麼桌面前一版會「看不到最後一項」──────────────────────────────
  * 舊版桌面把分組攤平成 FLAT_LINKS，分組標題只存在於手機抽屜，於是 1440×900
  * 看到的是一條 20 項長清單。第一階段已改為桌面也渲染 GROUPS（34px 列高）。
- * 現在 17 項／7 組（2026-12-02 加「活動名單」；原註解的 15 項已過時——ISSUE-46）：
- * 17×34 + 7×~19 + padding ≈ 720px，
+ * 現在 18 項／7 組（2026-12-02 加「活動名單」；2026-12-11 加「錯誤記錄」；
+ * 原註解的 15 項已過時——ISSUE-46）：
+ * 18×34 + 7×~19 + padding ≈ 754px，
  * 容器可用高度 820px，**不需要內部滾動**（驗算見下方常數註解）。
  * 舊版 14 項時為 606px；加一項只多 34px，仍在預算內。
  *
@@ -97,7 +99,7 @@ interface NavGroup {
 }
 
 /**
- * 17 項 / 7 組。圖示互不重複（S3-1：先前 ClipboardCheck 同時用在
+ * 18 項 / 7 組。圖示互不重複（S3-1：先前 ClipboardCheck 同時用在
  * 簽到與跑步、Gift 同時用在發券與禮品、TicketCheck 同時用在兌換與優惠券）。
  */
 const GROUPS: NavGroup[] = [
@@ -160,6 +162,11 @@ const GROUPS: NavGroup[] = [
     items: [
       // 只在追查問題時看 → 視覺弱化（不隱藏）
       { href: "/admin/audit-log", label: "操作紀錄", icon: ScrollText, muted: true },
+      // 錯誤紀錄（20261211）：與操作紀錄同屬「出事了來這裡查」，
+      // 所以放同一組、不另開群組。**不加 muted**：它是「有事要看」，
+      // 弱化會讓人忽略；第二級管理員（read）也看得到（後端 GET 對 read 開放，
+      // PATH_MODULE 已有 /admin/errors → errors，canView 對 read 回 true）。
+      { href: "/admin/errors", label: "錯誤記錄", icon: Bug },
     ],
   },
 ];
