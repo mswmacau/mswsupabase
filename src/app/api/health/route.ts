@@ -2,94 +2,112 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 
 /**
- * GET /api/health — Health check / keep-alive（公開）
+ * GET /api/health — 網站健康檢查（公開、唯讀）
  *
- * L-04（2026-12-11，站主指示修正）：
- *   舊版只回 { ok:true, ts }，完全不查 DB。Supabase 暫停或連不上時，
- *   uptime 監控仍然是綠燈，最後由會員先發現網站壞掉。
+ * 【此路由故意公開】只回「服務是否活著＋資料庫連得上」，不含任何業務資料、
+ * 不含任何金鑰／連線字串／DB 錯誤原文。任何人打進來都只看得到 ok/db/time/version。
  *
- *   新行為：每次請求做一次「最輕」的 DB 探測（head count，不取資料列），
- *   並用 2 秒硬性 timeout 包住。
- *     · DB 正常 → 200 { ok:true, db:"ok", db_ms }
- *     · DB 失敗／超時 → 503 { ok:false, db:"down", db_ms, reason }
+ * 用途：UptimeRobot 之類的外部監控定期呼叫，判斷「服務活著 + 資料庫連得上」。
+ * 為什麼要查 DB：Supabase 免費版長時間無活動會被暫停；只回 200 的 liveness
+ * 檢查在 DB 掛掉時仍然是綠燈，最後由會員先發現網站壞掉（L-04）。
  *
- *   2 秒 timeout 是關鍵：免費版 Supabase 從暫停喚醒可能要幾秒，
- *   沒有 timeout 的 health check 會拖垮監控（舊註解擔心的正是這件事）。
- *   寧願回一個明確的 503，也不要讓監控等到 timeout 才判斷。
+ * 回應契約：
+ *   { ok: true,  db: "ok",           time: ISO, version }  → 200
+ *   { ok: false, db: "error",        time: ISO, version }  → 503（服務跑得動但 DB 查詢報錯／超時）
+ *   { ok: false, db: "unconfigured", time: ISO, version }  → 503（Supabase 環境變數未設定）
  *
- * 另外保留 `?deep=0`：只做 liveness（不查 DB），給「只要知道 process 還在」
- * 的場景用；預設仍然是 deep（問 DB），因為站主要的正是「DB 掛了要紅燈」。
+ * 探測方式：對 `events` 做 head+count（只回筆數、不取任何資料列），
+ * 不查 profiles／point_transactions 等含個資的表。
+ * 2 秒硬性 timeout：免費版從暫停喚醒可能要幾秒，寧願回明確的 503，
+ * 也不要讓監控一直等到 timeout 才判斷。
  *
- * 快取：一律 no-store，監控每次都要拿到即時狀態。
+ * `?deep=0`：只做 liveness（不查 DB，db:"skipped"），給 keep-alive 用。
+ * 快取：一律 no-store + force-dynamic，監控每次都要拿到即時狀態。
  */
 
 export const dynamic = "force-dynamic";
 
 const DB_TIMEOUT_MS = 2000;
 
-type DbProbe = { ok: boolean; ms: number; reason?: string };
+/** git short hash（Vercel 會注入）＞ 自訂版本號 ＞ package.json 版本 */
+const VERSION =
+  (process.env.NEXT_PUBLIC_APP_VERSION ?? "").trim() ||
+  (process.env.VERCEL_GIT_COMMIT_SHA ?? "").trim().slice(0, 7) ||
+  "0.1.0";
+
+type DbState = "ok" | "error" | "unconfigured";
+
+type DbProbe = { state: DbState; ms: number; reason?: string };
+
+const NO_STORE = { "cache-control": "no-store" } as const;
+
+function payload(state: DbState, ms: number, reason?: string) {
+  return {
+    ok: state === "ok",
+    db: state,
+    time: new Date().toISOString(),
+    version: VERSION,
+    db_ms: ms,
+    ...(reason ? { reason } : {}),
+  };
+}
 
 async function probeDb(): Promise<DbProbe> {
   const started = Date.now();
   try {
     const supabase = await createClient();
     if (!supabase) {
-      return { ok: false, ms: 0, reason: "not_configured" };
+      return { state: "unconfigured", ms: 0 };
     }
 
-    // head + count：只回筆數，不傳任何資料列（profiles 的 RLS 不影響「連得上」的判斷）
+    // head + count：只回筆數，不傳任何資料列（不碰 profiles 等含個資的表）
     const query = supabase
-      .from("profiles")
+      .from("events")
       .select("id", { count: "exact", head: true })
       .limit(1);
 
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {
-      setTimeout(() => reject(new Error("db_timeout")), DB_TIMEOUT_MS);
+      timer = setTimeout(() => reject(new Error("db_timeout")), DB_TIMEOUT_MS);
     });
 
-    const result = (await Promise.race([query, timeout])) as {
-      error: { message?: string } | null;
-    };
-
-    if (result.error) {
-      return { ok: false, ms: Date.now() - started, reason: "db_error" };
+    try {
+      const result = (await Promise.race([query, timeout])) as {
+        error: { code?: string } | null;
+      };
+      if (result.error) {
+        // 只回代碼，不回 DB 錯誤原文（避免洩漏 schema 細節）
+        return {
+          state: "error",
+          ms: Date.now() - started,
+          reason: result.error.code ?? "db_error",
+        };
+      }
+      return { state: "ok", ms: Date.now() - started };
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-    return { ok: true, ms: Date.now() - started };
   } catch (err) {
     const reason =
-      err instanceof Error && err.message === "db_timeout"
-        ? "db_timeout"
-        : "unreachable";
-    return { ok: false, ms: Date.now() - started, reason };
+      err instanceof Error && err.message === "db_timeout" ? "db_timeout" : "unreachable";
+    return { state: "error", ms: Date.now() - started, reason };
   }
 }
 
 export async function GET(request: Request) {
-  const url = new URL(request.url);
-  const deep = url.searchParams.get("deep") !== "0";
+  const deep = new URL(request.url).searchParams.get("deep") !== "0";
 
   if (!deep) {
     return NextResponse.json(
-      { ok: true, service: "msw", mode: "live", ts: Date.now() },
-      { status: 200, headers: { "cache-control": "no-store" } }
+      { ok: true, db: "skipped", time: new Date().toISOString(), version: VERSION, mode: "live" },
+      { status: 200, headers: NO_STORE }
     );
   }
 
   const db = await probeDb();
 
   return NextResponse.json(
-    {
-      ok: db.ok,
-      service: "msw",
-      mode: "deep",
-      db: db.ok ? "ok" : "down",
-      db_ms: db.ms,
-      ...(db.reason ? { reason: db.reason } : {}),
-      ts: Date.now(),
-    },
-    {
-      status: db.ok ? 200 : 503,
-      headers: { "cache-control": "no-store" },
-    }
+    { ...payload(db.state, db.ms, db.reason), mode: "deep" },
+    { status: db.state === "ok" ? 200 : 503, headers: NO_STORE }
   );
 }
