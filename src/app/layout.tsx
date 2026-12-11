@@ -6,6 +6,7 @@ import { Footer } from "@/components/Footer";
 import { SetupBanner } from "@/components/SetupBanner";
 import { NavProgress } from "@/components/NavProgress";
 import { PageViewBeacon } from "@/components/tracking/PageViewBeacon";
+import { ErrorReporter } from "@/components/ErrorReporter";
 import { getCurrentProfile } from "@/lib/supabase/server";
 import {
   getSiteContact,
@@ -131,6 +132,7 @@ export default async function RootLayout({
         />
         {/* 頁面停留追蹤（T-22）：零 UI、零 CLS，只送出匿名 beacon，不出現在 DOM */}
         <PageViewBeacon isMember={Boolean(profile)} />
+        <ErrorReporter />
       </body>
     </html>
   );

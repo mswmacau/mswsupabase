@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect } from "react";
 import { AlertTriangle, RotateCw } from "lucide-react";
+import { reportClientError } from "@/components/ErrorReporter";
 
 /**
  * 全站錯誤邊界（M-05，2026-12-11）。
@@ -26,6 +28,18 @@ export default function GlobalRouteError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  /* 2026-12-11：只加記錄，不改下方任何 UI 文案與樣式。
+     走 reportClientError 與 ErrorReporter 共用同一組去重（60 秒），
+     使用者連按「重試一次」不會把同一筆錯誤灌成一排。 */
+  useEffect(() => {
+    reportClientError({
+      source: "boundary",
+      message: error.message || "Route error",
+      stack: error.stack,
+      digest: error.digest,
+    });
+  }, [error]);
+
   return (
     <section className="container-msw flex min-h-[60vh] flex-col justify-center py-24">
       <span className="inline-flex w-fit items-center gap-2 border border-amber-500/40 bg-amber-500/10 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.18em] text-amber-300">

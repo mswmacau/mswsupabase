@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect } from "react";
 import { RotateCw } from "lucide-react";
+import { reportClientError } from "@/components/ErrorReporter";
 
 /**
  * 根錯誤邊界（M-05，2026-12-11）。
@@ -21,6 +23,18 @@ export default function GlobalError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  /* 2026-12-11：只加記錄，UI 不動。
+     走同一支 reportClientError，帶 Next 的 digest（root layout 掛掉時
+     沒有 pathname 以外的上下文，digest 是對 server log 的唯一線索）。 */
+  useEffect(() => {
+    reportClientError({
+      source: "boundary",
+      message: error.message || "Global error",
+      stack: error.stack,
+      digest: error.digest,
+    });
+  }, [error]);
+
   return (
     <html lang="zh-Hant">
       <body
