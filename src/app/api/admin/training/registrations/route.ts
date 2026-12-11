@@ -27,6 +27,7 @@ import { revalidatePath } from "next/cache";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { authorizeModule } from "@/lib/admin-guard";
 import { writeAuditLog } from "@/lib/audit";
+import { todayISO } from "@/lib/utils";
 import {
   isUuid,
   jsonBadJson,
@@ -367,6 +368,30 @@ export async function PATCH(request: Request) {
       .maybeSingle();
 
     if (!row) return jsonNotFound("找不到這筆報名紀錄，可能已被刪除。");
+
+    /*
+     * ISSUE-70 缺的另一半：
+     * 「待審核」頁的 approve 有擋未來場次（review-checkin/route.ts），
+     * 但本頁 PATCH 直接呼叫同一支 review_checkin，而該 RPC 本身沒有
+     * 日期判斷——等於從名單頁可以對尚未舉行的場次先發 60 分。
+     * 這裡補回與舊路由完全相同的守衛；日期取不到時不擋，
+     * 寧可放行也不要讓審核卡死（與既有行為一致）。
+     */
+    if (action === "approve") {
+      const { data: sess } = await supabase
+        .from("training_sessions")
+        .select("session_date")
+        .eq("id", row.session_id as string)
+        .maybeSingle();
+      const sessionDate =
+        (sess as { session_date?: string } | null)?.session_date ?? "";
+      if (/^\d{4}-\d{2}-\d{2}$/.test(sessionDate) && sessionDate > todayISO()) {
+        return jsonValidation(
+          { checkin_id: "場次尚未舉行，無法核可簽到。" },
+          "場次尚未舉行，無法核可簽到。"
+        );
+      }
+    }
 
     if (action === "revoke") {
       const { data, error } = await supabase.rpc("revoke_checkin", {

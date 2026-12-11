@@ -249,6 +249,22 @@ begin
     return new;
   end if;
 
+  /*
+   * UPDATE 分支的保護（2026-12-11 補）：
+   * 這支 trigger 原本只掛 INSERT，於是會員用 submit_event_payment_proof
+   * 重交付款截圖時可以把 payment_amount_cents 改成任意值
+   * （本機實測 6000 → 0，審核清單上就出現一張 0 元待審單）。
+   *
+   * 掛上 UPDATE 後要避免另一個方向的破壞：會員對「已由管理員審核」的列
+   * 做任何 UPDATE（例如改備註）時，金額與狀態不得被降級回 pending_review。
+   * 因此已審核狀態一律凍結原值。
+   */
+  if tg_op = 'UPDATE' and old.payment_status in ('confirmed', 'rejected') then
+    new.payment_amount_cents := old.payment_amount_cents;
+    new.payment_status := old.payment_status;
+    return new;
+  end if;
+
   select coalesce(e.fee_cents, 0),
          case when e.registration_config is not null
                    and jsonb_typeof(e.registration_config) = 'object'
@@ -288,6 +304,13 @@ revoke all on function public.trg_event_reg_force_payment()
 drop trigger if exists event_reg_z_force_payment on public.event_registrations;
 create trigger event_reg_z_force_payment
   before insert on public.event_registrations
+  for each row execute function public.trg_event_reg_force_payment();
+
+-- 同一支函式再掛 UPDATE：堵住 submit_event_payment_proof 的自填金額缺口
+-- （該 RPC 是 SECURITY DEFINER 的 UPDATE，原 trigger 只掛 INSERT 攔不到）
+drop trigger if exists event_reg_z_force_payment_upd on public.event_registrations;
+create trigger event_reg_z_force_payment_upd
+  before update on public.event_registrations
   for each row execute function public.trg_event_reg_force_payment();
 
 -- 讓 PostgREST 立刻看到新函式

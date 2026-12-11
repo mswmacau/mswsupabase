@@ -423,7 +423,17 @@ export function statusText(status: RosterStatus): string {
 
 /** CSV 儲存格跳脫：含逗號 / 雙引號 / 換行時用雙引號包住，內部雙引號加倍 */
 function cell(value: string | number | null | undefined): string {
-  const raw = value === null || value === undefined ? "" : String(value);
+  let raw = value === null || value === undefined ? "" : String(value);
+  /*
+   * CSV 公式注入（OWASP CSV Injection）：
+   * Excel／LibreOffice 開啟 CSV 時，儲存格若以 = + - @ 或前導 tab / CR
+   * 開頭，會被當成公式執行（=cmd()、=HYPERLINK(...) 等）。姓名與備註
+   * 都是會員或管理員可控的文字，必須先中和，再做引號跳脫。
+   * 只對字串生效：數字欄位（例如負數 delta）不該被加上單引號。
+   */
+  if (typeof value === "string" && /^[=+\-@\t\r]/.test(raw)) {
+    raw = "'" + raw;
+  }
   if (/[",\r\n]/.test(raw)) return `"${raw.replace(/"/g, '""')}"`;
   return raw;
 }

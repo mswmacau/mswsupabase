@@ -344,13 +344,20 @@ begin
        * 不做補發，結果狀態變已確認但分數停在 0（本機測試就是這個情況）。
        * 只補差額而不重插同 ref 的正向帳，才不會撞 uq_point_tx_per_ref。
        */
-      v_expected := public.setting_num('points_per_checkin', 10)::int;
-      if exists (
-        select 1 from public.point_transactions
-         where ref_id = v_id and ref_type = 'event_participation'
-      ) then
-        v_expected := v_expected + public.setting_num('event_bonus', 50)::int;
-      end if;
+      /*
+       * 應發額必須取「這筆報名當初實際發出的正向帳總和」，不能用
+       * app_settings 的當前值重算：
+       *   · 站主日後把 event_bonus 由 50 改成 80，對舊簽到做
+       *     「撤銷 → 補登」就會變成撤銷 -60、補登 +90，會員平白多 30 分。
+       *   · 反向調低也一樣會少給。
+       * 只加總 checkin / event_participation 兩種原始正向帳，剛好等於
+       * 當初實發金額，與設定值漂移完全解耦。
+       */
+      select coalesce(sum(delta), 0)::integer
+        into v_expected
+        from public.point_transactions
+       where ref_id = v_id
+         and ref_type in ('checkin', 'event_participation');
 
       select coalesce(sum(delta), 0)
         into v_net
