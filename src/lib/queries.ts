@@ -2751,6 +2751,8 @@ const ADMIN_MODULE_KEYS: readonly AdminModule[] = [
   "coaches",
   "theme",
   "audit",
+  // errors（20261211）：錯誤記錄 /admin/errors；第二級 read、第一級 full
+  "errors",
 ] as const;
 
 /** 13 個模組填同一個值（保證回傳的鍵齊全，不是 Partial） */

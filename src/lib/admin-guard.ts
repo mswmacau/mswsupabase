@@ -68,7 +68,14 @@ export type AdminModule =
   | "slides"
   | "coaches"
   | "theme"
-  | "audit";
+  | "audit"
+  /*
+   * errors（20261211）：自家錯誤記錄 /admin/errors。
+   * SQL 端 admin_module_access 對第二級回 'read'（可看不可改），
+   * 第一級 full。新增它的原因：錯誤記錄含會員回報的頁面路徑與訊息，
+   * 不是每個第二級管理員都該能「標記已處理」（那會讓真的問題被蓋掉）。
+   */
+  | "errors";
 
 /** 模組權限等級 */
 export type ModuleAccess = "full" | "read" | "none";

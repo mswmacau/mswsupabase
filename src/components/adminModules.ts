@@ -35,6 +35,7 @@ export const MODULE_LABELS: Record<AdminModule, string> = {
   coaches: "教練",
   theme: "外觀設定",
   audit: "操作紀錄",
+  errors: "錯誤記錄",
 };
 
 /**
@@ -61,6 +62,7 @@ export const FULL_ACCESS: AdminAccess = {
   coaches: "full",
   theme: "full",
   audit: "full",
+  errors: "full",
 };
 
 
@@ -114,6 +116,9 @@ export const PATH_MODULE: Record<string, AdminModule> = {
   "/admin/coaches": "coaches",
   "/admin/site-settings": "theme",
   "/admin/audit-log": "audit",
+  // 錯誤記錄（20261211）：第二級 read、第一級 full。列入對照表是為了讓
+  // 側欄與「直接打 URL」用同一份判斷（頁面本身仍會自己做一次 canView）。
+  "/admin/errors": "errors",
 };
 
 /**
