@@ -20,14 +20,14 @@
 --      每呼叫一次會員就被多扣一次分。
 --
 -- 本檔做三件事：
---   §1 重建 reverse_checkin_points：補 is_admin() 守衛 + 冪等（計入 checkin_revoke）
+--   §1 重建 reverse_checkin_points：補 is_admin() 守衛 + 冪等（計入 checkin_revoke / checkin_restore）
 --   §2 四支函式的授權收緊：revoke from public, anon；grant to authenticated
 --   §3 reload schema + 驗證 SQL
 --
 -- 刻意「不改」的東西：
 --   · 不動 revoke_checkin / delete_checkin / admin_add_checkin 的函式本體
 --     （它們已有 is_admin()，屬授權過寬但不可利用；改本體風險大於收益）
---   · 不動其他 migration 的 SQL（見檔尾排查清單，另案處理）
+--   · 不動其他 migration 的 SQL（同批全 repo 排查清單見交付報告，另案處理）
 --
 -- 可重複執行：全部 create or replace / revoke 具冪等性，
 --             不 drop 任何物件、不改任何資料。
