@@ -13,6 +13,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { normalizePhoneIntl } from "@/lib/profile-fields";
 
 export function ProfileForm({
   email,
@@ -28,6 +29,7 @@ export function ProfileForm({
   const [tel, setTel] = useState(phone);
   const [profileMsg, setProfileMsg] = useState<string | null>(null);
   const [profileErr, setProfileErr] = useState<string | null>(null);
+  const [profileFields, setProfileFields] = useState<Record<string, string>>({});
   const [savingProfile, setSavingProfile] = useState(false);
 
   const [oldPw, setOldPw] = useState("");
@@ -40,6 +42,42 @@ export function ProfileForm({
   async function saveProfile(e: React.FormEvent) {
     e.preventDefault();
     if (savingProfile) return;
+
+    /*
+     * 個人資料原本完全沒有前端驗證：電話「abc」會直接寫入 profiles，
+     * 顯示名稱 1 個字也照收。
+     *
+     * 2026-12-13 第三方驗證修正：
+     *   · 電話改用 7–15 位數字（港澳／內地／海外都收），唔好硬鎖澳門 8 位
+     *   · 舊資料本身只有 1 個字的顯示名稱，未改動就放行，
+     *     否則管理員／會員只改電話也會被卡死
+     *   · 電話同理：舊號碼可能是舊口徑（例如只剩 5 位），未改動就放行，
+     *     而且不送出（見下方 patch），免得把原有號碼覆蓋成 null
+     */
+    const nextErrors: Record<string, string> = {};
+    const trimmedName = name.trim();
+    const originalName = displayName.trim();
+    if (
+      trimmedName !== "" &&
+      trimmedName !== originalName &&
+      (trimmedName.length < 2 || trimmedName.length > 40)
+    ) {
+      nextErrors.name = "顯示名稱需 2–40 個字（留空表示不設定）。";
+    }
+    const trimmedTel = tel.trim();
+    const originalTel = phone.trim();
+    const telChanged = trimmedTel !== originalTel;
+    const normalizedTel = trimmedTel === "" ? null : normalizePhoneIntl(trimmedTel);
+    if (telChanged && trimmedTel !== "" && normalizedTel === null) {
+      nextErrors.phone = "電話請填 7–15 位數字（可加 +、-、空格，支援港澳、內地及海外）。";
+    }
+    setProfileFields(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      setProfileErr("請先修正以下欄位。");
+      setProfileMsg(null);
+      return;
+    }
+
     const supabase = createClient();
     if (!supabase) {
       setProfileErr("尚未連接 Supabase，請稍後再試。");
@@ -56,9 +94,14 @@ export function ProfileForm({
         setProfileErr("登入逾期，請重新登入。");
         return;
       }
+      const patch: { display_name: string | null; phone?: string | null } = {
+        display_name: trimmedName || null,
+      };
+      // 電話未改動就不送：舊號碼可能不符新口徑，硬送正規化結果（null）會清掉原有資料
+      if (telChanged) patch.phone = normalizedTel;
       const { error } = await supabase
         .from("profiles")
-        .update({ display_name: name.trim() || null, phone: tel.trim() || null })
+        .update(patch)
         .eq("id", user.id);
       if (error) {
         setProfileErr("儲存失敗，請稍後再試。");
@@ -144,20 +187,35 @@ export function ProfileForm({
             onChange={(e) => setName(e.target.value)}
             maxLength={40}
             autoComplete="nickname"
+            aria-invalid={profileFields.name ? true : undefined}
+            aria-describedby={profileFields.name ? "pf-name-err" : undefined}
           />
+          {profileFields.name && (
+            <p id="pf-name-err" role="alert" className="mt-1 text-xs text-red-300">
+              {profileFields.name}
+            </p>
+          )}
         </div>
 
         <div>
           <label className="label" htmlFor="pf-phone">電話</label>
           <input
             id="pf-phone"
+            type="tel"
             className="field min-h-11"
             value={tel}
             onChange={(e) => setTel(e.target.value)}
-            maxLength={20}
+            maxLength={30}
             inputMode="tel"
             autoComplete="tel"
+            aria-invalid={profileFields.phone ? true : undefined}
+            aria-describedby={profileFields.phone ? "pf-phone-err" : undefined}
           />
+          {profileFields.phone && (
+            <p id="pf-phone-err" role="alert" className="mt-1 text-xs text-red-300">
+              {profileFields.phone}
+            </p>
+          )}
         </div>
 
         <button

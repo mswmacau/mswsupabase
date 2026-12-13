@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Loader2, Save } from "lucide-react";
+import { normalizePhoneIntl } from "@/lib/profile-fields";
 import { Modal, ErrorBanner } from "./ui";
 import {
   isOkEnvelope,
@@ -37,9 +38,30 @@ export function MemberEditDialog({
   const needsReason = status !== "active";
 
   async function submit() {
-    setSaving(true);
     setError(null);
     setFields({});
+
+    /*
+     * 電話是選填，但填了就要是 7–15 位數字（港澳／內地／海外都收）。
+     * 原本只 trim 就送出，後端亦只限長度 → 「abc」會被真的寫進 profiles。
+     *
+     * 2026-12-13 第三方驗證：舊會員的電話可能是舊口徑（例如只剩 5 位、
+     * 或帶奇怪分隔符）。管理員只改名稱／狀態時，電話未改動就放行，
+     * 唔准因為一個不相干的舊欄位卡死整個儲存。
+     */
+    const trimmedPhone = phone.trim();
+    const originalPhone = (member.phone ?? "").trim();
+    const phoneChanged = trimmedPhone !== originalPhone;
+    const normalizedPhone =
+      trimmedPhone === "" ? null : normalizePhoneIntl(trimmedPhone);
+    if (phoneChanged && trimmedPhone !== "" && normalizedPhone === null) {
+      setFields({
+        phone: "電話請填 7–15 位數字（可加 +、-、空格，支援港澳、內地及海外）。",
+      });
+      return;
+    }
+
+    setSaving(true);
 
     const payload: Record<string, unknown> = {
       userId: member.member_id,
@@ -47,8 +69,9 @@ export function MemberEditDialog({
       role,
       status,
     };
-    const trimmedPhone = phone.trim();
-    if (trimmedPhone && trimmedPhone !== (member.phone ?? "")) payload.phone = trimmedPhone;
+    if (normalizedPhone && normalizedPhone !== (member.phone ?? "")) {
+      payload.phone = normalizedPhone;
+    }
     if (needsReason) payload.status_reason = reason.trim();
 
     try {
@@ -144,11 +167,14 @@ export function MemberEditDialog({
           </label>
           <input
             id="member-edit-phone"
+            type="tel"
+            inputMode="tel"
+            autoComplete="tel"
             className="field"
             value={phone}
             onChange={(event) => setPhone(event.target.value)}
             placeholder={member.phone ? "" : "未設定（留空表示不變更）"}
-            inputMode="tel"
+            maxLength={30}
           />
           {fields.phone && <p className="mt-1 text-xs text-red-300">{fields.phone}</p>}
         </div>

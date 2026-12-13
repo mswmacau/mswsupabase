@@ -223,7 +223,7 @@ export function ManualAddDialog({
               />
               <input
                 id="msw-member-search"
-                type="text"
+                type="search"
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 maxLength={40}

@@ -570,6 +570,9 @@ export function RaceForm({ mode, race, onClose, onSaved }: RaceFormProps) {
                   <input
                     id="rf-album"
                     className="field"
+                    type="url"
+                    inputMode="url"
+                    autoComplete="url"
                     value={form.albumUrl}
                     onChange={(e) => setField("albumUrl", e.target.value)}
                     maxLength={500}

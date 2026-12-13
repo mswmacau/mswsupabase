@@ -44,6 +44,16 @@ export function MonthlyIssueForm({
       return;
     }
 
+    /*
+     * 有效天數：API 會把超界值靜默夾到 1–3650，使用者以為發了 99999 天其實只有 3650。
+     * 這裡先驗，超出就講清楚。
+     */
+    const days = Number(daysRef.current?.value ?? 90);
+    if (!Number.isInteger(days) || days < 1 || days > 3650) {
+      setError("有效天數需為 1–3650 的整數。");
+      return;
+    }
+
     // 防呆：對已發放過的會員重複發券時先二次確認
     const already = selected.filter(
       (id) => rows.find((r) => r.user_id === id)?.has_coupon
@@ -72,7 +82,7 @@ export function MonthlyIssueForm({
           month,
           title: titleRef.current?.value ?? "",
           description: descRef.current?.value ?? "",
-          days: Number(daysRef.current?.value ?? 90),
+          days,
         }),
       });
       const data = (await res.json()) as { ok: boolean; error?: string; message?: string };
@@ -186,6 +196,8 @@ export function MonthlyIssueForm({
             type="number"
             defaultValue={90}
             min={1}
+            max={3650}
+            step={1}
             className="field"
           />
         </div>

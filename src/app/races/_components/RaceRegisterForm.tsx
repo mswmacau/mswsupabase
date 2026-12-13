@@ -124,7 +124,6 @@ const cpLength = (s: string) => Array.from(s).length;
 
 const NAME_MIN = 2;
 const NAME_MAX = 60;
-const PHONE_MIN = 6;
 const PHONE_MAX = 20;
 const PHONE_RE = /^[0-9+\- ]+$/;
 const NOTE_MAX = 1000;
@@ -335,10 +334,21 @@ export function RaceRegisterForm({
 
     const tel = phone.trim();
     if (!tel) errs.phone = "請填寫聯絡電話。";
-    else if (tel.length < PHONE_MIN || tel.length > PHONE_MAX)
-      errs.phone = `電話需 ${PHONE_MIN} 到 ${PHONE_MAX} 個字元。`;
+    else if (tel.length > PHONE_MAX)
+      errs.phone = `電話最多 ${PHONE_MAX} 個字元。`;
     else if (!PHONE_RE.test(tel))
       errs.phone = "電話只能包含數字、+、- 與空格。";
+    else {
+      /*
+       * 只數「數字」：原本只驗 6 個字元與允許的符號，
+       * 「------」這種亂填也會過。澳門／香港／內地號碼去掉分隔符後
+       * 應為 7–15 位（E.164 上限），少於 7 位一律報錯。
+       */
+      const digits = tel.replace(/[\s-]/g, "").replace(/^\+/, "");
+      if (digits.length < 7 || digits.length > 15) {
+        errs.phone = "電話需 7 到 15 位數字（例：66123456 或 +8613812345678）。";
+      }
+    }
 
     if (!gender) errs.gender = "請選擇性別。";
     return errs;

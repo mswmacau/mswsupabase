@@ -15,6 +15,9 @@ import { AlertCircle, ArrowLeft, CheckCircle2, Loader2, Mail } from "lucide-reac
 import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 
+/** 與登入／註冊頁同一個電郵口徑 */
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
   const [pending, setPending] = useState(false);
@@ -27,6 +30,11 @@ export default function ForgotPasswordPage() {
     const target = email.trim();
     if (target === "") {
       setError("請填寫電郵。");
+      return;
+    }
+    // 原本只驗空字串，`abc` 會直接送去 Supabase 換回英文錯誤；先在本頁講人話。
+    if (!EMAIL_PATTERN.test(target)) {
+      setError("電郵格式不正確，請檢查後再試。");
       return;
     }
     const supabase = createClient();

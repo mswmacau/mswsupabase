@@ -679,6 +679,8 @@ function MemberPicker({
             />
             <input
               id={id}
+              type="search"
+              autoComplete="off"
               className="field pl-9"
               value={query}
               placeholder="輸入會員名稱搜尋"

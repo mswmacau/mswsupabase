@@ -194,7 +194,11 @@ export function PinDialog({
           <input
             id="pin-days"
             className="field"
+            type="number"
             inputMode="numeric"
+            min={1}
+            max={3650}
+            step={1}
             value={days}
             onChange={(event) => setDays(event.target.value)}
             data-autofocus

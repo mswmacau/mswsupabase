@@ -47,6 +47,27 @@ export const FULL_NAME_MIN = 2;
 export const FULL_NAME_MAX = 40;
 export const PHONE_MAX = 30;
 
+/** 國際電話位數（去掉 +、-、空格、括號後）：7–15 位數字 */
+export const PHONE_INTL_MIN = 7;
+export const PHONE_INTL_MAX = 15;
+
+/**
+ * 國際電話正規化（會員個人資料／後台會員編輯用）：
+ *   · 接受港澳、內地及海外號碼，唔再硬鎖澳門 8 位
+ *   · 容許 +、-、空格、括號、點號等常見分隔符
+ *   · 去掉分隔符與開頭 + 後，必須是 7–15 位數字，入庫只存數字
+ * 註冊／補實名的伺服器口徑（normalizePhone）暫時維持澳門 8 位，
+ * 這個較寬的口徑只用於「會員自己改資料」與「管理員改會員」。
+ */
+export function normalizePhoneIntl(raw: string): string | null {
+  const cleaned = raw.replace(/[\s\-().]/g, "").replace(/^\+/, "");
+  // 澳門 +853 後面剛好 8 位時剝掉國碼，與舊資料的 8 位本地號碼保持一致
+  const local = cleaned.replace(/^853(?=[0-9]{8}$)/, "");
+  return new RegExp(`^[0-9]{${PHONE_INTL_MIN},${PHONE_INTL_MAX}}$`).test(local)
+    ? local
+    : null;
+}
+
 /**
  * 電話正規化（澳門寬鬆口徑）
  *   "+853 6612 3456" / "853-66123456" / "66123456" → "66123456"

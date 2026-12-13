@@ -48,6 +48,7 @@ export function RunUploadForm({
   // ISSUE-71：錯誤區塊在表單頂部，使用者在底部按提交時看不到 → 自動捲回並聚焦
   const errorRef = useRef<HTMLDivElement | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ km?: string; note?: string }>({});
   const [preview, setPreview] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string>("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -77,14 +78,39 @@ export function RunUploadForm({
     const periodMonth = (e.currentTarget.elements.namedItem("period_month") as HTMLSelectElement)?.value;
     const noteRaw = (e.currentTarget.elements.namedItem("note") as HTMLInputElement)?.value;
 
-    if (!selectedFile) {
-      setError("請先上傳跑步紀錄截圖。");
-      return;
+    /*
+     * 表單加了 noValidate：不再讓瀏覽器用（可能是英文的）原生氣泡擋提交，
+     * 公里數與備註一律由這裡用繁中逐欄錯誤處理。
+     * 公里數口徑與 DB numeric(8,2)、API 上限一致：0.01–200，最多兩位小數。
+     */
+    const nextErrors: { km?: string; note?: string } = {};
+    const kmText = String(kmRaw ?? "").trim();
+    let km = Number.NaN;
+    if (kmText === "") {
+      nextErrors.km = "請填寫公里數。";
+    } else if (!/^\d+(\.\d{1,2})?$/.test(kmText)) {
+      nextErrors.km = "公里數只可填數字，最多兩位小數（例：5.25）。";
+    } else {
+      km = Number(kmText);
+      if (km < 0.01 || km > RULES.MAX_KM_PER_SUBMISSION) {
+        nextErrors.km = `公里數需介於 0.01–${RULES.MAX_KM_PER_SUBMISSION}。`;
+      }
     }
 
-    const km = Number(kmRaw);
-    if (!Number.isFinite(km) || km <= 0) {
-      setError("請填寫有效的公里數。");
+    const note = String(noteRaw ?? "").trim();
+    if (note.length > 200) {
+      nextErrors.note = "備註最多 200 個字。";
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      setError("請先修正以下欄位。");
+      return;
+    }
+    setFieldErrors({});
+
+    if (!selectedFile) {
+      setError("請先上傳跑步紀錄截圖。");
       return;
     }
 
@@ -101,7 +127,7 @@ export function RunUploadForm({
         km,
         period_month: periodMonth,
         image_path: imagePath,
-        note: noteRaw?.trim() ? noteRaw.trim() : null,
+        note: note === "" ? null : note,
       });
 
       setSuccess(res.message ?? "已提交，等待後台確認。");
@@ -109,6 +135,7 @@ export function RunUploadForm({
       setPreview(null);
       setFileName("");
       setSelectedFile(null);
+      setFieldErrors({});
       if (fileRef.current) fileRef.current.value = "";
       router.refresh();
     } catch (err) {
@@ -133,7 +160,7 @@ export function RunUploadForm({
   }, [error]);
 
   return (
-    <form ref={formRef} onSubmit={onSubmit} method="post" action="/run" className="space-y-5">
+    <form ref={formRef} onSubmit={onSubmit} method="post" action="/run" noValidate className="space-y-5">
       {/* 錯誤：斜切徽章標頭 + 訊息，層次分明 */}
       {error && (
         <div
@@ -210,13 +237,21 @@ export function RunUploadForm({
             id="km"
             name="km"
             type="number"
+            inputMode="decimal"
             step="0.01"
             min="0.01"
             max={RULES.MAX_KM_PER_SUBMISSION}
             required
             placeholder={labels.km_placeholder}
             className="field"
+            aria-invalid={fieldErrors.km ? true : undefined}
+            aria-describedby={fieldErrors.km ? "km-err" : undefined}
           />
+          {fieldErrors.km && (
+            <p id="km-err" role="alert" className="mt-1 text-xs text-red-300">
+              {fieldErrors.km}
+            </p>
+          )}
         </div>
 
         <div>
@@ -323,9 +358,17 @@ export function RunUploadForm({
           id="note"
           name="note"
           type="text"
+          maxLength={200}
           placeholder={labels.note_placeholder}
           className="field"
+          aria-invalid={fieldErrors.note ? true : undefined}
+          aria-describedby={fieldErrors.note ? "note-err" : undefined}
         />
+        {fieldErrors.note && (
+          <p id="note-err" role="alert" className="mt-1 text-xs text-red-300">
+            {fieldErrors.note}
+          </p>
+        )}
       </div>
 
       <button

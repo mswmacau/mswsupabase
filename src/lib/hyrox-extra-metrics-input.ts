@@ -21,6 +21,7 @@ import {
   normalizeExtraMetrics,
   type ExtraMetricKey,
 } from "./hyrox-extra-metrics";
+import { formatTimeMask } from "./time-input-mask";
 
 /** 一次解析的結果：空字串＝這一欄沒填（不是錯誤） */
 export type ClockInputParse =
@@ -31,10 +32,11 @@ export type ClockInputParse =
 const PAD2 = (n: number) => String(n).padStart(2, "0");
 
 /**
- * 時間欄（跑步／站點／Roxzone）：接受 `mm:ss`、`h:mm:ss`，也接受純秒數。
+ * 時間欄（跑步／站點／Roxzone）：輸入框一律「分:秒」（總分鐘可超過 60）；
+ * 舊資料的 `h:mm:ss` 與純秒數仍可解析，方便相容既有值。
  *   · `52:03`   → 3123
- *   · `1:15:00` → 4500
- *   · `3123`    → 3123（沿用 8 站／跑步分段的既有習慣，少打一次冒號）
+ *   · `75:30`   → 4530
+ *   · `1:15:00` → 4500（僅相容舊寫法，輸入框會自動轉成 75:30）
  * 秒必須剛好兩位（`4:2` 有歧義，不接受）。
  */
 export function parseDurationInput(raw: string): ClockInputParse {
@@ -79,13 +81,9 @@ export function parseRankInput(raw: string): ClockInputParse {
   return { state: "ok", seconds: Number(text) };
 }
 
-/** 秒 → 輸入框顯示字串：未滿 1 小時 `52:03`，滿 1 小時 `1:15:00` */
+/** 秒 → 輸入框顯示字串：一律「分:秒」（總分鐘不換算成時，`4530` → `75:30`） */
 export function formatDurationInput(seconds: number): string {
-  const s = Math.max(0, Math.floor(Number(seconds) || 0));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  if (h > 0) return `${h}:${PAD2(m)}:${PAD2(s % 60)}`;
-  return `${m}:${PAD2(s % 60)}`;
+  return formatTimeMask(seconds);
 }
 
 /** 秒 → 配速顯示字串 `4:51`（每公里） */
@@ -125,10 +123,10 @@ export const EXTRA_METRIC_PLACEHOLDERS: Record<ExtraMetricKey, string> = {
 export const EXTRA_METRIC_HINTS: Record<ExtraMetricKey, string> = {
   ov_rank: "整數，例：128",
   ag_rank: "整數，例：12",
-  running_seconds: "分:秒 或 時:分:秒，例：52:03／1:15:00",
-  functional_seconds: "分:秒 或 時:分:秒，例：45:40",
-  roxzone_seconds: "分:秒，例：9:11",
-  avg_pace_seconds_per_km: "每公里 分:秒，例：4:51",
+  running_seconds: "分:秒，例：52:03（只填數字，冒號自動加入）",
+  functional_seconds: "分:秒，例：45:40（只填數字，冒號自動加入）",
+  roxzone_seconds: "分:秒，例：9:11（只填數字，冒號自動加入）",
+  avg_pace_seconds_per_km: "每公里 分:秒，例：4:51（只填數字，冒號自動加入）",
 };
 
 /** 表單／後台的草稿：key → 使用者打的字 */
@@ -174,7 +172,7 @@ export function parseExtraMetricsDraft(draft: ExtraMetricsDraft): ExtraMetricsDr
           ? `「${label}」請填整數（例：${key === "ov_rank" ? "128" : "12"}）。`
           : key === "avg_pace_seconds_per_km"
             ? `「${label}」格式錯誤：請填 分:秒（例：4:51）。`
-            : `「${label}」格式錯誤：請填 分:秒 或 時:分:秒（例：52:03／1:15:00）。`;
+            : `「${label}」格式錯誤：請填 分:秒（例：52:03），秒數 00–59。`;
       continue;
     }
 

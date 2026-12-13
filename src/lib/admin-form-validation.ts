@@ -39,6 +39,7 @@ export const FORM_MSG = {
   capacityInvalid: `名額請填 ${FORM_CAPACITY_MIN}–${FORM_CAPACITY_MAX} 的整數。`,
   sortInvalid: `排序請填 ${FORM_SORT_MIN}–${FORM_SORT_MAX} 的整數。`,
   feeInvalid: "費用請填 0 或正數（澳門幣）。",
+  phoneInvalid: "電話請填 7–15 位數字（可加 +、-、空格）。",
 } as const;
 
 /** 標題：trim 後 1–120 字；回傳錯誤字串或 null */
@@ -77,6 +78,31 @@ export function validateEndNotBeforeStart(
   return null;
 }
 
+/**
+ * 是否需要比較起訖「時鐘」。
+ * 跨日活動（end_date 存在且晚於 event_date）的結束時間本來就會早於開始時間，
+ * 例如 12-20 19:00 → 12-21 02:00，不能拿同一天的時鐘大小去擋。
+ * 只有「未填結束日期」或「結束日期＝開始日期」屬同日活動，才需要比。
+ */
+export function timesNeedOrderCheck(eventDate: string, endDate: string): boolean {
+  const sd = eventDate.trim();
+  const ed = endDate.trim();
+  return ed === "" || ed === sd;
+}
+
+/**
+ * 嚴格整數解析（禮品積分／庫存／每人上限／排序、教練排序等）。
+ * 只收 `-?digits`，其餘（e、1e3、1.5、abc）一律回 NaN，留空回 null。
+ * 配合 `type="text"` 使用：`type="number"` 會把非法輸入吞成空字串，
+ * 令「亂填」被誤判成「留空」而靜默送 null。
+ */
+export function parseStrictInteger(value: string): number | null {
+  const v = value.trim();
+  if (v === "") return null;
+  if (!/^-?\d+$/.test(v)) return Number.NaN;
+  return Number(v);
+}
+
 /** 地點長度（選填；null/undefined 視為空） */
 export function validateLocation(value: string | null | undefined): string | null {
   return (value ?? "").trim().length > FORM_LOCATION_MAX ? FORM_MSG.locationTooLong : null;
@@ -109,5 +135,20 @@ export function validateFeeYuan(value: string): string | null {
   if (v === "") return FORM_MSG.feeInvalid;
   const n = Number(v);
   if (!Number.isFinite(n) || n < 0) return FORM_MSG.feeInvalid;
+  return null;
+}
+
+/**
+ * 一般聯絡電話（後台收款電話等）：選填，填了就要有 7–15 位數字。
+ * 容許 +、-、空格、括號等常見寫法；去掉分隔符後必須全是數字。
+ * 澳門本地 8 位手機的嚴格口徑另見 src/lib/profile-fields.ts 的 normalizePhone。
+ */
+export function validateContactPhone(value: string, required = false): string | null {
+  const v = value.trim();
+  if (v === "") return required ? "請填寫聯絡電話。" : null;
+  const digits = v.replace(/[\s\-()]/g, "").replace(/^\+/, "");
+  if (!/^[0-9]+$/.test(digits) || digits.length < 7 || digits.length > 15) {
+    return FORM_MSG.phoneInvalid;
+  }
   return null;
 }

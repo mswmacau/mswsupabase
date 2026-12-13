@@ -40,13 +40,17 @@ import { HyroxEventForm } from "../hyrox/HyroxEventForm";
 import type { HyroxEvent } from "@/components/hyrox/shared";
 import {
   validateCapacity,
+  validateContactPhone,
   validateEndNotBeforeStart,
   validateFeeYuan,
   validateLocation,
   validateSortOrder,
   validateStartDate,
   validateTitle,
+  timesNeedOrderCheck,
 } from "@/lib/admin-form-validation";
+import { parseClockMask } from "@/lib/time-input-mask";
+import { ClockMaskInput } from "@/components/admin/ClockMaskInput";
 import {
   deleteJson,
   FetchError,
@@ -219,6 +223,11 @@ function buildPayload(form: FormState, editing: Event | null) {
   }
   const feeNum = form.fee_yuan.trim() === "" ? 0 : Number(form.fee_yuan);
   payload.fee_cents = Number.isFinite(feeNum) && feeNum >= 0 ? Math.round(feeNum * 100) : 0;
+  /* 時:分 一律以 HH:MM 入庫（使用者只打數字，遮罩已在輸入框補冒號） */
+  for (const k of ["start_time", "end_time"] as const) {
+    const clock = parseClockMask(form[k]);
+    if (clock.state === "ok") payload[k] = clock.value;
+  }
   payload.payment_qr_path = form.payment_qr_path ?? null;
   payload.capacity =
     form.capacity === "" || form.capacity == null ? null : Number(form.capacity);
@@ -368,13 +377,47 @@ export function EventManager({ events }: { events: Event[] }) {
     if (titleErr) local.title = titleErr;
     const dateErr = validateStartDate(form.event_date);
     if (dateErr) local.event_date = dateErr;
-    const rangeErr = validateEndNotBeforeStart(
-      form.event_date,
-      form.end_date,
-      form.start_time,
-      form.end_time
-    );
+    const rangeErr = validateEndNotBeforeStart(form.event_date, form.end_date);
     if (rangeErr) local.end_date = rangeErr;
+
+    /*
+     * 開始／結束時間是選填，但填了就要是 24 小時制。
+     * 原本只檢 20 字元，`abc` 也會靜靜入庫；前台再用 slice(0,5) 顯示。
+     *
+     * 兩個例外（2026-12-13 第三方驗證）：
+     *   · 舊資料可能是自由文字（例：「晚上七時」），編輯時未改動就放行，
+     *     否則管理員只改標題／狀態也會被卡死；改咗先驗新格式。
+     *   · 跨日活動（end_date 晚於 event_date）的結束時間本來就會早於開始，
+     *     只有同日（或未填結束日期）才比較時鐘，不准誤擋。
+     */
+    const originalStartTime = (editing?.start_time ?? "").trim();
+    const originalEndTime = (editing?.end_time ?? "").trim();
+    const startUnchanged =
+      editing !== null && form.start_time.trim() === originalStartTime;
+    const endUnchanged =
+      editing !== null && form.end_time.trim() === originalEndTime;
+
+    const startClock = parseClockMask(form.start_time);
+    if (!startUnchanged && startClock.state === "invalid") {
+      local.start_time = startClock.error;
+    }
+    const endClock = parseClockMask(form.end_time);
+    if (!endUnchanged && endClock.state === "invalid") {
+      local.end_time = endClock.error;
+    }
+    if (
+      timesNeedOrderCheck(form.event_date, form.end_date) &&
+      (!startUnchanged || !endUnchanged) &&
+      startClock.state === "ok" &&
+      endClock.state === "ok" &&
+      endClock.value < startClock.value
+    ) {
+      local.end_time = "結束時間不可早於開始時間。";
+    }
+
+    const phoneErr = validateContactPhone(form.payment_phone);
+    if (phoneErr) local.payment_phone = phoneErr;
+
     const locErr = validateLocation(form.location);
     if (locErr) local.location = locErr;
     const capErr = validateCapacity(form.capacity);
@@ -418,6 +461,14 @@ export function EventManager({ events }: { events: Event[] }) {
 
   function setField<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((f) => ({ ...f, [key]: value }));
+    // 一改欄位就收掉該欄的舊錯誤；時間兩個欄位互相影響，一併清掉
+    setFields((prev) => {
+      if (!prev[key] && !(key === "start_time" && prev.end_time)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      if (key === "start_time") delete next.end_time;
+      return next;
+    });
   }
 
   const inputCls =
@@ -598,26 +649,38 @@ export function EventManager({ events }: { events: Event[] }) {
                   <label className="label" htmlFor="f-start">
                     開始時間（選填）
                   </label>
-                  <input
+                  <ClockMaskInput
                     id="f-start"
                     className={inputCls}
                     value={form.start_time}
-                    onChange={(e) => setField("start_time", e.target.value)}
-                    maxLength={20}
+                    onChange={(v) => setField("start_time", v)}
+                    invalid={Boolean(fields.start_time)}
+                    ariaDescribedBy={fields.start_time ? "f-start-err" : undefined}
                   />
+                  {fields.start_time && (
+                    <p id="f-start-err" className="mt-1 text-xs text-red-300">
+                      {fields.start_time}
+                    </p>
+                  )}
                 </div>
 
                 <div>
                   <label className="label" htmlFor="f-endt">
                     結束時間（選填）
                   </label>
-                  <input
+                  <ClockMaskInput
                     id="f-endt"
                     className={inputCls}
                     value={form.end_time}
-                    onChange={(e) => setField("end_time", e.target.value)}
-                    maxLength={20}
+                    onChange={(v) => setField("end_time", v)}
+                    invalid={Boolean(fields.end_time)}
+                    ariaDescribedBy={fields.end_time ? "f-endt-err" : undefined}
                   />
+                  {fields.end_time && (
+                    <p id="f-endt-err" className="mt-1 text-xs text-red-300">
+                      {fields.end_time}
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -659,12 +722,16 @@ export function EventManager({ events }: { events: Event[] }) {
                   </label>
                   <input
                     id="f-url"
+                    type="url"
+                    inputMode="url"
+                    autoComplete="url"
                     className={inputCls}
                     value={form.registration_url}
                     onChange={(e) =>
                       setField("registration_url", e.target.value)
                     }
                     maxLength={500}
+                    placeholder="https://…／mailto:…／tel:…"
                   />
                   {fields.registration_url && (
                     <p className="mt-1 text-xs text-red-300">
@@ -726,14 +793,19 @@ export function EventManager({ events }: { events: Event[] }) {
                   </label>
                   <input
                     id="f-pay-phone"
+                    type="tel"
+                    inputMode="tel"
+                    autoComplete="tel"
                     className={inputCls}
                     value={form.payment_phone}
                     onChange={(e) => setField("payment_phone", e.target.value)}
                     maxLength={30}
                     placeholder="例如 +853 6612 3456"
+                    aria-invalid={fields.payment_phone ? true : undefined}
+                    aria-describedby={fields.payment_phone ? "f-pay-phone-err" : undefined}
                   />
                   {fields.payment_phone && (
-                    <p className="mt-1 text-xs text-red-300">{fields.payment_phone}</p>
+                    <p id="f-pay-phone-err" className="mt-1 text-xs text-red-300">{fields.payment_phone}</p>
                   )}
                 </div>
 

@@ -30,11 +30,13 @@ import { postHyrox, type HyroxApiResult } from "@/components/hyrox/api";
 import { eventDateValue, type HyroxEvent } from "@/components/hyrox/shared";
 import {
   validateCapacity,
-  validateEndNotBeforeStart,
+  validateContactPhone,
   validateFeeYuan,
   validateLocation,
   validateTitle,
 } from "@/lib/admin-form-validation";
+import { parseClockMask } from "@/lib/time-input-mask";
+import { ClockMaskInput } from "@/components/admin/ClockMaskInput";
 
 const STATUS_OPTIONS = [
   { value: "draft", label: "草稿（前台看不到）" },
@@ -87,6 +89,17 @@ export function HyroxEventForm({
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
+  /** 一改欄位就收掉該欄的舊錯誤（時間兩欄互相影響，一併清掉） */
+  function clearFieldError(name: string) {
+    setFieldErrors((prev) => {
+      if (!prev[name] && !(name === "start_time" && prev.end_time)) return prev;
+      const next = { ...prev };
+      delete next[name];
+      if (name === "start_time") delete next.end_time;
+      return next;
+    });
+  }
+
   /** 收款區的定位與短暫高亮（從列表「未上傳收款碼」跳過來時看得到） */
   const qrRef = useRef<HTMLDivElement>(null);
   const [highlightQr, setHighlightQr] = useState(false);
@@ -116,8 +129,40 @@ export function HyroxEventForm({
     if (capErr) localFields.capacity = capErr;
     const locErr = validateLocation(location);
     if (locErr) localFields.location = locErr;
-    const rangeErr = validateEndNotBeforeStart(eventDate, eventDate, startTime, endTime);
-    if (rangeErr) localFields.end_time = rangeErr;
+
+    /*
+     * 開始／結束時間是選填，但填了就要是 24 小時制（HH:MM）。
+     * 原本只限 20 字，`abc` 會靜靜入庫。
+     *
+     * 2026-12-13 第三方驗證：舊場次的時間可能是自由文字（例：「晚上七時」）。
+     * 編輯時未改動就放行並原樣送回，只有管理員真的改了才驗新格式；
+     * 否則只改標題／狀態也會被舊資料卡死。
+     */
+    const originalStartTime = (event?.start_time ?? "").trim();
+    const originalEndTime = (event?.end_time ?? "").trim();
+    const startUnchanged = isEdit && startTime.trim() === originalStartTime;
+    const endUnchanged = isEdit && endTime.trim() === originalEndTime;
+
+    const startClock = parseClockMask(startTime);
+    if (!startUnchanged && startClock.state === "invalid") {
+      localFields.start_time = startClock.error;
+    }
+    const endClock = parseClockMask(endTime);
+    if (!endUnchanged && endClock.state === "invalid") {
+      localFields.end_time = endClock.error;
+    }
+    if (
+      (!startUnchanged || !endUnchanged) &&
+      startClock.state === "ok" &&
+      endClock.state === "ok" &&
+      endClock.value < startClock.value
+    ) {
+      localFields.end_time = "結束時間不可早於開始時間。";
+    }
+
+    const phoneErr = validateContactPhone(paymentPhone);
+    if (phoneErr) localFields.payment_phone = phoneErr;
+
     const feeNum = Number(feeYuan);
     if (Object.keys(localFields).length > 0) {
       setFieldErrors(localFields);
@@ -131,8 +176,17 @@ export function HyroxEventForm({
       title: title.trim(),
       // 空字串 → null（= 日期待定）
       event_date: eventDate.trim() === "" ? null : eventDate.trim(),
-      start_time: startTime.trim() === "" ? null : startTime.trim(),
-      end_time: endTime.trim() === "" ? null : endTime.trim(),
+      // 未改動的舊值原樣保留（含自由文字），避免順手把舊資料洗成 null
+      start_time: startUnchanged
+        ? event?.start_time ?? null
+        : startClock.state === "ok"
+          ? startClock.value
+          : null,
+      end_time: endUnchanged
+        ? event?.end_time ?? null
+        : endClock.state === "ok"
+          ? endClock.value
+          : null,
       location: location.trim() === "" ? null : location.trim(),
       capacity: capacity.trim() === "" ? null : Number(capacity),
       fee_cents: Math.round(feeNum * 100),
@@ -246,24 +300,28 @@ export function HyroxEventForm({
               onChange={(e) => setEventDate(e.target.value)}
             />
           </Field>
-          <Field label="開始時間" htmlFor="hx-start" hint="例如 09:00" error={fieldErrors.start_time}>
-            <input
+          <Field label="開始時間" htmlFor="hx-start" hint="24 小時制，只填數字（1930 → 19:30）" error={fieldErrors.start_time}>
+            <ClockMaskInput
               id="hx-start"
               className="field"
               value={startTime}
-              maxLength={20}
-              onChange={(e) => setStartTime(e.target.value)}
-              placeholder="09:00"
+              onChange={(v) => {
+                setStartTime(v);
+                clearFieldError("start_time");
+              }}
+              invalid={Boolean(fieldErrors.start_time)}
             />
           </Field>
-          <Field label="結束時間" htmlFor="hx-end" hint="例如 11:30" error={fieldErrors.end_time}>
-            <input
+          <Field label="結束時間" htmlFor="hx-end" hint="24 小時制，只填數字（2130 → 21:30）" error={fieldErrors.end_time}>
+            <ClockMaskInput
               id="hx-end"
               className="field"
               value={endTime}
-              maxLength={20}
-              onChange={(e) => setEndTime(e.target.value)}
-              placeholder="11:30"
+              onChange={(v) => {
+                setEndTime(v);
+                clearFieldError("end_time");
+              }}
+              invalid={Boolean(fieldErrors.end_time)}
             />
           </Field>
         </div>
@@ -380,12 +438,25 @@ export function HyroxEventForm({
             >
               <input
                 id="hx-phone"
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
                 className="field"
                 value={paymentPhone}
                 maxLength={30}
-                onChange={(e) => setPaymentPhone(e.target.value)}
+                onChange={(e) => {
+                  setPaymentPhone(e.target.value);
+                  clearFieldError("payment_phone");
+                }}
                 placeholder="例如 6612 3456"
+                aria-invalid={fieldErrors.payment_phone ? true : undefined}
+                aria-describedby={fieldErrors.payment_phone ? "hx-phone-err" : undefined}
               />
+              {fieldErrors.payment_phone && (
+                <p id="hx-phone-err" className="mt-1 text-xs text-red-300">
+                  {fieldErrors.payment_phone}
+                </p>
+              )}
             </Field>
             <Field label="收款說明" htmlFor="hx-note" hint="最長 300 字">
               <input

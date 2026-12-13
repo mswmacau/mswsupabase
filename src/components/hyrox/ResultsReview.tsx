@@ -35,7 +35,7 @@ import {
 import { AdminError, AdminModal, AdminNotice, Field } from "@/components/admin/ui";
 import { patchHyrox, postHyrox, type HyroxApiResult } from "@/components/hyrox/api";
 import { divisionEn } from "@/lib/hyrox-division-en";
-import { formatAgeGroupInput } from "@/lib/hyrox-age-group";
+import { formatAgeGroupInput, normalizeAgeGroup } from "@/lib/hyrox-age-group";
 import { formatDate } from "@/lib/utils";
 import {
   RUN_SPLIT_CODES,
@@ -70,6 +70,16 @@ import {
   parsePaceInput,
   parseRankInput,
 } from "@/lib/hyrox-extra-metrics-input";
+import { TimeMaskInput } from "@/components/hyrox/TimeMaskInput";
+import { clockToTimeMask, parseTimeMask, timeMaskToClock } from "@/lib/time-input-mask";
+
+/**
+ * 後台修改完賽時間的合理範圍：10 分鐘–8 小時。
+ * 低於 10 分鐘通常是手誤（例如只打了秒），高於 8 小時幾乎是打錯位數；
+ * 超過範圍唔入庫，請管理員先核對證明圖。
+ */
+const FINISH_MIN_SECONDS = 10 * 60;
+const FINISH_MAX_SECONDS = 8 * 60 * 60;
 
 /** 管理端一列完賽提交（契約 §1.5-③；finish_label 已由 server 格式化） */
 export interface AdminResultRow {
@@ -301,7 +311,8 @@ export function ResultsReview({
     setEditError(null);
     setEditDraft({
       division_code: row.division_code,
-      finish_time: row.finish_label,
+      // 顯示既有完賽時間時換成「分:秒」（01:15:30 → 75:30）；解析失敗就原樣顯示
+      finish_time: clockToTimeMask(row.finish_label),
       race_name: row.race_name,
       race_date: row.race_date,
       athlete_name: row.athlete_name ?? "",
@@ -329,11 +340,24 @@ export function ResultsReview({
     if (!editTarget || !editDraft || editSaving) return;
     setEditError(null);
 
-    const finishTime = editDraft.finish_time.trim();
-    if (!/^\d{1,2}:[0-5]\d:[0-5]\d$/.test(finishTime)) {
-      setEditError("完賽時間格式錯誤（請填 HH:MM:SS，例：01:15:30）。");
+    // 完賽總時間在後台編輯同樣是必填：empty → 請填寫；invalid → 格式錯誤
+    const finishParsed = parseTimeMask(editDraft.finish_time);
+    if (finishParsed.state !== "ok") {
+      setEditError(
+        finishParsed.state === "invalid"
+          ? finishParsed.error
+          : "請填寫完賽時間（分:秒，例：75:30）。"
+      );
       return;
     }
+    if (
+      finishParsed.seconds < FINISH_MIN_SECONDS ||
+      finishParsed.seconds > FINISH_MAX_SECONDS
+    ) {
+      setEditError("完賽時間需介乎 10 分鐘至 8 小時（例：75:30）。");
+      return;
+    }
+    const finishTime = timeMaskToClock(finishParsed.seconds);
     const raceName = editDraft.race_name.trim();
     if (raceName.length < 1 || raceName.length > 80) {
       setEditError("請填寫賽事名稱（1–80 字）。");
@@ -348,8 +372,13 @@ export function ResultsReview({
       needMates > 0
         ? Array.from({ length: needMates }, (_, i) => (editDraft.teammates[i] ?? "").trim())
         : [];
-    // 與會員表單同一套：3539 → 35-39、u40 → U40，才送給 API
-    const ageGroupValue = formatAgeGroupInput(editDraft.age_group);
+    // 與會員表單同一套：3539 → 35-39、u40 → U40，並用同一支驗證器擋亂填
+    const ageGroup = normalizeAgeGroup(formatAgeGroupInput(editDraft.age_group));
+    if (!ageGroup.ok) {
+      setEditError(ageGroup.error);
+      return;
+    }
+    const ageGroupValue = ageGroup.value;
     if (needMates > 0 && mates.some((m) => m === "")) {
       setEditError(`此類別需要填寫 ${needMates} 位隊友姓名。`);
       return;
@@ -382,7 +411,7 @@ export function ResultsReview({
       race_name: raceName,
       race_date: editDraft.race_date.trim(),
       athlete_name: editDraft.athlete_name.trim() === "" ? null : editDraft.athlete_name.trim(),
-      age_group: ageGroupValue === "" ? null : ageGroupValue,
+      age_group: ageGroupValue,
       team_name:
         editTeamSize > 1 && editDraft.team_name.trim() !== ""
           ? editDraft.team_name.trim()
@@ -552,7 +581,7 @@ export function ResultsReview({
       else if (parsed.state === "invalid") badFormat = true;
     }
     if (badFormat) {
-      setStationError("站點時間必須是整數秒（例：4:21 或 261）。");
+      setStationError("站點時間格式錯誤：請按 分:秒 填寫（例：4:21），秒數 00–59。");
       return;
     }
 
@@ -607,7 +636,7 @@ export function ResultsReview({
       const parsed = parseStationTime(runDraft[code] ?? "");
       if (parsed.state === "ok") secs[code] = parsed.seconds;
       else if (parsed.state === "invalid") {
-        setRunError("跑步段必須是整數秒（例：4:15 或 255）。");
+        setRunError("跑步段格式錯誤：請按 分:秒 填寫（例：4:15），秒數 00–59。");
         return;
       }
     }
@@ -623,7 +652,7 @@ export function ResultsReview({
     if (avgDraft.trim() !== "") {
       const parsedAvg = parseStationTime(avgDraft);
       if (parsedAvg.state !== "ok") {
-        setRunError("平均跑段格式錯誤：請填 4:15 或 255。");
+        setRunError("平均跑段格式錯誤：請按 分:秒 填寫（例：4:15）。");
         return;
       }
       const a = normalizeAvgRun(parsedAvg.seconds);
@@ -1096,17 +1125,13 @@ export function ResultsReview({
                                 <label className="sr-only" htmlFor={`admin-station-${row.id}-${s.code}`}>
                                   {s.en}（{s.zh}）時間
                                 </label>
-                                <input
+                                <TimeMaskInput
                                   id={`admin-station-${row.id}-${s.code}`}
-                                  type="text"
-                                  /* 分:秒 需要冒號；numeric 鍵盤入不到 → 6:30 變 630（10:30）。 */
-                                  inputMode="text"
-                                  autoComplete="off"
                                   value={stationDraft[s.code] ?? ""}
-                                  onChange={(e) =>
+                                  onChange={(v) =>
                                     setStationDraft((prev) => ({
                                       ...prev,
-                                      [s.code]: e.target.value,
+                                      [s.code]: v,
                                     }))
                                   }
                                   onBlur={() => {
@@ -1119,8 +1144,8 @@ export function ResultsReview({
                                       }));
                                     }
                                   }}
-                                  placeholder=""
-                                  className="field tnum h-10 w-[78px] flex-none px-2 text-center text-sm"
+                                  maxDigits={6}
+                                  className="field h-10 w-[78px] flex-none px-2 text-sm"
                                 />
                               </div>
                             ))}
@@ -1220,21 +1245,18 @@ export function ResultsReview({
                               <label className="sr-only" htmlFor={`admin-avgrun-${row.id}`}>
                                 Avg Run 時間
                               </label>
-                              <input
+                              <TimeMaskInput
                                 id={`admin-avgrun-${row.id}`}
-                                type="text"
-                                /* Avg Run 是 分:秒，需要冒號。 */
-                                inputMode="text"
-                                autoComplete="off"
                                 value={avgDraft}
-                                onChange={(e) => setAvgDraft(e.target.value)}
+                                onChange={setAvgDraft}
                                 onBlur={() => {
                                   const parsed = parseStationTime(avgDraft);
                                   if (parsed.state === "ok") {
                                     setAvgDraft(formatRunTime(parsed.seconds));
                                   }
                                 }}
-                                className="field tnum h-9 w-[86px] flex-none px-2 text-center text-xs"
+                                maxDigits={6}
+                                className="field h-9 w-[86px] flex-none px-2 text-xs"
                               />
                             </div>
 
@@ -1251,15 +1273,11 @@ export function ResultsReview({
                                 <label className="sr-only" htmlFor={`admin-run-${row.id}-${code}`}>
                                   {RUN_SPLIT_LABELS[code]?.en ?? code} 時間
                                 </label>
-                                <input
+                                <TimeMaskInput
                                   id={`admin-run-${row.id}-${code}`}
-                                  type="text"
-                                  /* 跑步分段是 分:秒，需要冒號。 */
-                                  inputMode="text"
-                                  autoComplete="off"
                                   value={runDraft[code] ?? ""}
-                                  onChange={(e) =>
-                                    setRunDraft((prev) => ({ ...prev, [code]: e.target.value }))
+                                  onChange={(v) =>
+                                    setRunDraft((prev) => ({ ...prev, [code]: v }))
                                   }
                                   onBlur={() => {
                                     const parsed = parseStationTime(runDraft[code] ?? "");
@@ -1270,7 +1288,8 @@ export function ResultsReview({
                                       }));
                                     }
                                   }}
-                                  className="field tnum h-9 w-[86px] flex-none px-2 text-center text-xs"
+                                  maxDigits={6}
+                                  className="field h-9 w-[86px] flex-none px-2 text-xs"
                                 />
                               </div>
                             ))}
@@ -1350,26 +1369,53 @@ export function ResultsReview({
                                     >
                                       {EXTRA_METRIC_LABELS[key]}
                                     </label>
-                                    <input
-                                      id={`admin-metric-${row.id}-${key}`}
-                                      type="text"
-                                      /* 名次純整數；時間／配速需要冒號。 */
-                                      inputMode={isRank ? "numeric" : "text"}
-                                      autoComplete="off"
-                                      value={metricsDraft[key] ?? ""}
-                                      onChange={(e) =>
-                                        setMetricsDraft((prev) => ({
-                                          ...prev,
-                                          [key]: e.target.value,
-                                        }))
-                                      }
-                                      onBlur={() => normalizeMetricsField(key)}
-                                      placeholder={EXTRA_METRIC_PLACEHOLDERS[key]}
-                                      maxLength={isRank ? 6 : 9}
-                                      aria-invalid={err ? true : undefined}
-                                      className={`field tnum h-9 w-[88px] flex-none px-2 text-center text-xs ${err ? "border-vital" : ""}`}
-                                    />
+                                    {isRank ? (
+                                      <input
+                                        id={`admin-metric-${row.id}-${key}`}
+                                        type="text"
+                                        inputMode="numeric"
+                                        autoComplete="off"
+                                        value={metricsDraft[key] ?? ""}
+                                        onChange={(e) =>
+                                          setMetricsDraft((prev) => ({
+                                            ...prev,
+                                            [key]: e.target.value,
+                                          }))
+                                        }
+                                        onBlur={() => normalizeMetricsField(key)}
+                                        placeholder={EXTRA_METRIC_PLACEHOLDERS[key]}
+                                        maxLength={6}
+                                        aria-invalid={err ? true : undefined}
+                                        className={`field tnum h-9 w-[88px] flex-none px-2 text-center text-xs ${err ? "border-vital" : ""}`}
+                                      />
+                                    ) : (
+                                      <TimeMaskInput
+                                        id={`admin-metric-${row.id}-${key}`}
+                                        value={metricsDraft[key] ?? ""}
+                                        onChange={(v) =>
+                                          setMetricsDraft((prev) => ({
+                                            ...prev,
+                                            [key]: v,
+                                          }))
+                                        }
+                                        onBlur={() => normalizeMetricsField(key)}
+                                        invalid={!!err}
+                                        maxDigits={key === "avg_pace_seconds_per_km" ? 4 : 6}
+                                        className={`field h-9 w-[88px] flex-none px-2 text-xs ${err ? "border-vital" : ""}`}
+                                      />
+                                    )}
                                   </div>
+                                  {/* 逐欄錯誤：TimeMaskInput 在 invalid=true 時會收起自己的
+                                      提示（避免與外層重複），所以外層必須真的把 err 印出來，
+                                      否則整段「完賽數據」只標紅框、冇任何文字。 */}
+                                  {err && (
+                                    <p
+                                      role="alert"
+                                      className="break-words text-[10px] leading-snug text-red-300"
+                                    >
+                                      {err}
+                                    </p>
+                                  )}
                                   <p className="break-words text-[10px] leading-snug text-white/40">
                                     {EXTRA_METRIC_HINTS[key]}
                                   </p>
@@ -1593,18 +1639,18 @@ export function ResultsReview({
 
             <div className="grid gap-4 sm:grid-cols-3">
               <Field
-                label="完賽時間（HH:MM:SS）"
+                label="完賽時間（分:秒）"
                 htmlFor="edit-result-finish"
-                hint="例：01:15:30"
+                hint="只填數字，冒號自動加入；例：75:30（＝1 小時 15 分 30 秒）"
               >
-                <input
+                <TimeMaskInput
                   id="edit-result-finish"
-                  className="field tnum"
                   value={editDraft.finish_time}
-                  onChange={(e) =>
-                    setEditDraft((prev) => (prev ? { ...prev, finish_time: e.target.value } : prev))
+                  onChange={(v) =>
+                    setEditDraft((prev) => (prev ? { ...prev, finish_time: v } : prev))
                   }
-                  maxLength={8}
+                  maxDigits={6}
+                  className="field w-full"
                 />
               </Field>
 
@@ -1668,7 +1714,7 @@ export function ResultsReview({
                       );
                     }
                   }}
-                  maxLength={10}
+                  placeholder="例：35-39、U40、40+"
                 />
               </Field>
             </div>

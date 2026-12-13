@@ -30,6 +30,13 @@ export function ManualIssueForm({ members }: { members: Member[] }) {
       setError("請至少選擇一位會員。");
       return;
     }
+
+    // 與月度發券同一口徑：API 會靜默夾到 1–3650，這裡先驗並講清楚
+    const days = Number(daysRef.current?.value ?? 90);
+    if (!Number.isInteger(days) || days < 1 || days > 3650) {
+      setError("有效天數需為 1–3650 的整數。");
+      return;
+    }
     setPending(true);
     setError(null);
     setSuccess(null);
@@ -42,7 +49,7 @@ export function ManualIssueForm({ members }: { members: Member[] }) {
           month: null,
           title: titleRef.current?.value ?? "",
           description: descRef.current?.value ?? "",
-          days: Number(daysRef.current?.value ?? 90),
+          days,
         }),
       });
       const data = (await res.json()) as { ok: boolean; error?: string; message?: string };
@@ -127,6 +134,8 @@ export function ManualIssueForm({ members }: { members: Member[] }) {
             type="number"
             defaultValue={90}
             min={1}
+            max={3650}
+            step={1}
             className="field"
           />
         </div>

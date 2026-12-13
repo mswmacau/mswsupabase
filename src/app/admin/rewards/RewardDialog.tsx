@@ -5,6 +5,7 @@ import { Loader2, Save } from "lucide-react";
 import { AssetUploader } from "@/components/AssetUploader";
 import { AdminError, AdminModal, Field } from "@/components/admin/ui";
 import { FetchError, postJson } from "@/lib/fetch-json";
+import { parseStrictInteger } from "@/lib/admin-form-validation";
 import type { MerchantOption, RewardInput, RewardRow, RewardStatus } from "./types";
 
 /**
@@ -65,35 +66,51 @@ export function RewardDialog({
     options.unshift(reward.merchant);
   }
 
-  function toIntOrNull(value: string): number | null {
-    const trimmed = value.trim();
-    if (!trimmed) return null;
-    return Number(trimmed);
-  }
+  /**
+   * 只接受純整數字串（可負）；小數、1e3、abc 一律回 NaN。
+   * 2026-12-13 第三方驗證：輸入框原本用 type="number"，瀏覽器會把
+   * `e`／`1e3`／`1.5`／`abc` 吞成空字串，於是亂填被當成「留空」靜默送 null。
+   * 改回 type="text" 後，這裡真的收到原始字串，再由 parseStrictInteger 擋。
+   */
+  const toIntOrNull = parseStrictInteger;
 
   async function submit() {
     setError(null);
     setFields({});
+
+    const points = toIntOrNull(pointsCost);
+    const stock = toIntOrNull(stockTotal);
+    const limit = toIntOrNull(perUserLimit);
+    const sort = toIntOrNull(sortOrder);
 
     const payload: RewardInput & { action: string; id?: string } = {
       action: editing ? "update" : "create",
       id: reward?.id,
       name: name.trim(),
       description: description.trim(),
-      points_cost: toIntOrNull(pointsCost),
-      stock_total: toIntOrNull(stockTotal),
-      per_user_limit: toIntOrNull(perUserLimit),
+      points_cost: Number.isNaN(points as number) ? null : points,
+      stock_total: Number.isNaN(stock as number) ? null : stock,
+      per_user_limit: Number.isNaN(limit as number) ? null : limit,
       merchant_id: merchantId,
       status,
-      sort_order: toIntOrNull(sortOrder) ?? 0,
+      sort_order: sort === null || Number.isNaN(sort) ? 0 : sort,
       image_path: imagePath,
     };
 
     // 先做一次前端檢查，避免白打一趟；真正權威仍是後端
     const local: Record<string, string> = {};
     if (!payload.name) local.name = "請填禮品名稱。";
-    if (payload.points_cost === null || Number.isNaN(payload.points_cost) || payload.points_cost < 0) {
-      local.points_cost = "請填 0 或以上的整數。";
+    if (points === null || Number.isNaN(points) || points < 0 || points > 1_000_000) {
+      local.points_cost = "積分價請填 0–1,000,000 的整數。";
+    }
+    if (stock !== null && (Number.isNaN(stock) || stock < 0 || stock > 1_000_000)) {
+      local.stock_total = "總庫存請填 0–1,000,000 的整數，或留空表示不限量。";
+    }
+    if (limit !== null && (Number.isNaN(limit) || limit < 1 || limit > 1_000_000)) {
+      local.per_user_limit = "每人上限請填 1–1,000,000 的整數，或留空表示不限。";
+    }
+    if (sort !== null && (Number.isNaN(sort) || Math.abs(sort) > 9999)) {
+      local.sort_order = "排序請填 -9999–9999 的整數。";
     }
     if (!payload.merchant_id) local.merchant_id = "請選擇核銷商戶。";
     if (Object.keys(local).length > 0) {
@@ -188,6 +205,7 @@ export function RewardDialog({
             <input
               id="reward-cost"
               className="field"
+              type="text"
               inputMode="numeric"
               value={pointsCost}
               onChange={(event) => setPointsCost(event.target.value)}
@@ -204,6 +222,7 @@ export function RewardDialog({
             <input
               id="reward-stock"
               className="field"
+              type="text"
               inputMode="numeric"
               value={stockTotal}
               onChange={(event) => setStockTotal(event.target.value)}
@@ -220,6 +239,7 @@ export function RewardDialog({
             <input
               id="reward-limit"
               className="field"
+              type="text"
               inputMode="numeric"
               value={perUserLimit}
               onChange={(event) => setPerUserLimit(event.target.value)}
@@ -252,7 +272,9 @@ export function RewardDialog({
             <input
               id="reward-sort"
               className="field"
-              inputMode="numeric"
+              type="text"
+              /* 排序收 -9999–9999；手機 numeric 鍵盤沒有負號，改用 text 鍵盤 */
+              inputMode="text"
               value={sortOrder}
               onChange={(event) => setSortOrder(event.target.value)}
             />

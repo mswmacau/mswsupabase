@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { AlertCircle, CheckCircle2, Loader2, Plus, Save, Trash2, X } from "lucide-react";
 import { AssetUploader } from "@/components/AssetUploader";
 import type { Coach } from "@/lib/queries";
+import { parseStrictInteger } from "@/lib/admin-form-validation";
 
 /**
  * 後台教練管理：新增 / 編輯 / 刪除 / 顯示開關 / 相片上載
@@ -22,7 +23,11 @@ const EMPTY = {
   specialty: "",
   bio: "",
   photo_path: "",
-  sort_order: 0,
+  /*
+   * 排序用字串存：`type="number"` 會把單獨一個「-」吞成空字串再被轉成 0，
+   * 負數永遠打唔到。存原字串，送出前才轉整數驗 -99999–99999。
+   */
+  sort_order: "0",
   is_visible: true,
 };
 
@@ -45,7 +50,7 @@ export function CoachManager({ coaches }: { coaches: Coach[] }) {
       specialty: c.specialty ?? "",
       bio: c.bio ?? "",
       photo_path: c.photo_path ?? "",
-      sort_order: c.sort_order ?? 0,
+      sort_order: String(c.sort_order ?? 0),
       is_visible: c.is_visible,
     });
     setEditing(true);
@@ -64,6 +69,18 @@ export function CoachManager({ coaches }: { coaches: Coach[] }) {
       setError("請填寫教練姓名。");
       return;
     }
+    // 排序：留空＝0；其餘必須是 -99999–99999 的整數（負數合法）
+    const sortParsed = parseStrictInteger(form.sort_order);
+    const sortOrder = sortParsed === null ? 0 : sortParsed;
+    if (
+      Number.isNaN(sortOrder) ||
+      !Number.isInteger(sortOrder) ||
+      sortOrder < -99999 ||
+      sortOrder > 99999
+    ) {
+      setError("排序請填 -99999–99999 的整數。");
+      return;
+    }
     setPending(true);
     setError(null);
     setSuccess(null);
@@ -77,7 +94,7 @@ export function CoachManager({ coaches }: { coaches: Coach[] }) {
           specialty: form.specialty.trim(),
           bio: form.bio.trim(),
           photo_path: form.photo_path || null,
-          sort_order: form.sort_order,
+          sort_order: sortOrder,
           is_visible: form.is_visible,
         }),
       });
@@ -153,6 +170,7 @@ export function CoachManager({ coaches }: { coaches: Coach[] }) {
               id="coach-name"
               className="field"
               value={form.name}
+              maxLength={60}
               onChange={(e) => set("name", e.target.value)}
               placeholder="教練姓名"
             />
@@ -165,6 +183,7 @@ export function CoachManager({ coaches }: { coaches: Coach[] }) {
               id="coach-specialty"
               className="field"
               value={form.specialty}
+              maxLength={120}
               onChange={(e) => set("specialty", e.target.value)}
               placeholder="例：Street Workout"
             />
@@ -177,6 +196,7 @@ export function CoachManager({ coaches }: { coaches: Coach[] }) {
               id="coach-bio"
               className="field min-h-[100px]"
               value={form.bio}
+              maxLength={2000}
               onChange={(e) => set("bio", e.target.value)}
               placeholder="教練背景、教學風格、資歷等"
             />
@@ -188,9 +208,12 @@ export function CoachManager({ coaches }: { coaches: Coach[] }) {
             <input
               id="coach-sort"
               className="field"
-              type="number"
+              type="text"
+              /* 排序可以是負數；手機 numeric 鍵盤沒有「-」，改用 text 鍵盤
+                 （與 MemberPointsDialog 的調整值同一做法）。 */
+              inputMode="text"
               value={form.sort_order}
-              onChange={(e) => set("sort_order", Number(e.target.value) || 0)}
+              onChange={(e) => set("sort_order", e.target.value)}
             />
           </div>
           <div className="flex items-end">

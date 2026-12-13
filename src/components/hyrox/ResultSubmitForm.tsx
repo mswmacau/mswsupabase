@@ -68,6 +68,8 @@ import {
   formatPaceInput,
   parseRankInput,
 } from "@/lib/hyrox-extra-metrics-input";
+import { TimeMaskInput } from "@/components/hyrox/TimeMaskInput";
+import { formatTimeMask, parseTimeMask, timeMaskToClock } from "@/lib/time-input-mask";
 
 /**
  * 類別選項的最小形狀。本檔自帶（不 import @/lib/types）：
@@ -132,8 +134,6 @@ const FIELD_ORDER: FieldKey[] = [
   "image_path",
 ];
 
-const pad2 = (n: number) => String(n).padStart(2, "0");
-
 /**
  * 刪掉「本次剛上傳、但沒入庫」的截圖（2026-12-01）。
  *
@@ -195,9 +195,8 @@ export function ResultSubmitForm({
   const router = useRouter();
 
   const [division, setDivision] = useState<ResultDivisionOption | null>(null);
-  const [hh, setHh] = useState(0);
-  const [mm, setMm] = useState(0);
-  const [ss, setSs] = useState(0);
+  /** 完賽時間：固定分:秒（使用者只打數字，冒號自動插入；送出時轉 HH:MM:SS） */
+  const [finishInput, setFinishInput] = useState("");
   const [raceName, setRaceName] = useState("");
   const [raceDate, setRaceDate] = useState("");
   /** 年齡組別（選填）：OCR 也會預填；格式 NN-NN，驗證走白客的 normalizeAgeGroup */
@@ -218,7 +217,7 @@ export function ResultSubmitForm({
    */
   const [athleteNames, setAthleteNames] = useState<string[]>([""]);
 
-  /* 8 站分段（選填）：輸入框存「使用者打的字」（4:21 或 261），送出前才解析成秒數；
+  /* 8 站分段（選填）：輸入框固定分:秒，只存顯示字串（例：4:21），送出前才解析成秒數；
      摺疊預設收起（工單 §四-1），不展開完全不影響提交 */
   const [stationOpen, setStationOpen] = useState(false);
   const [stationInput, setStationInput] = useState<Record<string, string>>({});
@@ -231,7 +230,7 @@ export function ResultSubmitForm({
   const [droppedRuns, setDroppedRuns] = useState(false);
 
   /* 完賽數據（選填，ISSUE-86）：排名／時間構成／配速。
-     輸入框存「使用者打的字」（52:03 或 1:15:00），送出前才解析成秒數；
+     時間欄固定分:秒（只填數字，冒號自動加入），送出前才解析成秒數；
      摺疊預設收起，不展開完全不影響提交。 */
   const [metricsOpen, setMetricsOpen] = useState(false);
   const [metricInput, setMetricInput] = useState<Record<string, string>>({});
@@ -375,9 +374,15 @@ export function ResultSubmitForm({
     return { secs, invalid, count: Object.keys(secs).length };
   }, [stationInput]);
 
+  /** 目前完賽時間（秒）；格式未填好時回 NaN，交由各驗證器報錯 */
+  function finishSecondsValue(): number {
+    const parsed = parseTimeMask(finishInput);
+    return parsed.state === "ok" ? parsed.seconds : Number.NaN;
+  }
+
   /** 送出用的 8 站物件：全空 → null（DB 存 NULL，不存 {}） */
   function stationSplitsValue(): Record<string, number> | null {
-    const normalized = normalizeStationSplits(stationState.secs, hh * 3600 + mm * 60 + ss);
+    const normalized = normalizeStationSplits(stationState.secs, finishSecondsValue());
     return normalized.ok ? normalized.value : null;
   }
 
@@ -521,20 +526,22 @@ export function ResultSubmitForm({
     const errs: Partial<Record<FieldKey, string>> = {};
     if (!division) errs.division_code = "請選擇比賽類別。";
 
-    const seconds = hh * 3600 + mm * 60 + ss;
+    /*
+     * 完賽總時間是**必填**：留空（parseTimeMask → empty）要報「請填寫」，
+     * 但「有填且格式錯」只回該格式的錯誤，兩者不可混為一談。
+     * 其他時間欄（8 站／跑步／完賽數據）全部選填，留空一律當沒填、不報錯。
+     */
+    const finishParsed = parseTimeMask(finishInput);
+    const seconds = finishParsed.state === "ok" ? finishParsed.seconds : Number.NaN;
     const timeOk =
-      Number.isInteger(hh) &&
-      Number.isInteger(mm) &&
-      Number.isInteger(ss) &&
-      hh >= 0 &&
-      hh <= 23 &&
-      mm >= 0 &&
-      mm <= 59 &&
-      ss >= 0 &&
-      ss <= 59 &&
-      seconds >= MIN_SECONDS &&
-      seconds <= MAX_SECONDS;
-    if (!timeOk) errs.finish_time = "請填寫有效的完賽時間。";
+      finishParsed.state === "ok" && seconds >= MIN_SECONDS && seconds <= MAX_SECONDS;
+    if (finishParsed.state === "empty") {
+      errs.finish_time = "請填寫完賽時間（分:秒，例：11:11）。";
+    } else if (finishParsed.state === "invalid") {
+      errs.finish_time = finishParsed.error;
+    } else if (!timeOk) {
+      errs.finish_time = "請填寫有效的完賽時間（分:秒，最少 1:00）。";
+    }
 
     const rn = raceName.trim();
     if (rn.length < 1 || rn.length > 80) errs.race_name = "請填寫賽事名稱。";
@@ -545,7 +552,7 @@ export function ResultSubmitForm({
 
     // 8 站分段（選填）：沒填就不驗；有填就要合法，且合計 < 完賽時間
     if (stationState.invalid) {
-      errs.station_splits = `站點時間必須是 ${STATION_MIN_SECONDS}–${STATION_MAX_SECONDS} 秒的整數（例：4:21 或 261）。`;
+      errs.station_splits = `站點時間必須是 ${STATION_MIN_SECONDS}–${STATION_MAX_SECONDS} 秒（分:秒，例：4:21）。`;
     } else if (stationState.count > 0) {
       const normalized = normalizeStationSplits(stationState.secs, timeOk ? seconds : null);
       if (!normalized.ok) errs.station_splits = normalized.error;
@@ -553,7 +560,7 @@ export function ResultSubmitForm({
 
     // 05 跑步分段（選填，P3-2 補驗 runState.invalid 避免畸形輸入被靜默丟棄）
     if (runState.invalid) {
-      errs.run_splits = "跑步分段時間格式錯誤：請填 分:秒（例：4:15）或秒數。";
+      errs.run_splits = "跑步分段時間格式錯誤：請按 分:秒 填寫（例：4:15），秒數 00–59。";
     } else if (runState.count > 0) {
       const n = normalizeRunSplits(runState.secs, timeOk ? seconds : null);
       if (!n.ok) errs.run_splits = n.error;
@@ -561,7 +568,7 @@ export function ResultSubmitForm({
     if (avgRunInput.trim() !== "") {
       const parsedAvg = parseStationTime(avgRunInput);
       if (parsedAvg.state !== "ok") {
-        errs.run_splits = "平均跑段格式錯誤：請填 4:15 或 255。";
+        errs.run_splits = "平均跑段格式錯誤：請按 分:秒 填寫（例：4:15）。";
       } else {
         const a = normalizeAvgRun(parsedAvg.seconds);
         if (!a.ok) errs.run_splits = a.error;
@@ -638,7 +645,7 @@ export function ResultSubmitForm({
         dropped?: string[];
       }>("/api/hyrox/results", {
         division_code: division!.code,
-        finish_time: `${pad2(hh)}:${pad2(mm)}:${pad2(ss)}`,
+        finish_time: timeMaskToClock(finishSecondsValue()),
         race_name: raceName.trim(),
         // 有選賽事才會帶；舊後端忽略未知欄位，仍以 race_name 為準
         race_id: raceId === "" || raceId === "__manual__" ? null : raceId,
@@ -661,7 +668,7 @@ export function ResultSubmitForm({
             ? (() => {
                 const n = normalizeRunSplits(
                   runState.secs,
-                  hh * 3600 + mm * 60 + ss
+                  finishSecondsValue()
                 );
                 return n.ok ? n.value : null;
               })()
@@ -778,9 +785,7 @@ export function ResultSubmitForm({
       ? { place: true, division: true, age: true, date: true }
       : ocrUseHeader;
     if (isProof && takeFinish && targetOcr.finishSeconds !== null) {
-      setHh(Math.floor(targetOcr.finishSeconds / 3600));
-      setMm(Math.floor((targetOcr.finishSeconds % 3600) / 60));
-      setSs(targetOcr.finishSeconds % 60);
+      setFinishInput(formatTimeMask(targetOcr.finishSeconds));
       setFieldErrors((prev) => ({ ...prev, finish_time: undefined }));
       wrote.finish = true;
     }
@@ -1151,9 +1156,7 @@ export function ResultSubmitForm({
 
   function resetForm() {
     setDivision(null);
-    setHh(0);
-    setMm(0);
-    setSs(0);
+    setFinishInput("");
     setRaceName("");
     setRaceDate("");
     setAgeGroup("");
@@ -1219,7 +1222,7 @@ export function ResultSubmitForm({
                       <button
                         type="button"
                         onClick={() => {
-                          document.getElementById("finish-hh")?.focus();
+                          document.getElementById("finish-time")?.focus();
                         }}
                         className="clip-slab min-h-9 border border-white/20 px-2.5 text-[11px] text-white/70"
                       >
@@ -1716,61 +1719,36 @@ export function ResultSubmitForm({
         <FieldError message={fieldErrors.athlete_name} id="err-athlete_name" />
       </div>
 
-      {/* ===== 02 完賽時間：HH：MM：SS 三個獨立數字欄（各自 stepper＋鍵盤） =====
-          手機（<640）把三欄改為縱向堆疊：375／390 時表單卡內寬僅 ≈295px，
-          3×（44＋數字欄＋44）＋分隔符必定橫向溢出，因此單欄縱排；
-          sm 起回到一列橫排。分隔用的「：」是純裝飾（aria-hidden），
-          縱排時隱藏，每個數字欄都有自己的「時／分／秒」單位標示。 */}
+      {/* ===== 02 完賽時間：固定分:秒（只填數字，冒號自動插入）
+          例：1 小時 15 分 30 秒 → 75:30；手機與桌面同一個欄位，不再拆 時／分／秒。 */}
       <div id={anchorId("finish_time")} className={BLOCK_CLASS}>
-        <p className={LABEL_CLASS} id="finish-label">
+        <label className={LABEL_CLASS} htmlFor="finish-time">
           <StepNo n="02" />
           <span className="min-w-0 break-words">完賽時間</span>
-        </p>
-        <div
-          role="group"
-          aria-labelledby="finish-label"
-          className={`mt-2 flex flex-col gap-2 sm:flex-row sm:items-stretch ${fieldErrors.finish_time ? "rounded-sm ring-1 ring-vital/40 ring-offset-2 ring-offset-transparent" : ""}`}
-        >
-          <TimeStepper
-            id="finish-hh"
-            unitLabel="時"
-            value={hh}
-            min={0}
-            max={23}
-            onChange={setHh}
-          />
-          <span
-            aria-hidden
-            className="hidden self-center text-lg font-bold text-white/40 sm:inline"
-          >
-            ：
-          </span>
-          <TimeStepper
-            id="finish-mm"
-            unitLabel="分"
-            value={mm}
-            min={0}
-            max={59}
-            onChange={setMm}
-          />
-          <span
-            aria-hidden
-            className="hidden self-center text-lg font-bold text-white/40 sm:inline"
-          >
-            ：
-          </span>
-          <TimeStepper
-            id="finish-ss"
-            unitLabel="秒"
-            value={ss}
-            min={0}
-            max={59}
-            onChange={setSs}
+        </label>
+        <div className="mt-2 max-w-[240px]">
+          <TimeMaskInput
+            id="finish-time"
+            name="finish-time"
+            value={finishInput}
+            onChange={(v) => {
+              setFinishInput(v);
+              // 一改完賽時間就清掉上一次的欄位錯誤，否則改對了紅字仍然掛住
+              setFieldErrors((prev) =>
+                prev.finish_time ? { ...prev, finish_time: undefined } : prev
+              );
+            }}
+            invalid={!!fieldErrors.finish_time}
+            maxDigits={6}
+            ariaDescribedBy={fieldErrors.finish_time ? "err-finish_time" : undefined}
+            className={`field h-12 w-full px-3 text-[22px] md:text-2xl ${
+              fieldErrors.finish_time ? "border-vital" : ""
+            }`}
           />
         </div>
         <FieldError message={fieldErrors.finish_time} id="err-finish_time" />
         <p className="mt-1.5 text-xs text-white/60">
-          以 24 小時制填寫，例：1 小時 23 分 45 秒 → 01：23：45。
+          固定「分:秒」，只填數字、冒號會自動加入；例：1 小時 15 分 30 秒 → 75:30。
         </p>
       </div>
 
@@ -1890,7 +1868,6 @@ export function ResultSubmitForm({
                 const formatted = formatAgeGroupInput(ageGroup);
                 if (formatted !== ageGroup) setAgeGroup(formatted);
               }}
-              maxLength={5}
               placeholder="例：35-39、U40、40+"
               aria-invalid={!!fieldErrors.age_group}
               aria-describedby={fieldErrors.age_group ? "err-age_group" : undefined}
@@ -1962,21 +1939,15 @@ export function ResultSubmitForm({
                 <label className="sr-only" htmlFor={`station-${s.code}`}>
                   {s.en}（{s.zh}）時間
                 </label>
-                <input
+                <TimeMaskInput
                   id={`station-${s.code}`}
                   name={`station-${s.code}`}
-                  type="text"
-                  /* 時間格式需要「:」，numeric 鍵盤打不出冒號 → 只能填秒數。
-                     改用 text，6:30 與 390 都能入；失焦再正規化成 6:30。 */
-                  inputMode="text"
-                  autoComplete="off"
                   value={stationInput[s.code] ?? ""}
-                  onChange={(e) =>
-                    setStationInput((prev) => ({ ...prev, [s.code]: e.target.value }))
+                  onChange={(v) =>
+                    setStationInput((prev) => ({ ...prev, [s.code]: v }))
                   }
                   onBlur={() => normalizeStationField(s.code)}
-                  placeholder=""
-                  className="field tnum h-11 w-[86px] flex-none px-2 text-center text-sm"
+                  className="field h-11 w-[86px] flex-none px-2 text-sm"
                 />
               </div>
             ))}
@@ -1985,7 +1956,7 @@ export function ResultSubmitForm({
 
         {stationOpen && (
           <p className="mt-2 text-xs leading-relaxed text-white/55">
-            格式：分:秒；也可直接填秒數（例：4:21 或 261）。
+            固定「分:秒」：只填數字，冒號自動加入（例：6:30）；秒數須 00–59。
           </p>
         )}
 
@@ -2043,23 +2014,18 @@ export function ResultSubmitForm({
               <label className="sr-only" htmlFor="avg-run">
                 Avg Run（平均跑段）時間
               </label>
-              <input
+              <TimeMaskInput
                 id="avg-run"
                 name="avg-run"
-                type="text"
-                /* 同上：Avg Run 也是 分:秒，numeric 鍵盤入不到「:」。 */
-                inputMode="text"
-                autoComplete="off"
                 value={avgRunInput}
-                onChange={(e) => setAvgRunInput(e.target.value)}
+                onChange={setAvgRunInput}
                 onBlur={() => {
                   const parsed = parseStationTime(avgRunInput);
                   if (parsed.state !== "ok") return;
                   if (parsed.seconds < RUN_MIN_SECONDS || parsed.seconds > RUN_MAX_SECONDS) return;
                   setAvgRunInput(formatStationTime(parsed.seconds));
                 }}
-                placeholder=""
-                className="field tnum h-11 w-[86px] flex-none px-2 text-center text-sm"
+                className="field h-11 w-[86px] flex-none px-2 text-sm"
               />
             </div>
 
@@ -2084,20 +2050,15 @@ export function ResultSubmitForm({
                   <label className="sr-only" htmlFor={`run-${code}`}>
                     {label?.en ?? code} 時間
                   </label>
-                  <input
+                  <TimeMaskInput
                     id={`run-${code}`}
                     name={`run-${code}`}
-                    type="text"
-                    /* 跑步分段同樣是 分:秒；numeric 鍵盤無冒號。 */
-                    inputMode="text"
-                    autoComplete="off"
                     value={runInput[code] ?? ""}
-                    onChange={(e) =>
-                      setRunInput((prev) => ({ ...prev, [code]: e.target.value }))
+                    onChange={(v) =>
+                      setRunInput((prev) => ({ ...prev, [code]: v }))
                     }
                     onBlur={() => normalizeRunField(code)}
-                    placeholder=""
-                    className="field tnum h-11 w-[86px] flex-none px-2 text-center text-sm"
+                    className="field h-11 w-[86px] flex-none px-2 text-sm"
                   />
                 </div>
               );
@@ -2107,7 +2068,7 @@ export function ResultSubmitForm({
 
         {runOpen && (
           <p className="mt-2 text-xs leading-relaxed text-white/55">
-            格式：分:秒；也可直接填秒數（例：4:15 或 255）。
+            固定「分:秒」：只填數字，冒號自動加入（例：4:15）；秒數須 00–59。
           </p>
         )}
 
@@ -2176,27 +2137,39 @@ export function ResultSubmitForm({
                     >
                       {EXTRA_METRIC_LABELS[key]}
                     </label>
-                    <input
-                      id={`metric-${key}`}
-                      name={`metric-${key}`}
-                      type="text"
-                      /* 名次是純整數；其餘四個是時間／配速，需要「:」。 */
-                      inputMode={isRank ? "numeric" : "text"}
-                      autoComplete="off"
-                      value={metricInput[key] ?? ""}
-                      onChange={(e) =>
-                        setMetricInput((prev) => ({ ...prev, [key]: e.target.value }))
-                      }
-                      onBlur={() => normalizeMetricField(key)}
-                      /* 2026-12-03 站主：不要用範例數字假裝有值，未填就是空的。
-                         六欄的 placeholder 統一定義在 EXTRA_METRIC_PLACEHOLDERS
-                         （現已全部改成空字串），格式說明由下方 EXTRA_METRIC_HINTS 負責。 */
-                      placeholder={EXTRA_METRIC_PLACEHOLDERS[key]}
-                      maxLength={isRank ? 6 : 9}
-                      aria-invalid={err ? true : undefined}
-                      aria-describedby={err ? `err-metric-${key}` : undefined}
-                      className={`field tnum h-10 w-[104px] flex-none px-2 text-center text-sm ${err ? "border-vital" : ""}`}
-                    />
+                    {isRank ? (
+                      <input
+                        id={`metric-${key}`}
+                        name={`metric-${key}`}
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        value={metricInput[key] ?? ""}
+                        onChange={(e) =>
+                          setMetricInput((prev) => ({ ...prev, [key]: e.target.value }))
+                        }
+                        onBlur={() => normalizeMetricField(key)}
+                        placeholder={EXTRA_METRIC_PLACEHOLDERS[key]}
+                        maxLength={6}
+                        aria-invalid={err ? true : undefined}
+                        aria-describedby={err ? `err-metric-${key}` : undefined}
+                        className={`field tnum h-10 w-[104px] flex-none px-2 text-center text-sm ${err ? "border-vital" : ""}`}
+                      />
+                    ) : (
+                      <TimeMaskInput
+                        id={`metric-${key}`}
+                        name={`metric-${key}`}
+                        value={metricInput[key] ?? ""}
+                        onChange={(v) =>
+                          setMetricInput((prev) => ({ ...prev, [key]: v }))
+                        }
+                        onBlur={() => normalizeMetricField(key)}
+                        invalid={!!err}
+                        maxDigits={key === "avg_pace_seconds_per_km" ? 4 : 6}
+                        ariaDescribedBy={err ? `err-metric-${key}` : undefined}
+                        className={`field h-10 w-[104px] flex-none px-2 text-sm ${err ? "border-vital" : ""}`}
+                      />
+                    )}
                   </div>
                   <p className="break-words text-[10px] leading-snug text-white/40">
                     {EXTRA_METRIC_HINTS[key]}
@@ -2530,70 +2503,6 @@ function DivisionCard({
         {division.team_size === 1 ? "單人" : `${division.team_size} 人組`}
       </span>
     </button>
-  );
-}
-
-/**
- * HH：MM：SS 的一個數字欄：－ / 數字 / ＋（各自 stepper＋鍵盤，§1.6）。
- * 觸控目標與輸入框都 ≥44px；輸入非數字視為 0，範圍鉗在 min–max。
- */
-function TimeStepper({
-  id,
-  unitLabel,
-  value,
-  min,
-  max,
-  onChange,
-}: {
-  id: string;
-  unitLabel: string;
-  value: number;
-  min: number;
-  max: number;
-  onChange: (n: number) => void;
-}) {
-  const clamp = (n: number) => Math.min(max, Math.max(min, Number.isFinite(n) ? n : min));
-
-  return (
-    <div className="flex min-w-0 flex-1 items-stretch gap-1.5">
-      <button
-        type="button"
-        onClick={() => onChange(clamp(value - 1))}
-        aria-label={`${unitLabel}減 1`}
-        className="clip-slab inline-flex min-h-11 min-w-11 flex-none items-center justify-center border border-cobalt/40 bg-white/5 text-lg font-bold text-white/80 transition hover:border-cobalt hover:bg-cobalt/15"
-      >
-        −
-      </button>
-      <span className="relative min-w-0 flex-1">
-        <label className="sr-only" htmlFor={id}>
-          {unitLabel}
-        </label>
-        <input
-          id={id}
-          type="number"
-          inputMode="numeric"
-          value={value}
-          min={min}
-          max={max}
-          onChange={(e) => onChange(clamp(parseInt(e.target.value, 10)))}
-          className="field tnum h-12 pr-7 text-center text-[22px] md:text-2xl"
-        />
-        <span
-          aria-hidden
-          className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold uppercase tracking-[0.12em] text-white/40"
-        >
-          {unitLabel}
-        </span>
-      </span>
-      <button
-        type="button"
-        onClick={() => onChange(clamp(value + 1))}
-        aria-label={`${unitLabel}加 1`}
-        className="clip-slab inline-flex min-h-11 min-w-11 flex-none items-center justify-center border border-cobalt/40 bg-white/5 text-lg font-bold text-white/80 transition hover:border-cobalt hover:bg-cobalt/15"
-      >
-        ＋
-      </button>
-    </div>
   );
 }
 
