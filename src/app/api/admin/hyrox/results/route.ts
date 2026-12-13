@@ -705,8 +705,10 @@ export async function PATCH(request: Request) {
       } else {
         return jsonValidation({ finish_time: "請填寫有效的完賽時間（HH:MM:SS）。" });
       }
-      if (parsedSec < 600 || parsedSec > 28800) {
-        return jsonValidation({ finish_time: "完賽時間需介於 00:10:00 至 08:00:00 之間。" });
+      // 上限與會員提交 API／DB check 同一個數字：86399 秒＝23:59:59。
+      // 舊版寫 28800（8 小時），會員收得 9 小時、後台卻改不了，前後端對不上。
+      if (parsedSec < 600 || parsedSec > 86399) {
+        return jsonValidation({ finish_time: "完賽時間需介於 00:10:00 至 23:59:59 之間。" });
       }
       nextFinishSeconds = parsedSec;
       patch.finish_seconds = parsedSec;

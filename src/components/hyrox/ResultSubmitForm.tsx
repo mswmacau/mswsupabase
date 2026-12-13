@@ -69,7 +69,13 @@ import {
   parseRankInput,
 } from "@/lib/hyrox-extra-metrics-input";
 import { TimeMaskInput } from "@/components/hyrox/TimeMaskInput";
-import { formatTimeMask, parseTimeMask, timeMaskToClock } from "@/lib/time-input-mask";
+import {
+  DURATION_MAX_SECONDS,
+  formatDurationInputValue,
+  isIncompleteMaskedValue,
+  parseTimeMask,
+  timeMaskToClock,
+} from "@/lib/time-input-mask";
 
 /**
  * 類別選項的最小形狀。本檔自帶（不 import @/lib/types）：
@@ -360,7 +366,13 @@ export function ResultSubmitForm({
     const secs: Record<string, number> = {};
     let invalid = false;
     for (const s of HYROX_STATIONS) {
-      const parsed = parseStationTime(stationInput[s.code] ?? "");
+      const raw = (stationInput[s.code] ?? "").trim();
+      // 純數字＝退格殘留（遮罩一定插冒號），唔可以當秒數
+      if (isIncompleteMaskedValue(raw)) {
+        invalid = true;
+        continue;
+      }
+      const parsed = parseStationTime(raw);
       if (parsed.state === "ok") {
         if (parsed.seconds >= STATION_MIN_SECONDS && parsed.seconds <= STATION_MAX_SECONDS) {
           secs[s.code] = parsed.seconds;
@@ -391,7 +403,12 @@ export function ResultSubmitForm({
     const secs: Record<string, number> = {};
     let invalid = false;
     for (const code of RUN_SPLIT_CODES) {
-      const parsed = parseStationTime(runInput[code] ?? "");
+      const raw = (runInput[code] ?? "").trim();
+      if (isIncompleteMaskedValue(raw)) {
+        invalid = true;
+        continue;
+      }
+      const parsed = parseStationTime(raw);
       if (parsed.state === "ok") {
         if (parsed.seconds >= RUN_MIN_SECONDS && parsed.seconds <= RUN_MAX_SECONDS) {
           secs[code] = parsed.seconds;
@@ -415,7 +432,10 @@ export function ResultSubmitForm({
 
   /** 失焦正規化：`261` → `4:21`（工單 §四-1）；不合法就原樣留著，提交時報錯 */
   function normalizeStationField(code: string) {
-    const parsed = parseStationTime(stationInput[code] ?? "");
+    const raw = stationInput[code] ?? "";
+    // 退格殘留（冇冒號的 `42`）唔可以當 42 秒改寫，留原樣等報錯
+    if (isIncompleteMaskedValue(raw)) return;
+    const parsed = parseStationTime(raw);
     if (parsed.state !== "ok") return;
     if (parsed.seconds < STATION_MIN_SECONDS || parsed.seconds > STATION_MAX_SECONDS) return;
     setStationInput((prev) => ({ ...prev, [code]: formatStationTime(parsed.seconds) }));
@@ -423,7 +443,9 @@ export function ResultSubmitForm({
 
   /** 跑步分段輸入的失焦正規化（`255` → `4:15`） */
   function normalizeRunField(code: string) {
-    const parsed = parseStationTime(runInput[code] ?? "");
+    const raw = runInput[code] ?? "";
+    if (isIncompleteMaskedValue(raw)) return;
+    const parsed = parseStationTime(raw);
     if (parsed.state !== "ok") return;
     if (parsed.seconds < RUN_MIN_SECONDS || parsed.seconds > RUN_MAX_SECONDS) return;
     setRunInput((prev) => ({ ...prev, [code]: formatStationTime(parsed.seconds) }));
@@ -443,6 +465,8 @@ export function ResultSubmitForm({
       if (parsed.state === "ok") setMetricInput((prev) => ({ ...prev, [key]: String(parsed.seconds) }));
       return;
     }
+    // 退格殘留（冇冒號）唔可以當秒數改寫
+    if (isIncompleteMaskedValue(raw)) return;
     const parsed = key === "avg_pace_seconds_per_km" ? parsePaceInput(raw) : parseDurationInput(raw);
     if (parsed.state !== "ok") return;
     // 超界的值不美化（留原樣，讓錯誤訊息指出問題）
@@ -536,11 +560,11 @@ export function ResultSubmitForm({
     const timeOk =
       finishParsed.state === "ok" && seconds >= MIN_SECONDS && seconds <= MAX_SECONDS;
     if (finishParsed.state === "empty") {
-      errs.finish_time = "請填寫完賽時間（分:秒，例：11:11）。";
+      errs.finish_time = "請填寫完賽時間（分:秒 或 時:分:秒，例：75:30／1:15:30）。";
     } else if (finishParsed.state === "invalid") {
       errs.finish_time = finishParsed.error;
     } else if (!timeOk) {
-      errs.finish_time = "請填寫有效的完賽時間（分:秒，最少 1:00）。";
+      errs.finish_time = "請填寫有效的完賽時間（最少 1:00，上限 24 小時）。";
     }
 
     const rn = raceName.trim();
@@ -566,7 +590,10 @@ export function ResultSubmitForm({
       if (!n.ok) errs.run_splits = n.error;
     }
     if (avgRunInput.trim() !== "") {
-      const parsedAvg = parseStationTime(avgRunInput);
+      // 冇冒號＝退格殘留，報格式錯誤（唔好靜默當秒數）
+      const parsedAvg = isIncompleteMaskedValue(avgRunInput)
+        ? ({ state: "invalid" } as const)
+        : parseStationTime(avgRunInput);
       if (parsedAvg.state !== "ok") {
         errs.run_splits = "平均跑段格式錯誤：請按 分:秒 填寫（例：4:15）。";
       } else {
@@ -674,7 +701,7 @@ export function ResultSubmitForm({
               })()
             : null,
         avg_run_seconds:
-          avgRunInput.trim() === ""
+          avgRunInput.trim() === "" || isIncompleteMaskedValue(avgRunInput)
             ? null
             : (() => {
                 const parsed = parseStationTime(avgRunInput);
@@ -785,7 +812,7 @@ export function ResultSubmitForm({
       ? { place: true, division: true, age: true, date: true }
       : ocrUseHeader;
     if (isProof && takeFinish && targetOcr.finishSeconds !== null) {
-      setFinishInput(formatTimeMask(targetOcr.finishSeconds));
+      setFinishInput(formatDurationInputValue(targetOcr.finishSeconds));
       setFieldErrors((prev) => ({ ...prev, finish_time: undefined }));
       wrote.finish = true;
     }
@@ -1740,6 +1767,9 @@ export function ResultSubmitForm({
             }}
             invalid={!!fieldErrors.finish_time}
             maxDigits={6}
+            allowHours
+            maxSeconds={DURATION_MAX_SECONDS}
+            showConversion
             ariaDescribedBy={fieldErrors.finish_time ? "err-finish_time" : undefined}
             className={`field h-12 w-full px-3 text-[22px] md:text-2xl ${
               fieldErrors.finish_time ? "border-vital" : ""
@@ -1748,7 +1778,8 @@ export function ResultSubmitForm({
         </div>
         <FieldError message={fieldErrors.finish_time} id="err-finish_time" />
         <p className="mt-1.5 text-xs text-white/60">
-          固定「分:秒」，只填數字、冒號會自動加入；例：1 小時 15 分 30 秒 → 75:30。
+          可填「分:秒」（例：75:30）或「時:分:秒」（例：1:15:30），只填數字、冒號會自動加入；
+          上限 24 小時（23:59:59）。
         </p>
       </div>
 
@@ -1947,6 +1978,7 @@ export function ResultSubmitForm({
                     setStationInput((prev) => ({ ...prev, [s.code]: v }))
                   }
                   onBlur={() => normalizeStationField(s.code)}
+                  maxSeconds={STATION_MAX_SECONDS}
                   className="field h-11 w-[86px] flex-none px-2 text-sm"
                 />
               </div>
@@ -1956,7 +1988,8 @@ export function ResultSubmitForm({
 
         {stationOpen && (
           <p className="mt-2 text-xs leading-relaxed text-white/55">
-            固定「分:秒」：只填數字，冒號自動加入（例：6:30）；秒數須 00–59。
+            固定「分:秒」：只填數字，冒號自動加入（例：6:30）；秒數須 00–59，
+            單站上限 40:00，超出即時擋下、不會留在框內。
           </p>
         )}
 
@@ -2020,11 +2053,13 @@ export function ResultSubmitForm({
                 value={avgRunInput}
                 onChange={setAvgRunInput}
                 onBlur={() => {
+                  if (isIncompleteMaskedValue(avgRunInput)) return;
                   const parsed = parseStationTime(avgRunInput);
                   if (parsed.state !== "ok") return;
                   if (parsed.seconds < RUN_MIN_SECONDS || parsed.seconds > RUN_MAX_SECONDS) return;
                   setAvgRunInput(formatStationTime(parsed.seconds));
                 }}
+                maxSeconds={RUN_MAX_SECONDS}
                 className="field h-11 w-[86px] flex-none px-2 text-sm"
               />
             </div>
@@ -2058,6 +2093,7 @@ export function ResultSubmitForm({
                       setRunInput((prev) => ({ ...prev, [code]: v }))
                     }
                     onBlur={() => normalizeRunField(code)}
+                    maxSeconds={RUN_MAX_SECONDS}
                     className="field h-11 w-[86px] flex-none px-2 text-sm"
                   />
                 </div>
@@ -2166,6 +2202,7 @@ export function ResultSubmitForm({
                         onBlur={() => normalizeMetricField(key)}
                         invalid={!!err}
                         maxDigits={key === "avg_pace_seconds_per_km" ? 4 : 6}
+                        maxSeconds={key === "avg_pace_seconds_per_km" ? 3600 : DURATION_MAX_SECONDS}
                         ariaDescribedBy={err ? `err-metric-${key}` : undefined}
                         className={`field h-10 w-[104px] flex-none px-2 text-sm ${err ? "border-vital" : ""}`}
                       />

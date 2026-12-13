@@ -25,6 +25,8 @@
 import { useId, useRef, useState, type FormEvent } from "react";
 import { Loader2 } from "lucide-react";
 import { AdminError, AdminModal, Field } from "@/components/admin/ui";
+import { ClockMaskInput } from "@/components/admin/ClockMaskInput";
+import { parseClockMask } from "@/lib/time-input-mask";
 import {
   createTrainingSession,
   TrainingApiError,
@@ -61,9 +63,20 @@ interface FormValues {
   status: SessionStatus;
 }
 
-/** 結束時間：開始 + 課程時長 */
+/** 結束時間：開始 + 課程時長（未成形的開始時間先退回預設，唔好把小學徒值寫進結束時間） */
 function endTimeFor(start: string, durationMin: number | null): string {
-  return addMinutes(start || DEFAULT_START, durationMin ?? DEFAULT_DURATION);
+  const parsed = parseClockMask(start);
+  const base = parsed.state === "ok" ? parsed.value : DEFAULT_START;
+  return addMinutes(base, durationMin ?? DEFAULT_DURATION);
+}
+
+/**
+ * 輸入框值 → 送 API 的 HH:MM（9:30 → 09:30）。未成形就原樣傳，
+ * validate() 已經報錯，唔會靜默送出半成品。
+ */
+function toClockValue(value: string): string {
+  const parsed = parseClockMask(value);
+  return parsed.state === "ok" ? parsed.value : value;
 }
 
 function firstActiveClass(classes: TrainingClass[]): TrainingClass | undefined {
@@ -147,12 +160,16 @@ export function SessionFormDialog({
 
   function handleStartChange(value: string) {
     const klass = classes.find((c) => c.id === form.class_id);
+    // 打到一半的 19:3 先唔重算結束時間，免得把半成品寫進去
+    const parsed = parseClockMask(value);
     setForm((prev) => ({
       ...prev,
       start_time: value,
       end_time: endTouched.current
         ? prev.end_time
-        : endTimeFor(value, klass?.duration_min ?? DEFAULT_DURATION),
+        : parsed.state === "ok"
+          ? endTimeFor(parsed.value, klass?.duration_min ?? DEFAULT_DURATION)
+          : prev.end_time,
     }));
   }
 
@@ -161,10 +178,25 @@ export function SessionFormDialog({
 
     if (!values.session_date) errors.session_date = "請選擇活動日期。";
     if (!values.class_id) errors.class_id = "請選擇課程。";
-    if (!values.start_time) errors.start_time = "請選擇開始時間。";
-    if (!values.end_time) errors.end_time = "請選擇結束時間。";
+    const startParsed = parseClockMask(values.start_time);
+    const endParsed = parseClockMask(values.end_time);
+    if (values.start_time.trim() === "") {
+      errors.start_time = "請填開始時間。";
+    } else if (startParsed.state !== "ok") {
+      errors.start_time =
+        startParsed.state === "invalid" ? startParsed.error : "請填開始時間。";
+    }
+    if (values.end_time.trim() === "") {
+      errors.end_time = "請填結束時間。";
+    } else if (endParsed.state !== "ok") {
+      errors.end_time = endParsed.state === "invalid" ? endParsed.error : "請填結束時間。";
+    }
 
-    if (values.start_time && values.end_time && values.end_time <= values.start_time) {
+    if (
+      startParsed.state === "ok" &&
+      endParsed.state === "ok" &&
+      endParsed.value <= startParsed.value
+    ) {
       errors.end_time = "結束時間需晚於開始時間。";
     }
 
@@ -198,8 +230,8 @@ export function SessionFormDialog({
     const payload = {
       session_date: form.session_date,
       class_id: form.class_id,
-      start_time: form.start_time,
-      end_time: form.end_time,
+      start_time: toClockValue(form.start_time),
+      end_time: toClockValue(form.end_time),
       coach_name: form.coach_name.trim(),
       location: form.location.trim(),
       capacity: form.capacity.trim() === "" ? undefined : Number(form.capacity),
@@ -314,14 +346,18 @@ export function SessionFormDialog({
             </select>
           </Field>
 
-          <Field label="開始時間" htmlFor={fieldId("start")} error={fieldErrors.start_time}>
-            <input
+          <Field
+            label="開始時間"
+            htmlFor={fieldId("start")}
+            error={fieldErrors.start_time}
+            hint="24 小時制，只填數字（例：1930 → 19:30）"
+          >
+            <ClockMaskInput
               id={fieldId("start")}
-              type="time"
               className={INPUT}
               value={form.start_time}
-              onChange={(e) => handleStartChange(e.target.value)}
-              required
+              onChange={handleStartChange}
+              invalid={Boolean(fieldErrors.start_time)}
             />
           </Field>
 
@@ -329,18 +365,17 @@ export function SessionFormDialog({
             label="結束時間"
             htmlFor={fieldId("end")}
             error={fieldErrors.end_time}
-            hint="依課程時長自動算，可手動改"
+            hint="依課程時長自動算，可手動改（只填數字，例：2100 → 21:00）"
           >
-            <input
+            <ClockMaskInput
               id={fieldId("end")}
-              type="time"
               className={INPUT}
               value={form.end_time}
-              onChange={(e) => {
+              invalid={Boolean(fieldErrors.end_time)}
+              onChange={(value) => {
                 endTouched.current = true;
-                setForm((prev) => ({ ...prev, end_time: e.target.value }));
+                setForm((prev) => ({ ...prev, end_time: value }));
               }}
-              required
             />
           </Field>
 

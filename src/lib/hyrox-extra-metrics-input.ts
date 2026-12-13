@@ -21,7 +21,7 @@ import {
   normalizeExtraMetrics,
   type ExtraMetricKey,
 } from "./hyrox-extra-metrics";
-import { formatTimeMask } from "./time-input-mask";
+import { formatTimeMask, isIncompleteMaskedValue } from "./time-input-mask";
 
 /** 一次解析的結果：空字串＝這一欄沒填（不是錯誤） */
 export type ClockInputParse =
@@ -158,6 +158,18 @@ export function parseExtraMetricsDraft(draft: ExtraMetricsDraft): ExtraMetricsDr
     if (raw === "") continue;
 
     const label = EXTRA_METRIC_LABELS[key];
+    /*
+     * 時間類欄位一律經 TimeMaskInput（遮罩會插冒號），所以「冇冒號」只會係
+     * 退格殘留（`42`）。唔可以交俾 parseDurationInput 當成 42 秒，
+     * 否則會把使用者原本的 42:15 靜默改成 42 秒（P2）。
+     */
+    if (key !== "ov_rank" && key !== "ag_rank" && isIncompleteMaskedValue(raw)) {
+      errors[key] =
+        key === "avg_pace_seconds_per_km"
+          ? `「${label}」格式不完整：請填 分:秒（例：4:51）。`
+          : `「${label}」格式不完整：請填 分:秒（例：52:03）。`;
+      continue;
+    }
     const parsed =
       key === "ov_rank" || key === "ag_rank"
         ? parseRankInput(raw)

@@ -20,6 +20,8 @@
 import { useId, useRef, useState, type FormEvent } from "react";
 import { Loader2 } from "lucide-react";
 import { AdminError, AdminModal, Field } from "@/components/admin/ui";
+import { ClockMaskInput } from "@/components/admin/ClockMaskInput";
+import { parseClockMask } from "@/lib/time-input-mask";
 import {
   batchCreateSessions,
   TrainingApiError,
@@ -64,8 +66,20 @@ function isoWeekday(jsDay: number): number {
 /** 預覽最多顯示幾個日期，其餘用「等 N 場」 */
 const PREVIEW_LIMIT = 6;
 
+/** 結束時間：開始 + 課程時長（未成形的開始時間先退回預設，唔好把半成品寫進結束時間） */
 function endTimeFor(start: string, durationMin: number | null): string {
-  return addMinutes(start || DEFAULT_START, durationMin ?? DEFAULT_DURATION);
+  const parsed = parseClockMask(start);
+  const base = parsed.state === "ok" ? parsed.value : DEFAULT_START;
+  return addMinutes(base, durationMin ?? DEFAULT_DURATION);
+}
+
+/**
+ * 輸入框值 → 送 API 的 HH:MM（9:30 → 09:30）。未成形就原樣傳，
+ * 由 validate() 已經報錯，唔會靜默送出一個半成品時間。
+ */
+function toClockValue(value: string): string {
+  const parsed = parseClockMask(value);
+  return parsed.state === "ok" ? parsed.value : value;
 }
 
 function firstActiveClass(classes: TrainingClass[]): TrainingClass | undefined {
@@ -190,9 +204,11 @@ export function BatchGenerateDialog({
 
   function handleStartChange(value: string) {
     setStartTime(value);
-    if (!endTouched.current) {
-      setEndTime(endTimeFor(value, selectedClass?.duration_min ?? DEFAULT_DURATION));
-    }
+    if (endTouched.current) return;
+    // 打到一半的 19:3 先唔重算結束時間，免得把半成品寫進去
+    const parsed = parseClockMask(value);
+    if (parsed.state !== "ok") return;
+    setEndTime(endTimeFor(parsed.value, selectedClass?.duration_min ?? DEFAULT_DURATION));
   }
 
   function validate(): Record<string, string> {
@@ -200,9 +216,24 @@ export function BatchGenerateDialog({
     if (!parsed) errors.month = "請選擇有效的月份。";
     if (weekdays.length === 0) errors.weekdays = "請至少選擇一個星期";
     if (!classId) errors.class_id = "請選擇課程。";
-    if (!startTime) errors.start_time = "請選擇開始時間。";
-    if (!endTime) errors.end_time = "請選擇結束時間。";
-    if (startTime && endTime && endTime <= startTime) {
+    const startParsed = parseClockMask(startTime);
+    const endParsed = parseClockMask(endTime);
+    if (startTime.trim() === "") {
+      errors.start_time = "請填開始時間。";
+    } else if (startParsed.state !== "ok") {
+      errors.start_time =
+        startParsed.state === "invalid" ? startParsed.error : "請填開始時間。";
+    }
+    if (endTime.trim() === "") {
+      errors.end_time = "請填結束時間。";
+    } else if (endParsed.state !== "ok") {
+      errors.end_time = endParsed.state === "invalid" ? endParsed.error : "請填結束時間。";
+    }
+    if (
+      startParsed.state === "ok" &&
+      endParsed.state === "ok" &&
+      endParsed.value <= startParsed.value
+    ) {
       errors.end_time = "結束時間需晚於開始時間。";
     }
     if (capacity.trim() !== "") {
@@ -242,8 +273,8 @@ export function BatchGenerateDialog({
         // 1–7（一→日），升冪送去：後端即使不排序，行為也穩定
         weekdays: [...weekdays].sort((a, b) => a - b),
         class_id: classId,
-        start_time: startTime,
-        end_time: endTime,
+        start_time: toClockValue(startTime),
+        end_time: toClockValue(endTime),
         status: "open",
         capacity: capacity.trim() === "" ? null : Number(capacity),
         location: location.trim(),
@@ -423,14 +454,18 @@ export function BatchGenerateDialog({
             />
           </Field>
 
-          <Field label="開始時間" htmlFor={fieldId("start")} error={fieldErrors.start_time}>
-            <input
+          <Field
+            label="開始時間"
+            htmlFor={fieldId("start")}
+            error={fieldErrors.start_time}
+            hint="24 小時制，只填數字（例：1930 → 19:30）"
+          >
+            <ClockMaskInput
               id={fieldId("start")}
-              type="time"
               className={INPUT}
               value={startTime}
-              onChange={(e) => handleStartChange(e.target.value)}
-              required
+              onChange={handleStartChange}
+              invalid={Boolean(fieldErrors.start_time)}
             />
           </Field>
 
@@ -438,18 +473,17 @@ export function BatchGenerateDialog({
             label="結束時間"
             htmlFor={fieldId("end")}
             error={fieldErrors.end_time}
-            hint="依課程時長自動算，可手動改"
+            hint="依課程時長自動算，可手動改（只填數字，例：2100 → 21:00）"
           >
-            <input
+            <ClockMaskInput
               id={fieldId("end")}
-              type="time"
               className={INPUT}
               value={endTime}
-              onChange={(e) => {
+              invalid={Boolean(fieldErrors.end_time)}
+              onChange={(value) => {
                 endTouched.current = true;
-                setEndTime(e.target.value);
+                setEndTime(value);
               }}
-              required
             />
           </Field>
 

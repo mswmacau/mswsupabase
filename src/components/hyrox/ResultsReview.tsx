@@ -44,9 +44,11 @@ import {
   formatRunTime,
   normalizeAvgRun,
   normalizeRunSplits,
+  RUN_MAX_SECONDS,
 } from "@/lib/hyrox-runs";
 import {
   HYROX_STATIONS,
+  STATION_MAX_SECONDS,
   countFilledStations,
   formatStationTime,
   normalizeStationSplits,
@@ -71,15 +73,21 @@ import {
   parseRankInput,
 } from "@/lib/hyrox-extra-metrics-input";
 import { TimeMaskInput } from "@/components/hyrox/TimeMaskInput";
-import { clockToTimeMask, parseTimeMask, timeMaskToClock } from "@/lib/time-input-mask";
+import {
+  DURATION_MAX_SECONDS,
+  clockToDurationInput,
+  isIncompleteMaskedValue,
+  parseTimeMask,
+  timeMaskToClock,
+} from "@/lib/time-input-mask";
 
 /**
- * 後台修改完賽時間的合理範圍：10 分鐘–8 小時。
- * 低於 10 分鐘通常是手誤（例如只打了秒），高於 8 小時幾乎是打錯位數；
- * 超過範圍唔入庫，請管理員先核對證明圖。
+ * 後台修改完賽時間的合理範圍：10 分鐘–24 小時。
+ * 低於 10 分鐘通常是手誤（例如只打了秒）；上限與會員提交、
+ * API／DB 同一個數字（86399 秒＝23:59:59），否則會員收得、後台改不了。
  */
 const FINISH_MIN_SECONDS = 10 * 60;
-const FINISH_MAX_SECONDS = 8 * 60 * 60;
+const FINISH_MAX_SECONDS = DURATION_MAX_SECONDS;
 
 /** 管理端一列完賽提交（契約 §1.5-③；finish_label 已由 server 格式化） */
 export interface AdminResultRow {
@@ -312,7 +320,7 @@ export function ResultsReview({
     setEditDraft({
       division_code: row.division_code,
       // 顯示既有完賽時間時換成「分:秒」（01:15:30 → 75:30）；解析失敗就原樣顯示
-      finish_time: clockToTimeMask(row.finish_label),
+      finish_time: clockToDurationInput(row.finish_label),
       race_name: row.race_name,
       race_date: row.race_date,
       athlete_name: row.athlete_name ?? "",
@@ -346,7 +354,7 @@ export function ResultsReview({
       setEditError(
         finishParsed.state === "invalid"
           ? finishParsed.error
-          : "請填寫完賽時間（分:秒，例：75:30）。"
+          : "請填寫完賽時間（分:秒 或 時:分:秒，例：75:30／1:15:30）。"
       );
       return;
     }
@@ -354,7 +362,7 @@ export function ResultsReview({
       finishParsed.seconds < FINISH_MIN_SECONDS ||
       finishParsed.seconds > FINISH_MAX_SECONDS
     ) {
-      setEditError("完賽時間需介乎 10 分鐘至 8 小時（例：75:30）。");
+      setEditError("完賽時間需介乎 10 分鐘至 24 小時（例：75:30／1:15:30）。");
       return;
     }
     const finishTime = timeMaskToClock(finishParsed.seconds);
@@ -547,6 +555,8 @@ export function ResultsReview({
       }
       return;
     }
+    // 退格殘留（冇冒號）唔可以當秒數改寫
+    if (isIncompleteMaskedValue(raw)) return;
     const parsed = key === "avg_pace_seconds_per_km" ? parsePaceInput(raw) : parseDurationInput(raw);
     if (parsed.state !== "ok") return;
     if (parseExtraMetricsDraft({ [key]: raw }).errors[key]) return;
@@ -576,7 +586,13 @@ export function ResultsReview({
     const secs: Record<string, number> = {};
     let badFormat = false;
     for (const s of HYROX_STATIONS) {
-      const parsed = parseStationTime(stationDraft[s.code] ?? "");
+      const raw = (stationDraft[s.code] ?? "").trim();
+      // 純數字＝退格殘留，當格式錯誤（唔可以靜默當秒數）
+      if (isIncompleteMaskedValue(raw)) {
+        badFormat = true;
+        continue;
+      }
+      const parsed = parseStationTime(raw);
       if (parsed.state === "ok") secs[s.code] = parsed.seconds;
       else if (parsed.state === "invalid") badFormat = true;
     }
@@ -633,7 +649,12 @@ export function ResultsReview({
   async function saveRun(row: AdminResultRow) {
     const secs: Record<string, number> = {};
     for (const code of RUN_SPLIT_CODES) {
-      const parsed = parseStationTime(runDraft[code] ?? "");
+      const raw = (runDraft[code] ?? "").trim();
+      if (isIncompleteMaskedValue(raw)) {
+        setRunError("跑步段格式錯誤：請按 分:秒 填寫（例：4:15），秒數 00–59。");
+        return;
+      }
+      const parsed = parseStationTime(raw);
       if (parsed.state === "ok") secs[code] = parsed.seconds;
       else if (parsed.state === "invalid") {
         setRunError("跑步段格式錯誤：請按 分:秒 填寫（例：4:15），秒數 00–59。");
@@ -650,7 +671,9 @@ export function ResultsReview({
     }
     let avg: number | null = null;
     if (avgDraft.trim() !== "") {
-      const parsedAvg = parseStationTime(avgDraft);
+      const parsedAvg = isIncompleteMaskedValue(avgDraft)
+        ? ({ state: "invalid" } as const)
+        : parseStationTime(avgDraft);
       if (parsedAvg.state !== "ok") {
         setRunError("平均跑段格式錯誤：請按 分:秒 填寫（例：4:15）。");
         return;
@@ -1135,7 +1158,8 @@ export function ResultsReview({
                                     }))
                                   }
                                   onBlur={() => {
-                                    // 失焦正規化：261 → 4:21
+                                    // 失焦正規化：261 → 4:21；退格殘留（冇冒號）唔改寫
+                                    if (isIncompleteMaskedValue(stationDraft[s.code] ?? "")) return;
                                     const parsed = parseStationTime(stationDraft[s.code] ?? "");
                                     if (parsed.state === "ok") {
                                       setStationDraft((prev) => ({
@@ -1145,6 +1169,7 @@ export function ResultsReview({
                                     }
                                   }}
                                   maxDigits={6}
+                                  maxSeconds={STATION_MAX_SECONDS}
                                   className="field h-10 w-[78px] flex-none px-2 text-sm"
                                 />
                               </div>
@@ -1250,12 +1275,14 @@ export function ResultsReview({
                                 value={avgDraft}
                                 onChange={setAvgDraft}
                                 onBlur={() => {
+                                  if (isIncompleteMaskedValue(avgDraft)) return;
                                   const parsed = parseStationTime(avgDraft);
                                   if (parsed.state === "ok") {
                                     setAvgDraft(formatRunTime(parsed.seconds));
                                   }
                                 }}
                                 maxDigits={6}
+                                maxSeconds={RUN_MAX_SECONDS}
                                 className="field h-9 w-[86px] flex-none px-2 text-xs"
                               />
                             </div>
@@ -1280,6 +1307,7 @@ export function ResultsReview({
                                     setRunDraft((prev) => ({ ...prev, [code]: v }))
                                   }
                                   onBlur={() => {
+                                    if (isIncompleteMaskedValue(runDraft[code] ?? "")) return;
                                     const parsed = parseStationTime(runDraft[code] ?? "");
                                     if (parsed.state === "ok") {
                                       setRunDraft((prev) => ({
@@ -1289,6 +1317,7 @@ export function ResultsReview({
                                     }
                                   }}
                                   maxDigits={6}
+                                  maxSeconds={RUN_MAX_SECONDS}
                                   className="field h-9 w-[86px] flex-none px-2 text-xs"
                                 />
                               </div>
@@ -1401,6 +1430,7 @@ export function ResultsReview({
                                         onBlur={() => normalizeMetricsField(key)}
                                         invalid={!!err}
                                         maxDigits={key === "avg_pace_seconds_per_km" ? 4 : 6}
+                                        maxSeconds={key === "avg_pace_seconds_per_km" ? 3600 : DURATION_MAX_SECONDS}
                                         className={`field h-9 w-[88px] flex-none px-2 text-xs ${err ? "border-vital" : ""}`}
                                       />
                                     )}
@@ -1639,9 +1669,9 @@ export function ResultsReview({
 
             <div className="grid gap-4 sm:grid-cols-3">
               <Field
-                label="完賽時間（分:秒）"
+                label="完賽時間（分:秒 或 時:分:秒）"
                 htmlFor="edit-result-finish"
-                hint="只填數字，冒號自動加入；例：75:30（＝1 小時 15 分 30 秒）"
+                hint="只填數字，冒號自動加入；例：75:30 或 1:15:30（同一個時間）；上限 24 小時"
               >
                 <TimeMaskInput
                   id="edit-result-finish"
@@ -1650,6 +1680,9 @@ export function ResultsReview({
                     setEditDraft((prev) => (prev ? { ...prev, finish_time: v } : prev))
                   }
                   maxDigits={6}
+                  allowHours
+                  maxSeconds={FINISH_MAX_SECONDS}
+                  showConversion
                   className="field w-full"
                 />
               </Field>
