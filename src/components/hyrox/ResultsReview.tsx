@@ -35,6 +35,7 @@ import {
 import { AdminError, AdminModal, AdminNotice, Field } from "@/components/admin/ui";
 import { patchHyrox, postHyrox, type HyroxApiResult } from "@/components/hyrox/api";
 import { divisionEn } from "@/lib/hyrox-division-en";
+import { formatAgeGroupInput } from "@/lib/hyrox-age-group";
 import { formatDate } from "@/lib/utils";
 import {
   RUN_SPLIT_CODES,
@@ -347,6 +348,8 @@ export function ResultsReview({
       needMates > 0
         ? Array.from({ length: needMates }, (_, i) => (editDraft.teammates[i] ?? "").trim())
         : [];
+    // 與會員表單同一套：3539 → 35-39、u40 → U40，才送給 API
+    const ageGroupValue = formatAgeGroupInput(editDraft.age_group);
     if (needMates > 0 && mates.some((m) => m === "")) {
       setEditError(`此類別需要填寫 ${needMates} 位隊友姓名。`);
       return;
@@ -379,7 +382,7 @@ export function ResultsReview({
       race_name: raceName,
       race_date: editDraft.race_date.trim(),
       athlete_name: editDraft.athlete_name.trim() === "" ? null : editDraft.athlete_name.trim(),
-      age_group: editDraft.age_group.trim() === "" ? null : editDraft.age_group.trim(),
+      age_group: ageGroupValue === "" ? null : ageGroupValue,
       team_name:
         editTeamSize > 1 && editDraft.team_name.trim() !== ""
           ? editDraft.team_name.trim()
@@ -1096,7 +1099,8 @@ export function ResultsReview({
                                 <input
                                   id={`admin-station-${row.id}-${s.code}`}
                                   type="text"
-                                  inputMode="numeric"
+                                  /* 分:秒 需要冒號；numeric 鍵盤入不到 → 6:30 變 630（10:30）。 */
+                                  inputMode="text"
                                   autoComplete="off"
                                   value={stationDraft[s.code] ?? ""}
                                   onChange={(e) =>
@@ -1219,7 +1223,8 @@ export function ResultsReview({
                               <input
                                 id={`admin-avgrun-${row.id}`}
                                 type="text"
-                                inputMode="numeric"
+                                /* Avg Run 是 分:秒，需要冒號。 */
+                                inputMode="text"
                                 autoComplete="off"
                                 value={avgDraft}
                                 onChange={(e) => setAvgDraft(e.target.value)}
@@ -1249,7 +1254,8 @@ export function ResultsReview({
                                 <input
                                   id={`admin-run-${row.id}-${code}`}
                                   type="text"
-                                  inputMode="numeric"
+                                  /* 跑步分段是 分:秒，需要冒號。 */
+                                  inputMode="text"
                                   autoComplete="off"
                                   value={runDraft[code] ?? ""}
                                   onChange={(e) =>
@@ -1347,7 +1353,8 @@ export function ResultsReview({
                                     <input
                                       id={`admin-metric-${row.id}-${key}`}
                                       type="text"
-                                      inputMode="numeric"
+                                      /* 名次純整數；時間／配速需要冒號。 */
+                                      inputMode={isRank ? "numeric" : "text"}
                                       autoComplete="off"
                                       value={metricsDraft[key] ?? ""}
                                       onChange={(e) =>
@@ -1653,6 +1660,14 @@ export function ResultsReview({
                   onChange={(e) =>
                     setEditDraft((prev) => (prev ? { ...prev, age_group: e.target.value } : prev))
                   }
+                  onBlur={() => {
+                    const formatted = formatAgeGroupInput(editDraft.age_group);
+                    if (formatted !== editDraft.age_group) {
+                      setEditDraft((prev) =>
+                        prev ? { ...prev, age_group: formatted } : prev
+                      );
+                    }
+                  }}
                   maxLength={10}
                 />
               </Field>

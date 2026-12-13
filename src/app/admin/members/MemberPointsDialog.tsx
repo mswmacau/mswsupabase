@@ -25,7 +25,12 @@ function toPoints(value: unknown): number {
 }
 
 function validateDelta(raw: string): { value: number | null; message: string | null } {
-  const trimmed = raw.trim();
+  // 中文輸入法可能打出全形符號／數字；先收斂成半形，避免「打得入但驗證不到」。
+  const trimmed = raw
+    .trim()
+    .replace(/[－−—–]/g, "-")
+    .replace(/＋/g, "+")
+    .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0));
   if (!trimmed) return { value: null, message: null };
 
   const n = Number(trimmed);
@@ -158,9 +163,11 @@ export function MemberPointsDialog({
           </label>
           <input
             id="member-points-delta"
-            type="number"
-            inputMode="numeric"
-            step={1}
+            /* 不能用 type="number"／inputMode="numeric"：手機數字鍵盤沒有負號，
+               「-50」根本入不到。改用 text 鍵盤，格式與人話錯誤交由 validateDelta。 */
+            type="text"
+            inputMode="text"
+            autoComplete="off"
             className="field tabular-nums"
             value={deltaText}
             onChange={(event) => setDeltaText(event.target.value)}

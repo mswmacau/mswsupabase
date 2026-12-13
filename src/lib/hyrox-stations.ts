@@ -74,7 +74,9 @@ export type StationParse =
  * 範圍檢查留給呼叫端（表單要能顯示「30–2400」的理由，不必在解析層先擋）。
  */
 export function parseStationTime(raw: string): StationParse {
-  const text = raw.trim();
+  // 中文輸入法常打出全形冒號「：」；行動鍵盤的符號頁也可能給全形。
+  // 這裡統一成半形，避免「打得入但解析不到」。
+  const text = raw.trim().replace(/：/g, ":");
   if (text === "") return { state: "empty" };
 
   const clock = /^(\d{1,3}):([0-5]\d)$/.exec(text);

@@ -38,7 +38,7 @@ const PAD2 = (n: number) => String(n).padStart(2, "0");
  * 秒必須剛好兩位（`4:2` 有歧義，不接受）。
  */
 export function parseDurationInput(raw: string): ClockInputParse {
-  const text = raw.trim();
+  const text = raw.trim().replace(/：/g, ":");
   if (text === "") return { state: "empty" };
 
   const hms = /^(\d{1,2}):([0-5]\d):([0-5]\d)$/.exec(text);
@@ -60,7 +60,7 @@ export function parseDurationInput(raw: string): ClockInputParse {
 
 /** 配速欄：只接受 `m:ss` 或純秒數（`4:51` → 291；`291` → 291） */
 export function parsePaceInput(raw: string): ClockInputParse {
-  const text = raw.trim();
+  const text = raw.trim().replace(/：/g, ":");
   if (text === "") return { state: "empty" };
 
   const ms = /^(\d{1,2}):([0-5]\d)$/.exec(text);

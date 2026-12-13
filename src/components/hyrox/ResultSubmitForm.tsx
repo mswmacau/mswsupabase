@@ -36,7 +36,7 @@ import { todayISO } from "@/lib/utils";
 import { UPLOAD_LIMIT_HINT, uploadImageFile } from "@/lib/upload";
 import { ImgError } from "@/lib/image-compress";
 import { divisionEn } from "@/lib/hyrox-division-en";
-import { normalizeAgeGroup } from "@/lib/hyrox-age-group";
+import { formatAgeGroupInput, normalizeAgeGroup } from "@/lib/hyrox-age-group";
 import { createClient } from "@/lib/supabase/client";
 import type { OcrOutcome } from "@/lib/hyrox/ocr";
 import { FetchError, postJson, requestJson } from "@/lib/fetch-json";
@@ -582,7 +582,8 @@ export function ResultSubmitForm({
     }
 
     if (ageGroup.trim() !== "") {
-      const a = normalizeAgeGroup(ageGroup.trim());
+      // 先自動收斂（3539→35-39、u40→U40），再交給唯一驗證口徑
+      const a = normalizeAgeGroup(formatAgeGroupInput(ageGroup));
       if (!a.ok) errs.age_group = a.error;
     }
 
@@ -597,6 +598,10 @@ export function ResultSubmitForm({
 
     setError(null);
     setSuccess(null);
+
+    // 使用者可能直接按提交、未觸發 blur；先把年齡組別收斂成合法寫法。
+    const normalizedAge = formatAgeGroupInput(ageGroup);
+    if (normalizedAge !== ageGroup) setAgeGroup(normalizedAge);
 
     const errs = validate();
     if (Object.keys(errs).length > 0) {
@@ -638,7 +643,7 @@ export function ResultSubmitForm({
         // 有選賽事才會帶；舊後端忽略未知欄位，仍以 race_name 為準
         race_id: raceId === "" || raceId === "__manual__" ? null : raceId,
         race_date: raceDate,
-        age_group: ageGroup.trim() === "" ? null : ageGroup.trim(),
+        age_group: normalizedAge === "" ? null : normalizedAge,
         athlete_name: athleteNames[0]?.trim() || null,
         team_name: isTeam ? teamName.trim() : null,
         // 隊友沿用既有 teammates 欄位，但內容改由運動員 2..N 帶入（ISSUE-85）
@@ -1875,12 +1880,18 @@ export function ResultSubmitForm({
               id="age_group"
               name="age_group"
               type="text"
-              inputMode="numeric"
+              /* 格式需要 "-"、"+"、"U"：不能用 numeric，否則手機數字鍵盤打不出來。 */
+              inputMode="text"
               autoComplete="off"
               value={ageGroup}
               onChange={(e) => setAgeGroup(e.target.value)}
+              onBlur={() => {
+                // 3539 → 35-39、u40 → U40；其餘原樣留給驗證器報人話錯誤
+                const formatted = formatAgeGroupInput(ageGroup);
+                if (formatted !== ageGroup) setAgeGroup(formatted);
+              }}
               maxLength={5}
-              placeholder="格式 NN-NN"
+              placeholder="例：35-39、U40、40+"
               aria-invalid={!!fieldErrors.age_group}
               aria-describedby={fieldErrors.age_group ? "err-age_group" : undefined}
               className={`field min-h-11 ${fieldErrors.age_group ? "border-vital" : ""}`}
@@ -1955,7 +1966,9 @@ export function ResultSubmitForm({
                   id={`station-${s.code}`}
                   name={`station-${s.code}`}
                   type="text"
-                  inputMode="numeric"
+                  /* 時間格式需要「:」，numeric 鍵盤打不出冒號 → 只能填秒數。
+                     改用 text，6:30 與 390 都能入；失焦再正規化成 6:30。 */
+                  inputMode="text"
                   autoComplete="off"
                   value={stationInput[s.code] ?? ""}
                   onChange={(e) =>
@@ -2034,7 +2047,8 @@ export function ResultSubmitForm({
                 id="avg-run"
                 name="avg-run"
                 type="text"
-                inputMode="numeric"
+                /* 同上：Avg Run 也是 分:秒，numeric 鍵盤入不到「:」。 */
+                inputMode="text"
                 autoComplete="off"
                 value={avgRunInput}
                 onChange={(e) => setAvgRunInput(e.target.value)}
@@ -2074,7 +2088,8 @@ export function ResultSubmitForm({
                     id={`run-${code}`}
                     name={`run-${code}`}
                     type="text"
-                    inputMode="numeric"
+                    /* 跑步分段同樣是 分:秒；numeric 鍵盤無冒號。 */
+                    inputMode="text"
                     autoComplete="off"
                     value={runInput[code] ?? ""}
                     onChange={(e) =>
@@ -2165,7 +2180,8 @@ export function ResultSubmitForm({
                       id={`metric-${key}`}
                       name={`metric-${key}`}
                       type="text"
-                      inputMode="numeric"
+                      /* 名次是純整數；其餘四個是時間／配速，需要「:」。 */
+                      inputMode={isRank ? "numeric" : "text"}
                       autoComplete="off"
                       value={metricInput[key] ?? ""}
                       onChange={(e) =>

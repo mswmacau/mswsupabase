@@ -1065,9 +1065,10 @@ function QuestionField({
           id={inputId}
           name={inputId}
           type="text"
-          // 數字題用 inputMode 帶出數字鍵盤，但不靠 input type=number 的原生限制，
-          // 讓「-1.5」「+3」等格式與後端 NUMBER_RE 完全一致
-          inputMode={isNumber ? "decimal" : undefined}
+          // 數字題用 inputMode 帶出鍵盤，但不靠 input type=number 的原生限制，
+          // 讓「-1.5」「+3」等格式與後端 NUMBER_RE 完全一致。
+          // 不能用 decimal：手機 decimal 鍵盤沒有「-／+」，需要負數或正號時打不出來。
+          inputMode={isNumber ? "text" : undefined}
           maxLength={isNumber ? 40 : 200}
           value={typeof value === "string" ? value : ""}
           onChange={(e) => onChange(e.target.value)}
