@@ -387,7 +387,9 @@ async function countRegistrations(
   }
 
   for (const row of (data as { event_id: string; status: string; payment_status: string }[]) ?? []) {
-    if (row.status !== "registered") continue;
+    // cancel_requested 仍佔名額、仍算報名（2026-12-14 取消改為申請制）；
+    // 只有管理員批准後的 cancelled 才退出統計。
+    if (row.status !== "registered" && row.status !== "cancel_requested") continue;
     const cur = map.get(row.event_id);
     if (!cur) continue;
     cur.registrations_count += 1;

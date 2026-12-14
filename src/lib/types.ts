@@ -149,8 +149,12 @@ export type EventPhotoWithUrl = EventPhoto & { url: string | null };
  */
 export type HyroxPastEvent = HyroxEvent & { photo_count: number };
 
-/** 報名狀態（event_registrations.status） */
-export type RegistrationStatus = "registered" | "cancelled";
+/**
+ * 報名狀態（event_registrations.status）
+ * cancel_requested＝會員已申請取消、待管理員核實（名額仍佔住）；
+ * cancelled＝管理員批准，名額釋放。紀錄一律保留。
+ */
+export type RegistrationStatus = "registered" | "cancel_requested" | "cancelled";
 
 /** 報名表三題（自由文字；空白時存 null） */
 export interface HyroxAnswers {
@@ -183,6 +187,12 @@ export interface HyroxRegistration extends HyroxAnswers {
   event?: HyroxEvent | null;
   /** 付款截圖的 signed URL（後台名單用；會員端不回） */
   proof_url?: string | null;
+  /** 取消申請（migration-20261214-member-requests.sql；未貼時 undefined） */
+  status_before_cancel?: string | null;
+  cancel_requested_at?: string | null;
+  cancel_reason?: string | null;
+  cancel_decided_at?: string | null;
+  cancel_admin_note?: string | null;
 }
 
 /** 後台報名名單的一列（契約見 GET /api/admin/hyrox/registrations） */
@@ -405,12 +415,20 @@ export interface TrainingCheckin {
   id: string;
   session_id: string;
   user_id: string;
-  status: ReviewStatus;
+  /** pending / approved / rejected / cancel_requested / cancelled */
+  status: ReviewStatus | "cancel_requested" | "cancelled";
   admin_note: string | null;
   confirmed_by: string | null;
   created_at: string;
   session?: TrainingSession;
   profile?: Pick<Profile, "id" | "display_name" | "avatar_url"> | null;
+  /** 取消申請（migration-20261214-member-requests.sql；未貼時 undefined） */
+  status_before_cancel?: string | null;
+  cancel_requested_at?: string | null;
+  cancel_reason?: string | null;
+  cancel_decided_at?: string | null;
+  cancel_decided_by?: string | null;
+  cancel_admin_note?: string | null;
 }
 
 export interface RunSubmission {
@@ -773,6 +791,17 @@ export interface HyroxStationLeaderboardRow {
   public_code: string;
 }
 
+/** 會員待核實的成績修改內容（hyrox_results.pending_edit 的白名單欄位） */
+export interface HyroxResultEditPayload {
+  image_path: string;
+  finish_seconds?: number;
+  race_name?: string;
+  race_date?: string;
+  team_name?: string | null;
+  teammates?: string[];
+  note?: string | null;
+}
+
 /** 會員自己的完賽提交一列（getMyHyroxResults；含審核備註，只回本人） */
 export interface MyHyroxResultRow {
   id: string;
@@ -787,6 +816,10 @@ export interface MyHyroxResultRow {
   status: "pending" | "approved" | "rejected";
   admin_note: string | null;
   created_at: string;
+  /** 成績修改申請（migration-20261214；未貼時 undefined） */
+  pending_edit?: HyroxResultEditPayload | null;
+  edit_requested_at?: string | null;
+  edit_admin_note?: string | null;
 }
 
 /**

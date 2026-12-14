@@ -1,12 +1,12 @@
 "use client";
 
 /**
- * src/components/EventRegisterAction.tsx — 活動「站內報名／取消報名」按鈕（T-26）
+ * src/components/EventRegisterAction.tsx — 活動「站內報名」按鈕（T-26）
  *
  * Owner：方砚。复刻 SessionAction（src/components/SessionAction.tsx）的互動與
  * 錯誤處理，不發明新模式：
  *  - 未登入 → 「登入後報名」連結（/login?next=/events）
- *  - 已報名 → emerald 徽章 + 「取消報名」文字按鈕
+ *  - 已報名 → emerald 徽章（取消只可在個人頁／聯絡管理員，正常活動頁不再提供直刪）
  *  - 未報名 → btn-vital「站內報名」
  *  - 成功後 router.refresh()（server 元件重新取數，樂觀更新口徑與
  *    SessionAction 完全一致：唔喺 client 端自己改狀態，避免兩邊唔一致）
@@ -22,7 +22,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Check, Loader2 } from "lucide-react";
 
-/** 活動的站內報名／取消報名按鈕 */
+/** 活動的站內報名按鈕（取消只限個人頁／管理員） */
 export function EventRegisterAction({
   eventId,
   isLoggedIn,
@@ -36,12 +36,12 @@ export function EventRegisterAction({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function act(action: "join" | "leave") {
+  async function join() {
     setPending(true);
     setError(null);
     try {
       const res = await fetch("/api/event-registrations", {
-        method: action === "join" ? "POST" : "DELETE",
+        method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ event_id: eventId }),
       });
@@ -71,19 +71,8 @@ export function EventRegisterAction({
 
   if (registered) {
     return (
-      <div className="space-y-2">
-        <div className="flex items-center justify-center gap-2 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-4 py-2.5 text-sm font-semibold text-emerald-300">
-          <Check size={16} /> 已報名
-        </div>
-        <button
-          type="button"
-          disabled={pending}
-          onClick={() => act("leave")}
-          className="w-full text-center text-xs text-white/70 transition hover:text-red-300 disabled:opacity-50"
-        >
-          {pending ? "處理中…" : "取消報名"}
-        </button>
-        {error && <p className="text-center text-xs text-red-300">{error}</p>}
+      <div className="flex items-center justify-center gap-2 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-4 py-2.5 text-sm font-semibold text-emerald-300">
+        <Check size={16} /> 已報名
       </div>
     );
   }
@@ -93,7 +82,7 @@ export function EventRegisterAction({
       <button
         type="button"
         disabled={pending}
-        onClick={() => act("join")}
+        onClick={() => void join()}
         className="btn-base btn-vital w-full text-sm"
       >
         {pending ? (

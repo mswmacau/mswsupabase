@@ -1,8 +1,8 @@
 /**
- * /api/event-registrations — 會員端活動報名／取消報名（T-26）
+ * /api/event-registrations — 會員端活動報名（T-26）
  *
  * POST   { event_id: uuid }  報名某一場活動 → 200
- * DELETE { event_id: uuid }  取消報名 → 200
+ * DELETE 已封鎖 → 409（取消只可在個人頁申請，管理員核實後生效）
  *
  * 契約：計劃 V2 §8.4（复刻 /api/training/checkins 的檢查鏈）
  * 錯誤一覽（§8.4 原文）：
@@ -26,9 +26,8 @@
  * 邊界（MVP，如實記錄）：不檢查容量（events.capacity）——計劃 §8.4 的錯誤
  * 清單沒有「已滿」一項，超出範圍；需要時可在第 5 步前加 count 比對。
  *
- * 邊界（NEW-P2-3）：DELETE 刻意不擋 HYROX——活動已下架／過期也應該能取消自己
- * 的報名，而且若會員曾被舊版端點寫入一筆 HYROX 列，這條路是他自己清走的唯一
- * 出口。放行 DELETE 不會新增任何資料，也不會繞過審核。
+ * 邊界（2026-12-14）：DELETE 整支封鎖，不再容許任何直刪（包括 HYROX 列）。
+ * 會員取消一律到 /dashboard/records 申請，經管理員核實才轉 cancelled。
  *
  * 不動 events 表、不動既有外部連結行為（混合模式：兩個入口並存）。
  * Owner：白客
@@ -200,44 +199,17 @@ export async function POST(request: Request) {
   }
 }
 
-/** 取消報名（僅限尚未取消的；取消 = 刪除該列，與 checkins 同模式） */
-export async function DELETE(request: Request) {
-  try {
-    const auth = (await authorizeMember()) as Authorized;
-    if ("res" in auth) return auth.res;
-    const { supabase, user } = auth;
-
-    const parsed = await readEventId(request);
-    if ("res" in parsed) return parsed.res;
-    const { eventId } = parsed;
-
-    // 先查後刪：沒有報名記錄 → 404（§8.4「取消未報名的記錄」）
-    // B-09：已確認付款（payment_status = 'confirmed'）的付費報名不可由會員自刪，
-    // 避免抹掉收款與出席紀錄或重複報名洗積分（DB RLS 同步收緊）。
-    const { data: existing } = await supabase
-      .from("event_registrations")
-      .select("id, payment_status")
-      .eq("event_id", eventId)
-      .eq("user_id", user.id)
-      .maybeSingle();
-    if (!existing) return jsonNotFound("你尚未報名這個活動。");
-
-    if ((existing as { payment_status?: string | null }).payment_status === "confirmed") {
-      return jsonConflict("已確認付款的報名無法自行取消，如需協助請聯絡管理員。");
-    }
-
-    const { error } = await supabase
-      .from("event_registrations")
-      .delete()
-      .eq("id", existing.id);
-    if (error) return jsonDbError("DELETE /api/event-registrations delete", error);
-
-    revalidateMemberPages();
-
-    return jsonOk({ message: "已取消報名。" });
-  } catch (err) {
-    return jsonDbError("DELETE /api/event-registrations", err);
-  }
+/**
+ * 取消報名已改為「個人頁申請、管理員核實」（2026-12-14 站主要求）。
+ *
+ * 舊的直接刪列入口一律封鎖（包含 HYROX 列）；會員需到 /dashboard/records
+ * 申請，管理員批准後才轉 cancelled 並釋放名額，紀錄保留。
+ * DB 的 member DELETE 政策同步收回（見 migration-20261214-member-requests.sql）。
+ */
+export async function DELETE() {
+  return jsonConflict(
+    "請到「我的紀錄」申請取消，管理員核實後才會釋放名額。"
+  );
 }
 
 /** H6：未實作的方法也要回 JSON（复刻 checkins 路由紀律） */

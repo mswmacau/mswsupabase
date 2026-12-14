@@ -1873,7 +1873,8 @@ export async function getMyEventRegistrations(userId: string): Promise<string[]>
     .from("event_registrations")
     .select("event_id")
     .eq("user_id", userId)
-    .eq("status", "registered");
+    // cancel_requested 仍算已報名（管理員未批准前不應從「已報名」消失）
+    .in("status", ["registered", "cancel_requested"]);
 
   logQueryError("getMyEventRegistrations", error);
   return ((data as { event_id: string }[]) ?? []).map((r) => r.event_id);
@@ -1982,7 +1983,8 @@ export async function getMyHyroxRegistrations(
     .from("event_registrations")
     .select(columns)
     .eq("user_id", userId)
-    .eq("status", "registered")
+    // cancel_requested 仍佔名額、仍是會員的報名，不可從清單消失
+    .in("status", ["registered", "cancel_requested"])
     .order("created_at", { ascending: false })
     .limit(50);
 
@@ -2313,6 +2315,52 @@ export interface AdminTodoCounts {
  *   event_registrations         payment_status = pending_review 且 status = registered
  *   hyrox_results.status        pending | approved | rejected
  */
+/**
+ * 會員申請待核數（2026-12-14）：班表／HYROX 取消申請 + 成績修改待核。
+ *
+ * 為什麼獨立一支而不併入 getAdminTodoCounts：
+ *   這三張表的取消／待核欄位由 migration-20261214 新增；未貼時
+ *   `.eq('status','cancel_requested')` 與 `.not('pending_edit','is',null)`
+ *   都會出錯。這裡回 null 讓分頁標籤顯示「—」（不顯示 0，避免
+ *   「今天沒事」的錯誤安心感），其他待辦數字不受影響。
+ */
+export async function getMemberRequestCounts(): Promise<{
+  cancellations: number | null;
+  edits: number | null;
+  total: number | null;
+}> {
+  const supabase = await createClient();
+  if (!supabase) return { cancellations: null, edits: null, total: null };
+
+  const [training, events, edits] = await Promise.all([
+    supabase
+      .from("training_checkins")
+      .select("id", { count: "exact", head: true })
+      .eq("status", "cancel_requested"),
+    supabase
+      .from("event_registrations")
+      .select("id", { count: "exact", head: true })
+      .eq("status", "cancel_requested"),
+    supabase
+      .from("hyrox_results")
+      .select("id", { count: "exact", head: true })
+      .not("pending_edit", "is", null),
+  ]);
+
+  const cancellations =
+    training.error || events.error
+      ? null
+      : (training.count ?? 0) + (events.count ?? 0);
+  const editCount = edits.error ? null : (edits.count ?? 0);
+
+  return {
+    cancellations,
+    edits: editCount,
+    total:
+      cancellations === null || editCount === null ? null : cancellations + editCount,
+  };
+}
+
 export async function getAdminTodoCounts(): Promise<AdminTodoCounts> {
   const supabase = await createClient();
   if (!supabase) {
@@ -2449,7 +2497,7 @@ export async function getAdminUpcomingSessions(
       session_id: string;
       status: string;
     }[]) {
-      if (row.status !== "rejected") {
+      if (row.status !== "rejected" && row.status !== "cancelled") {
         registeredMap.set(
           row.session_id,
           (registeredMap.get(row.session_id) ?? 0) + 1

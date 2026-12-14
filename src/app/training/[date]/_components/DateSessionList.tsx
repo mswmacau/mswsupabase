@@ -23,7 +23,7 @@ import {
 import { feeLabel } from "@/components/hyrox/shared";
 
 /**
- * 日期頁的當日場次清單 + 報名／取消。
+ * 日期頁的當日場次清單 + 報名（取消只限個人頁申請）。
  *
  * 為什麼這一段是 Client Component：
  *   日期頁是 ISR（`revalidate = 60`）。只要 Server Component 讀了 cookie／profile，
@@ -32,7 +32,7 @@ import { feeLabel } from "@/components/hyrox/shared";
  *   `GET /api/training/checkins?ids=…` 自己拿，頁面本體維持可快取。
  *
  * 三種列（kind）：
- *   "class"  班表堂 —— 報名／取消走這裡的 client 邏輯（原有行為，一行不改）。
+ *   "class"  班表堂 —— 報名走這裡的 client 邏輯；取消只可在個人頁申請。
  *   "hyrox"  HYROX 付費場 —— 不走站內報名，CTA 連結由 server 給
  *            （已結束 → 查看活動回顧；未結束 → 登入後報名；已登入的會員
  *             會被登入頁直接導去 /hyrox/register?event=<id>，所以不用讀
@@ -197,14 +197,14 @@ export function DateSessionList({
     // server 每次 render 都會給新的陣列參考，用陣列會讓這個請求多跑幾次。
   }, [classIds, hasClassSessions, attempt]);
 
-  const act = useCallback(
-    async (sessionId: string, action: "join" | "leave") => {
+  const join = useCallback(
+    async (sessionId: string) => {
       setBusy(sessionId);
       setActionError(null);
       setRegisterUrl(null);
       try {
         const res = await fetch("/api/training/checkins", {
-          method: action === "join" ? "POST" : "DELETE",
+          method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ session_id: sessionId }),
         });
@@ -220,12 +220,7 @@ export function DateSessionList({
           }
           return;
         }
-        setMine((prev) => {
-          const next = { ...prev };
-          if (action === "join") next[sessionId] = "pending";
-          else delete next[sessionId];
-          return next;
-        });
+        setMine((prev) => ({ ...prev, [sessionId]: "pending" }));
       } catch {
         setActionError("網路錯誤，請稍後再試。");
       } finally {
@@ -398,8 +393,7 @@ export function DateSessionList({
                     busy={isBusy}
                     busyAny={busyAny}
                     loginHref={loginHref}
-                    onJoin={() => act(session.id, "join")}
-                    onLeave={() => act(session.id, "leave")}
+                    onJoin={() => void join(session.id)}
                   />
                 ) : (
                   // HYROX／賽事的 CTA：顏色同詳情面板（付費＝btn-vital、賽事＝btn-cobalt）
@@ -434,7 +428,6 @@ function SessionActionArea({
   busyAny,
   loginHref,
   onJoin,
-  onLeave,
 }: {
   phase: Phase;
   isPast: boolean;
@@ -446,7 +439,6 @@ function SessionActionArea({
   busyAny: boolean;
   loginHref: string;
   onJoin: () => void;
-  onLeave: () => void;
 }) {
   // 已過的日期：先講清楚，不給按鈕
   if (isPast) {
@@ -458,38 +450,48 @@ function SessionActionArea({
   }
 
   if (status) {
+    const badge =
+      status === "approved"
+        ? {
+            cls: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300",
+            text: "已報名 · 已確認",
+          }
+        : status === "rejected"
+          ? {
+              cls: "border-red-500/40 bg-red-500/15 text-red-300",
+              text: "報名已駁回",
+            }
+          : status === "cancel_requested"
+            ? {
+                cls: "border-amber-500/40 bg-amber-500/15 text-amber-300",
+                text: "已申請取消 · 待核實",
+              }
+            : status === "cancelled"
+              ? {
+                  cls: "border-white/20 bg-white/5 text-white/50",
+                  text: "已取消（名額已釋放）",
+                }
+              : {
+                  cls: "border-amber-500/40 bg-amber-500/15 text-amber-300",
+                  text: "已報名 · 待確認",
+                };
+
     return (
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <span
-          className={`inline-flex min-h-11 items-center gap-2 border px-4 text-sm font-semibold ${
-            status === "approved"
-              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-              : status === "rejected"
-                ? "border-red-500/40 bg-red-500/15 text-red-300"
-                : "border-amber-500/40 bg-amber-500/15 text-amber-300"
-          }`}
+          className={`inline-flex min-h-11 items-center gap-2 border px-4 text-sm font-semibold ${badge.cls}`}
         >
-          {status === "approved" ? (
-            <>
-              <Check size={16} aria-hidden /> 已報名 · 已確認
-            </>
-          ) : status === "rejected" ? (
-            "報名已駁回"
-          ) : (
-            "已報名 · 待確認"
-          )}
+          {status === "approved" && <Check size={16} aria-hidden />}
+          {badge.text}
         </span>
-        {/* 只有「尚未確認」可以自己取消（API 的 DELETE 也只吃 status = pending） */}
-        {status === "pending" && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onLeave}
-            aria-busy={busy}
-            className="inline-flex min-h-11 cursor-pointer items-center text-sm text-white/70 underline decoration-white/30 underline-offset-4 transition hover:text-red-300 disabled:cursor-wait disabled:opacity-50"
+        {/* 取消只可在個人頁申請；班表頁不再直接刪除報名 */}
+        {(status === "pending" || status === "approved") && (
+          <Link
+            href="/dashboard/records?tab=training"
+            className="inline-flex min-h-11 items-center text-sm text-white/70 underline decoration-white/30 underline-offset-4 transition hover:text-white"
           >
-            {busy ? "處理中…" : "取消報名"}
-          </button>
+            到我的紀錄申請取消
+          </Link>
         )}
       </div>
     );

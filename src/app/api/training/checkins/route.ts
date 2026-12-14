@@ -18,7 +18,7 @@ import {
 } from "@/lib/api";
 
 /**
- * 報名／取消報名某一場訓練
+ * 報名某一場訓練；取消已改為個人頁申請（DELETE 一律回 409）
  *
  * 【R6 驗收 P1-2 修正】原本 `await request.json()` 沒有保護，
  * 畸形 body 讓會員端報名 API 回 HTTP 500 + 空 body（違反 SPEC H6）。
@@ -118,7 +118,11 @@ export async function POST(request: Request) {
           .from("training_checkins")
           .select("id", { count: "exact", head: true })
           .eq("session_id", sessionId)
-          .in("status", ["pending", "approved"]);
+          /*
+           * 2026-12-14：cancel_requested（已申請取消、待管理員核實）仍佔名額——
+           * 名額只在管理員批准（cancelled）後才釋放，否則會員一按申請就超賣。
+           */
+          .in("status", ["pending", "approved", "cancel_requested"]);
         if (typeof count === "number" && count >= sessionRow.capacity) {
           return jsonConflict("此訓練場次名額已滿。");
         }
@@ -142,43 +146,18 @@ export async function POST(request: Request) {
   }
 }
 
-/** 取消報名（僅限尚未確認） */
-export async function DELETE(request: Request) {
-  try {
-    if (!isSupabaseConfigured) return jsonNotConfigured();
-
-    const supabase = await createClient();
-    if (!supabase) return jsonErr("客戶端初始化失敗。", "INTERNAL", 500);
-
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (!user) return jsonUnauthenticated();
-
-    const body = await readJson(request);
-    if (!body) return jsonBadJson();
-
-    const sessionId = typeof body.session_id === "string" ? body.session_id.trim() : "";
-    if (!sessionId) return jsonValidation({}, "缺少場次。");
-    // NEW-P2-1：UUID 格式先驗，不讓 Postgres 22P02 變成 500
-    if (!isUuid(sessionId)) return jsonValidation({ session_id: "編號格式錯誤。" });
-
-    const { error } = await supabase
-      .from("training_checkins")
-      .delete()
-      .eq("session_id", sessionId)
-      .eq("user_id", user.id)
-      .eq("status", "pending");
-
-    if (error) return jsonDbError("DELETE /api/training/checkins delete", error);
-
-    revalidatePath("/training");
-    revalidatePath("/dashboard");
-
-    return jsonOk();
-  } catch (err) {
-    return jsonDbError("DELETE /api/training/checkins", err);
-  }
+/**
+ * 取消報名已改為「個人頁申請、管理員核實」（2026-12-14 站主要求）。
+ *
+ * 舊的直接刪列入口一律封鎖：會員需到 /dashboard/records?tab=training 申請，
+ * 管理員批准後才轉 cancelled 並釋放名額，紀錄保留。
+ * DB 的 member DELETE 政策同步移除（見 migration-20261214-member-requests.sql），
+ * 即使繞過 API 直打 PostgREST 也刪不到。
+ */
+export async function DELETE() {
+  return jsonConflict(
+    "請到「我的紀錄」申請取消，管理員核實後才會釋放名額。"
+  );
 }
 
 /**

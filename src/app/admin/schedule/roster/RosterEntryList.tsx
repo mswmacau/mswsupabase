@@ -28,6 +28,8 @@ const STATUS_TEXT: Record<string, string> = {
   pending: "待確認",
   approved: "已確認",
   rejected: "已駁回",
+  cancel_requested: "申請取消中",
+  cancelled: "已取消",
 };
 
 const ACTION_TEXT: Record<Action, { title: string; confirm: string; tone: "danger" | "warn" }> = {

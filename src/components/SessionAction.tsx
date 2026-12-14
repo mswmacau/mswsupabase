@@ -6,7 +6,12 @@ import { usePathname, useRouter } from "next/navigation";
 import { Check, Loader2 } from "lucide-react";
 import { RULES } from "@/lib/config";
 
-/** 訓練場次的報名／取消按鈕 */
+/**
+ * 訓練場次的報名按鈕
+ *
+ * 2026-12-14 站主要求：取消報名只可在個人頁（/dashboard/records）申請，
+ * 班表頁不再提供取消入口；管理員核實後才釋放名額。
+ */
 export function SessionAction({
   sessionId,
   myStatus,
@@ -27,13 +32,13 @@ export function SessionAction({
   // 班表報名遇到「收費活動」時，API 會回 register_url，直接給一個可點連結（2026-12-02）
   const [registerUrl, setRegisterUrl] = useState<string | null>(null);
 
-  async function act(action: "join" | "leave") {
+  async function join() {
     setPending(true);
     setError(null);
     setRegisterUrl(null);
     try {
       const res = await fetch("/api/training/checkins", {
-        method: action === "join" ? "POST" : "DELETE",
+        method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ session_id: sessionId }),
       });
@@ -71,37 +76,48 @@ export function SessionAction({
   }
 
   if (myStatus) {
+    const badge =
+      myStatus === "approved"
+        ? {
+            cls: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300",
+            text: `已確認（+${checkinPoints} 分）`,
+          }
+        : myStatus === "rejected"
+          ? {
+              cls: "border-red-500/40 bg-red-500/15 text-red-300",
+              text: "已駁回",
+            }
+          : myStatus === "cancel_requested"
+            ? {
+                cls: "border-amber-500/40 bg-amber-500/15 text-amber-300",
+                text: "已申請取消 · 待核實",
+              }
+            : myStatus === "cancelled"
+              ? {
+                  cls: "border-white/20 bg-white/5 text-white/50",
+                  text: "已取消（名額已釋放）",
+                }
+              : {
+                  cls: "border-amber-500/40 bg-amber-500/15 text-amber-300",
+                  text: "已報名 · 待確認",
+                };
+
     return (
       <div className="space-y-2">
         <div
-          className={`flex items-center justify-center gap-2 rounded-full border px-4 py-2.5 text-sm font-semibold ${
-            myStatus === "approved"
-              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-              : myStatus === "rejected"
-                ? "border-red-500/40 bg-red-500/15 text-red-300"
-                : "border-amber-500/40 bg-amber-500/15 text-amber-300"
-          }`}
+          className={`flex items-center justify-center gap-2 rounded-full border px-4 py-2.5 text-sm font-semibold ${badge.cls}`}
         >
-          {myStatus === "approved" ? (
-            <>
-              <Check size={16} /> 已確認（+{checkinPoints} 分）
-            </>
-          ) : myStatus === "rejected" ? (
-            "已駁回"
-          ) : (
-            "已報名 · 待確認"
-          )}
+          {myStatus === "approved" && <Check size={16} />}
+          {badge.text}
         </div>
 
-        {myStatus === "pending" && (
-          <button
-            type="button"
-            disabled={pending}
-            onClick={() => act("leave")}
-            className="w-full text-center text-xs text-white/70 transition hover:text-red-300 disabled:opacity-50"
+        {(myStatus === "pending" || myStatus === "approved") && (
+          <Link
+            href="/dashboard/records?tab=training"
+            className="block w-full text-center text-xs text-white/70 underline decoration-white/30 underline-offset-4 transition hover:text-white"
           >
-            {pending ? "處理中…" : "取消報名"}
-          </button>
+            到我的紀錄申請取消
+          </Link>
         )}
         {error && <p className="text-center text-xs text-red-300">{error}</p>}
       </div>
@@ -121,7 +137,7 @@ export function SessionAction({
       <button
         type="button"
         disabled={pending}
-        onClick={() => act("join")}
+        onClick={() => void join()}
         className="btn-base btn-vital w-full text-sm"
       >
         {pending ? (

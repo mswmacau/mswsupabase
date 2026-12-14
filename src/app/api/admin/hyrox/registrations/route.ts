@@ -12,8 +12,8 @@
  *
  * 契約要點：
  *   · proof_url 用 signed URL（1 小時），因為付款截圖放在私有桶 run-screenshots。
- *   · 只列 status='registered' 的列（會員取消報名是 DELETE 該列，理論上不會有
- *     cancelled，但仍以 status 過濾，避免日後軟取消把名單弄亂）。
+ *   · 只列 status in ('registered','cancel_requested') 的列（2026-12-14 取消改為申請制：
+ *     cancel_requested 仍佔名額、仍是名單一員，不可消失；管理員批准後的 cancelled 才退出）。
  *   · event_id 必須是 HYROX 場次；一般活動的報名名單請走別的端點。
  *   · event.registration_config 是**已合併預設值**的完整設定（resolveRegistrationConfig），
  *     所以舊場次／migration 未貼時後台仍拿得到預設三題與空方案清單，不必自行補洞。
@@ -221,7 +221,8 @@ export async function GET(request: Request) {
         .from("event_registrations")
         .select(cols)
         .eq("event_id", eventId)
-        .eq("status", "registered")
+        // 申請取消中仍佔名額、仍在名單上；cancelled 才退出
+        .in("status", ["registered", "cancel_requested"])
         .order("created_at", { ascending: true })
         .limit(PAGE_LIMIT);
 
@@ -285,7 +286,8 @@ export async function GET(request: Request) {
 
     /*
      * 方案統計：依 selected_tier_id 分組。
-     * 名單只含 status='registered'，所以 registrations_count 就是「已報名人數」；
+     * 名單含 status in ('registered','cancel_requested')，所以 registrations_count 就是
+     * 「已報名人數」（含申請取消中，仍佔名額）；
      * confirmed_count 再篩 payment_status='confirmed'（已確認付款）。
      * 停用的方案也列出來（enabled:false），讓後台看得出「這個方案還有人選但已停用」。
      */

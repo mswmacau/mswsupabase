@@ -9,7 +9,7 @@
 
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, ArrowRight } from "lucide-react";
 import { getCurrentProfile, getCurrentUser } from "@/lib/supabase/server";
 import { ProfileForm } from "./_components/ProfileForm";
 import "../../public-ui.css";
@@ -37,6 +37,14 @@ export default async function ProfilePage() {
         <p className="mt-2 text-sm leading-relaxed text-white/60">
           {user?.email ?? ""}
         </p>
+
+        {/* 2026-12-14：全部報名／過往紀錄／取消申請與成績編輯的入口 */}
+        <Link
+          href="/dashboard/records"
+          className="mt-3 inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-accent-blue underline-offset-4 transition hover:text-white hover:underline"
+        >
+          我的紀錄（全部報名／過往紀錄） <ArrowRight size={15} aria-hidden />
+        </Link>
 
         <div className="mt-6">
           <ProfileForm

@@ -209,14 +209,20 @@ export default async function TrainingPage() {
                                 ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
                                 : c.status === "rejected"
                                   ? "border-red-500/40 bg-red-500/15 text-red-300"
-                                  : "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                                  : c.status === "cancelled"
+                                    ? "border-white/20 bg-white/5 text-white/50"
+                                    : "border-amber-500/40 bg-amber-500/15 text-amber-300"
                             }`}
                           >
                             {c.status === "approved"
                               ? "已確認"
                               : c.status === "rejected"
                                 ? "已駁回"
-                                : "待確認"}
+                                : c.status === "cancel_requested"
+                                  ? "已申請取消"
+                                  : c.status === "cancelled"
+                                    ? "已取消"
+                                    : "待確認"}
                           </span>
                         </td>
                       </tr>

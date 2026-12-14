@@ -171,12 +171,21 @@ export default async function DashboardPage() {
               </span>
             </h1>
             {/* ISSUE-77：個人資料入口（顯示名稱／電話／密碼） */}
-            <Link
-              href="/dashboard/profile"
-              className="mt-4 inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-white/70 underline-offset-4 transition hover:text-white hover:underline"
-            >
-              個人資料 <ArrowRight size={15} aria-hidden />
-            </Link>
+            <div className="mt-4 flex flex-wrap gap-x-5 gap-y-1">
+              <Link
+                href="/dashboard/profile"
+                className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-white/70 underline-offset-4 transition hover:text-white hover:underline"
+              >
+                個人資料 <ArrowRight size={15} aria-hidden />
+              </Link>
+              {/* 2026-12-14：全部報名／過往紀錄／上載數據的分頁入口 */}
+              <Link
+                href="/dashboard/records"
+                className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-accent-blue underline-offset-4 transition hover:text-white hover:underline"
+              >
+                我的紀錄 <ArrowRight size={15} aria-hidden />
+              </Link>
+            </div>
           </div>
         </div>
 
@@ -419,12 +428,20 @@ export default async function DashboardPage() {
                 我的賽事報名
               </h2>
             </div>
-            <Link
-              href="/races"
-              className="inline-flex min-h-11 flex-none items-center gap-1 text-sm font-semibold text-accent-blue transition hover:text-white"
-            >
-              所有賽事 <ArrowRight size={15} />
-            </Link>
+            <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+              <Link
+                href="/dashboard/records?tab=races"
+                className="inline-flex min-h-11 flex-none items-center gap-1 text-sm font-semibold text-white/70 transition hover:text-white"
+              >
+                全部紀錄 <ArrowRight size={15} />
+              </Link>
+              <Link
+                href="/races"
+                className="inline-flex min-h-11 flex-none items-center gap-1 text-sm font-semibold text-accent-blue transition hover:text-white"
+              >
+                所有賽事 <ArrowRight size={15} />
+              </Link>
+            </div>
           </div>
 
           {myRaces.length === 0 ? (
@@ -625,13 +642,19 @@ export default async function DashboardPage() {
             </div>
           )}
 
-          <div className="mt-4 border-t border-[var(--line-fine)] pt-3">
+          <div className="mt-4 flex flex-wrap gap-x-5 gap-y-1 border-t border-[var(--line-fine)] pt-3">
             <Link
               href="/hyrox/results"
               className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-white/70 transition hover:text-white"
             >
               <Trophy size={15} className="text-vital-bright" />
               查看完賽排行榜 <ArrowRight size={15} />
+            </Link>
+            <Link
+              href="/dashboard/records?tab=hyrox"
+              className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-white/70 transition hover:text-white"
+            >
+              我的 HYROX 報名 <ArrowRight size={15} />
             </Link>
           </div>
         </div>
@@ -644,12 +667,13 @@ export default async function DashboardPage() {
                 <h2 className="mt-3 text-xl font-black tracking-tight">
                   最近的跑步提交
                 </h2>
+                <p className="mt-1 text-xs text-white/50">顯示最近 5 筆，完整紀錄請到「我的紀錄」。</p>
               </div>
               <Link
-                href="/run"
+                href="/dashboard/records?tab=runs"
                 className="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-accent-blue transition hover:text-white"
               >
-                全部 <ArrowRight size={15} />
+                全部紀錄 <ArrowRight size={15} />
               </Link>
             </div>
             <div className="mt-5">
@@ -708,14 +732,29 @@ export default async function DashboardPage() {
 
           {myHyroxResults.length > 0 && (
             <div className="lg:col-span-12">
-              <MyHyroxSubmissions initialItems={myHyroxResults} compact />
+              <MyHyroxSubmissions
+                initialItems={myHyroxResults}
+                compact
+                moreHref="/dashboard/records?tab=results"
+              />
             </div>
           )}
 
           <div className="lg:col-span-12">
-            <h2 className="mt-3 text-xl font-black tracking-tight">
-              近期訓練紀錄
-            </h2>
+            <div className="flex flex-wrap items-baseline justify-between gap-3">
+              <div>
+                <h2 className="mt-3 text-xl font-black tracking-tight">
+                  近期訓練紀錄
+                </h2>
+                <p className="mt-1 text-xs text-white/50">顯示最近 5 筆，完整紀錄請到「我的紀錄」。</p>
+              </div>
+              <Link
+                href="/dashboard/records?tab=training"
+                className="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-accent-blue transition hover:text-white"
+              >
+                全部紀錄 <ArrowRight size={15} />
+              </Link>
+            </div>
             <div className="mt-5">
               {checkins.length ? (
                 <div className="overflow-x-auto">
@@ -748,14 +787,20 @@ export default async function DashboardPage() {
                                   ? "border-emerald-500/40 text-emerald-300"
                                   : c.status === "rejected"
                                     ? "border-red-500/40 text-red-300"
-                                    : "border-amber-500/40 text-amber-300"
+                                    : c.status === "cancelled"
+                                      ? "border-white/20 text-white/50"
+                                      : "border-amber-500/40 text-amber-300"
                               }`}
                             >
                               {c.status === "approved"
                                 ? `已確認 +${pointRules.checkinPoints}`
                                 : c.status === "rejected"
                                   ? "已駁回"
-                                  : "待確認"}
+                                  : c.status === "cancel_requested"
+                                    ? "已申請取消"
+                                    : c.status === "cancelled"
+                                      ? "已取消"
+                                      : "待確認"}
                             </span>
                           </td>
                         </tr>

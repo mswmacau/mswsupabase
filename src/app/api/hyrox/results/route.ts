@@ -122,12 +122,11 @@ function dbFail(where: string, error: unknown) {
   return jsonInternal(where, error);
 }
 
-/** 只接受 POST／DELETE（H6：其他方法也要回 JSON，不回 Next 預設的 405 空 body） */
+/** 只接受 POST／DELETE／PATCH（H6：其他方法也要回 JSON，不回 Next 預設的 405 空 body） */
 export async function GET() {
   return jsonMethodNotAllowed();
 }
 export const PUT = GET;
-export const PATCH = GET;
 
 /* =============================================================
  * POST — 提交完賽成績（§1.5-①）
@@ -654,11 +653,68 @@ export async function POST(request: Request) {
 }
 
 /* =============================================================
- * DELETE — 刪除自己的待審提交（§1.5-②）
+ * DELETE — 已封鎖（2026-12-14 站主要求）
+ *
+ * 會員不可自行刪除任何 HYROX 成績提交。需要更正請在「我的紀錄」用
+ * 「編輯成績」重新附上成績證明，管理員核實後生效；DB 的
+ * results_delete_own_pending 政策同步移除（見 migration-20261214-member-requests.sql）。
  * ============================================================= */
 
-export async function DELETE(request: Request) {
+export async function DELETE() {
+  return jsonConflict(
+    "成績提交不可自行刪除；如需更正，請在「我的紀錄」編輯並等待管理員核實。"
+  );
+}
+
+/* =============================================================
+ * PATCH — 會員修改自己的完賽成績（2026-12-14 站主要求）
+ *
+ * 規則：
+ *   · 必須重新附上截圖（image_path 在本人 {uid}/ 之下且物件存在）
+ *   · approved（已上榜）→ 只寫 pending_edit，管理員核對批准才生效
+ *   · pending／rejected → 直接更新並回到 pending，等管理員審核
+ *   · 本人驗證、欄位白名單、日期唯一性、隊伍人數由 DB RPC 再驗一次
+ *
+ * 降級：migration-20261214-member-requests.sql 未貼 → 400 SCHEMA_OUTDATED
+ *       （不會靜默丟棄會員的修改）。
+ * ============================================================= */
+
+/** 會員編輯欄位是否已建立（已登入 client 探測；true 永久、false 60 秒） */
+const editColumnCache = new Map<string, { ok: boolean; expiresAt: number }>();
+
+async function hasEditColumns(supabase: Supabase): Promise<boolean> {
+  const hit = editColumnCache.get("hyrox_results.pending_edit");
+  if (hit && hit.expiresAt > Date.now()) return hit.ok;
+
   try {
+    const { error } = await supabase.from("hyrox_results").select("pending_edit").limit(0);
+    const ok = !error;
+    editColumnCache.set("hyrox_results.pending_edit", {
+      ok,
+      expiresAt: ok ? Number.POSITIVE_INFINITY : Date.now() + 60_000,
+    });
+    return ok;
+  } catch {
+    // 探測失敗（網路）不快取，當作不可用
+    return false;
+  }
+}
+
+/** 會員編輯的錯誤碼 → 中文 */
+const EDIT_RPC_MESSAGES: Record<string, string> = {
+  UNAUTHENTICATED: "登入逾期，請重新登入。",
+  NOT_FOUND: "找不到這筆成績，或它不屬於你。",
+  NOT_EDITABLE: "這筆成績目前的狀態不可修改。",
+  IMAGE_REQUIRED: "請重新上傳成績截圖。",
+  BAD_IMAGE: "截圖路徑不正確，請重新上傳。",
+  DUPLICATE: "你已在這個類別提交過這一天的成績。",
+  BAD_PAYLOAD: "資料格式不正確，請檢查後再試。",
+};
+
+export async function PATCH(request: Request) {
+  try {
+    if (!isSupabaseConfigured) return jsonNotConfigured();
+
     const supabase = await createClient();
     if (!supabase) return jsonNotConfigured();
 
@@ -671,57 +727,154 @@ export async function DELETE(request: Request) {
     if (!body) return jsonBadJson();
 
     const id = typeof body.id === "string" ? body.id.trim() : "";
-    if (!id) return jsonValidation({}, "缺少 id。");
+    if (!id) return jsonValidation({}, "缺少提交編號。");
+    if (!isUuid(id)) return jsonValidation({ id: "編號格式錯誤。" });
 
-    // 先確認這筆提交存在、屬於本人，且仍處於待審核狀態（同 /api/runs DELETE）
-    const splitColReady = await hasHyroxSplitImage(supabase);
-    const selectCols = splitColReady
-      ? "id, image_path, split_image_path, status"
-      : "id, image_path, status";
+    /* --- 讀出本人這一筆（RLS 已限定本人，這裡再加一層）--- */
     const { data: row, error: readErr } = await supabase
       .from("hyrox_results")
-      .select(selectCols)
+      .select("id,user_id,status,division_code,finish_seconds,race_name,race_date")
       .eq("id", id)
       .eq("user_id", user.id)
       .maybeSingle();
 
-    if (readErr) return dbFail("DELETE /api/hyrox/results read", readErr);
-    if (!row) return jsonNotFound("找不到這筆提交，或它不屬於你。");
+    if (readErr) return dbFail("PATCH /api/hyrox/results read", readErr);
+    if (!row) return jsonNotFound("找不到這筆成績，或它不屬於你。");
 
-    const rowData = row as unknown as {
+    const current = row as unknown as {
       id: string;
-      image_path: string | null;
-      split_image_path?: string | null;
       status: string;
+      division_code: string;
     };
 
-    if (rowData.status !== "pending") {
-      return jsonConflict("已審核的提交無法刪除。");
+    /* --- 欄位驗證（與提交同一套口徑）--- */
+    const fields: Record<string, string> = {};
+
+    const finishRaw = typeof body.finish_time === "string" ? body.finish_time.trim() : "";
+    let finishSeconds = 0;
+    if (!FINISH_TIME_RE.test(finishRaw)) {
+      fields.finish_time = "請填寫有效的完賽時間。";
+    } else {
+      const [h, m, s] = finishRaw.split(":").map(Number);
+      finishSeconds = h * 3600 + m * 60 + s;
+      if (finishSeconds < 60 || finishSeconds > 86399) {
+        fields.finish_time = "請填寫有效的完賽時間。";
+      }
     }
 
-    const { error: deleteErr } = await supabase
-      .from("hyrox_results")
-      .delete()
-      .eq("id", id)
-      .eq("user_id", user.id)
-      .eq("status", "pending");
+    const raceName = typeof body.race_name === "string" ? body.race_name.trim() : "";
+    if (raceName.length < 1 || raceName.length > 80) {
+      fields.race_name = "請填寫賽事名稱（1–80 字）。";
+    }
 
-    if (deleteErr) return dbFail("DELETE /api/hyrox/results delete", deleteErr);
+    const raceDate = typeof body.race_date === "string" ? body.race_date.trim() : "";
+    if (!DATE_RE.test(raceDate) || !isRealDate(raceDate) || raceDate > todayISO()) {
+      fields.race_date = "請填寫有效的比賽日期。";
+    }
 
-    // DB 刪成功才清 Storage（含完賽證明與項目時間分段圖）
-    const pathsToRemove = [rowData.image_path, rowData.split_image_path].filter(
-      (p): p is string => typeof p === "string" && p.length > 0
+    // 必須附新截圖（管理員要對圖核實）
+    const rawPath = body.image_path;
+    let imagePath = typeof rawPath === "string" ? rawPath.trim() : "";
+    if (imagePath.startsWith("/")) imagePath = imagePath.slice(1);
+    if (
+      !imagePath ||
+      imagePath.includes("..") ||
+      !imagePath.startsWith(`${user.id}/`) ||
+      !IMAGE_PATH_RE.test(imagePath)
+    ) {
+      fields.image_path = "請重新上傳成績截圖。";
+    }
+
+    let teammates: string[] = [];
+    if (body.teammates !== undefined && body.teammates !== null) {
+      if (!Array.isArray(body.teammates) || !body.teammates.every(validTeammate)) {
+        fields.teammates = "隊友姓名格式錯誤。";
+      } else {
+        teammates = (body.teammates as string[]).map((t) => t.trim());
+      }
+    }
+
+    let teamName: string | null = null;
+    if (typeof body.team_name === "string" && body.team_name.trim() !== "") {
+      const t = body.team_name.trim();
+      if (t.length > 60) fields.team_name = "隊伍名稱最多 60 字。";
+      else teamName = t;
+    }
+
+    let note: string | null = null;
+    if (typeof body.note === "string" && body.note.trim() !== "") {
+      note = body.note.trim().slice(0, 200);
+    }
+
+    if (Object.keys(fields).length > 0) return jsonValidation(fields);
+
+    /* --- 隊伍人數與類別一致（DB 再驗一次，這裡先給友善訊息）--- */
+    const { data: division } = await supabase
+      .from("hyrox_divisions")
+      .select("team_size")
+      .eq("code", current.division_code)
+      .maybeSingle();
+    const teamSize = Number((division as { team_size?: number } | null)?.team_size ?? 1);
+    if (teamSize === 1) {
+      teammates = [];
+      teamName = null;
+    } else if (teammates.length !== teamSize - 1) {
+      return jsonValidation({ teammates: "隊友人數與所選類別不符，請檢查。" });
+    }
+
+    /* --- 截圖存在性（同 POST：查不到不等於不存在）--- */
+    const exists = await screenshotExists(supabase, imagePath);
+    if (exists === false) {
+      return jsonValidation({ image_path: "找不到你上傳的截圖，請重新上傳。" });
+    }
+
+    /* --- migration 未貼：不要靜默丟棄修改 --- */
+    if (!(await hasEditColumns(supabase))) {
+      return jsonErr("成績修改功能尚未開放，請稍後再試。", "SCHEMA_OUTDATED", 400);
+    }
+
+    const payload: Record<string, unknown> = {
+      image_path: imagePath,
+      finish_seconds: finishSeconds,
+      race_name: raceName,
+      race_date: raceDate,
+      team_name: teamName,
+      teammates,
+      note,
+    };
+
+    const { data: result, error: rpcErr } = await supabase.rpc(
+      "request_hyrox_result_edit",
+      { p_id: id, p_payload: payload }
     );
-    if (pathsToRemove.length > 0) {
-      await supabase.storage.from(BUCKET).remove(pathsToRemove);
+
+    if (rpcErr) {
+      const message = rpcErr.message ?? "";
+      const key = Object.keys(EDIT_RPC_MESSAGES).find((k) => message.includes(k));
+      if (key) {
+        if (key === "UNAUTHENTICATED") return jsonUnauthenticated();
+        if (key === "NOT_FOUND") return jsonNotFound(EDIT_RPC_MESSAGES[key]);
+        if (key === "DUPLICATE" || key === "NOT_EDITABLE") {
+          return jsonConflict(EDIT_RPC_MESSAGES[key]);
+        }
+        return jsonValidation({}, EDIT_RPC_MESSAGES[key]);
+      }
+      return dbFail("PATCH /api/hyrox/results rpc", rpcErr);
     }
 
     revalidatePath("/hyrox/results");
     revalidatePath("/dashboard");
+    revalidatePath("/dashboard/records");
 
-    return jsonOk({ message: "已刪除該筆提交。" });
+    return jsonOk({
+      mode: result === "requested" ? "pending_review" : "updated",
+      message:
+        result === "requested"
+          ? "已提交修改，管理員核對後才生效；現有成績暫時保留。"
+          : "已更新，等待管理員確認。",
+    });
   } catch (err) {
-    return jsonInternal("DELETE /api/hyrox/results", err);
+    return jsonInternal("PATCH /api/hyrox/results", err);
   }
 }
 

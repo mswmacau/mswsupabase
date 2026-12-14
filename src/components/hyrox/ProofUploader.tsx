@@ -25,12 +25,17 @@ export function ProofUploader({
   value,
   onChange,
   disabled = false,
+  purpose = "payment",
 }: {
   /** Storage path（不是完整網址）；null = 未上傳 */
   value: string | null;
   onChange: (path: string | null) => void;
   disabled?: boolean;
+  /** payment＝轉帳證明；result＝成績證明（文案不同） */
+  purpose?: "payment" | "result";
 }) {
+  const label = purpose === "result" ? "成績證明" : "轉帳證明";
+  const pickText = purpose === "result" ? "點擊選擇成績證明" : "點擊選擇轉帳截圖";
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
@@ -112,7 +117,7 @@ export function ProofUploader({
             <ImagePlus size={28} className="text-white/70" />
           )}
           <span className="text-sm font-semibold text-white/80">
-            {pending ? "上傳中…" : "點擊選擇轉帳截圖"}
+            {pending ? "上傳中…" : pickText}
           </span>
           <span className="max-w-full break-words text-xs text-white/55">
             {UPLOAD_LIMIT_HINT}
@@ -124,7 +129,7 @@ export function ProofUploader({
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={shown}
-              alt="轉帳證明預覽"
+              alt={`${label}預覽`}
               className="max-h-64 w-full object-contain"
             />
             {pending && (
@@ -150,7 +155,7 @@ export function ProofUploader({
                 </span>
               )}
               <span className="min-w-0 truncate text-xs text-white/55">
-                {fileName || "轉帳證明"}
+                {fileName || label}
               </span>
             </div>
 
@@ -168,7 +173,7 @@ export function ProofUploader({
                 disabled={isDisabled}
                 onClick={reset}
                 className="clip-slab inline-flex min-h-11 items-center gap-1 bg-white/5 px-3 text-xs text-white/80 transition hover:bg-white/10 disabled:opacity-50"
-                aria-label="移除轉帳證明"
+                aria-label={`移除${label}`}
               >
                 <Trash2 size={13} /> 移除
               </button>

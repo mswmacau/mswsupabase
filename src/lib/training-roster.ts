@@ -29,7 +29,17 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { trainingMonthRange } from "@/lib/queries";
 
-export type RosterStatus = "pending" | "approved" | "rejected";
+/**
+ * 名單狀態。
+ * cancel_requested＝已申請取消、待管理員核實（仍佔名額）；
+ * cancelled＝管理員已批准取消（不佔名額，紀錄保留）。
+ */
+export type RosterStatus =
+  | "pending"
+  | "approved"
+  | "rejected"
+  | "cancel_requested"
+  | "cancelled";
 
 export interface RosterSession {
   id: string;
@@ -196,7 +206,8 @@ export async function loadMonthRoster(
     }[]) {
       const cur = counts.get(row.session_id);
       if (!cur) continue;
-      if (row.status === "pending") cur.pending += 1;
+      // 申請取消中仍佔名額（管理員批准後才變 cancelled、釋放名額）
+      if (row.status === "pending" || row.status === "cancel_requested") cur.pending += 1;
       else if (row.status === "approved") cur.approved += 1;
       else if (row.status === "rejected") cur.rejected += 1;
     }
@@ -258,7 +269,8 @@ export async function loadSessionRoster(
   const base = toSession(sessionRow);
   const counts = { pending: 0, approved: 0, rejected: 0 };
   for (const c of checkins) {
-    if (c.status === "pending") counts.pending += 1;
+    // 申請取消中仍佔名額；已取消（管理員批准）不計入
+    if (c.status === "pending" || c.status === "cancel_requested") counts.pending += 1;
     else if (c.status === "approved") counts.approved += 1;
     else if (c.status === "rejected") counts.rejected += 1;
   }
@@ -280,7 +292,11 @@ export async function loadSessionRoster(
           ? "approved"
           : c.status === "rejected"
             ? "rejected"
-            : "pending",
+            : c.status === "cancel_requested"
+              ? "cancel_requested"
+              : c.status === "cancelled"
+                ? "cancelled"
+                : "pending",
       created_at: c.created_at,
       admin_note: c.admin_note,
       session_id: sessionRow.id,
@@ -367,7 +383,11 @@ export async function loadMonthRosterDetails(
             ? "approved"
             : c.status === "rejected"
               ? "rejected"
-              : "pending",
+              : c.status === "cancel_requested"
+                ? "cancel_requested"
+                : c.status === "cancelled"
+                  ? "cancelled"
+                  : "pending",
         created_at: c.created_at,
         admin_note: c.admin_note,
         session_id: session.id,
@@ -415,6 +435,8 @@ const STATUS_TEXT: Record<RosterStatus, string> = {
   pending: "待確認",
   approved: "已確認",
   rejected: "已駁回",
+  cancel_requested: "申請取消中",
+  cancelled: "已取消",
 };
 
 export function statusText(status: RosterStatus): string {

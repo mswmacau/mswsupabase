@@ -34,9 +34,10 @@
  *   }
  *   event_id 不存在 → 404；暱稱為 null 的會員顯示「匿名會員」（與排行榜同口径）。
  *
- * 口徑：registered 只數 status='registered' 的列（會員取消 = DELETE 該列，
- * 故即「目前報名人數」）。儀表板（analytics_event_registrations RPC）與本端點
- * 同源，數字應一致（D5 驗收點）。
+ * 口徑：registered 數 status in ('registered','cancel_requested')（2026-12-14）。
+ * 會員取消已改為「申請→管理員核實」：cancel_requested 仍佔名額、仍算報名，
+ * 不可從名單／人數消失；只有管理員批准後轉 cancelled 才退出（該狀態不計入）。
+ * 儀表板（analytics_event_registrations RPC）與本端點同源，數字應一致（D5 驗收點）。
  *
  * 授權：H4 复刻 site-content（未登入 401 / 非管理員 403）。
  * Owner：白客
@@ -110,7 +111,8 @@ async function allCounts(supabase: Supabase) {
   const { data: regs, error: regErr } = await supabase
     .from("event_registrations")
     .select("event_id")
-    .eq("status", "registered")
+    // cancel_requested 仍佔名額、仍是會員的報名，不可從人數消失
+    .in("status", ["registered", "cancel_requested"])
     .limit(MAX_REGISTRATION_SCAN);
   if (regErr) return jsonInternal("GET /api/admin/event-registrations counts", regErr);
 
@@ -157,7 +159,8 @@ async function roster(supabase: Supabase, eventId: string) {
     .from("event_registrations")
     .select("id, user_id, created_at, payment_status")
     .eq("event_id", eventId)
-    .eq("status", "registered")
+    // 申請取消中仍佔名額、仍是名單一員，不從後台名單消失
+    .in("status", ["registered", "cancel_requested"])
     .order("created_at", { ascending: true })
     .limit(MAX_ROSTER);
   if (error) return jsonInternal("GET /api/admin/event-registrations roster", error);

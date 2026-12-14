@@ -408,7 +408,8 @@ export async function GET(request: Request) {
         .from("event_registrations")
         .select(cols)
         .eq("event_id", eventId)
-        .eq("status", "registered")
+        // 申請取消中仍佔名額、仍在名單上（2026-12-14 取消改為申請制）；cancelled 才退出匯出
+        .in("status", ["registered", "cancel_requested"])
         // created_at 可能同秒，補 id 排序才不會有列在分頁邊界被跳過／重複
         .order("created_at", { ascending: true })
         .order("id", { ascending: true })

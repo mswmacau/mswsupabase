@@ -2,12 +2,13 @@ import { SectionTabNav } from "../_components/SectionTabNav";
 import { getAdminAccess } from "@/app/admin/_components/adminAccess";
 import { AdminDeniedCard } from "@/app/admin/_components/AdminDeniedCard";
 import { MODULE_LABELS, canView } from "@/components/adminModules";
-import { getAdminTodoCounts } from "@/lib/queries";
+import { getAdminTodoCounts, getMemberRequestCounts } from "@/lib/queries";
 import RunsTab from "./tabs/runs";
 import CheckinsTab from "./tabs/checkins";
 import RedemptionsTab from "./tabs/redemptions";
 import HyroxTab from "./tabs/hyrox";
 import HyroxResultsTab from "./tabs/hyrox-results";
+import MemberRequestsTab from "./tabs/member-requests";
 
 export const metadata = { title: "待審核" };
 export const dynamic = "force-dynamic";
@@ -41,6 +42,7 @@ const TAB_KEYS = [
   "redemptions",
   "hyrox",
   "hyrox-results",
+  "member-requests",
 ] as const;
 type TabKey = (typeof TAB_KEYS)[number];
 
@@ -60,13 +62,17 @@ export default async function AdminReviewPage({
     ? (tab as TabKey)
     : "runs";
 
-  const todos = await getAdminTodoCounts();
+  const [todos, memberRequests] = await Promise.all([
+    getAdminTodoCounts(),
+    getMemberRequestCounts(),
+  ]);
   const values = [
     todos.pendingRuns,
     todos.pendingCheckins,
     todos.pendingRedemptions,
     todos.pendingHyroxPayments,
     todos.pendingHyroxResults,
+    memberRequests.total,
   ];
   const total = values.every((v) => v !== null)
     ? (values as number[]).reduce((sum, v) => sum + v, 0)
@@ -119,6 +125,12 @@ export default async function AdminReviewPage({
             href: "/admin/review?tab=hyrox-results",
             count: todos.pendingHyroxResults,
           },
+          {
+            key: "member-requests",
+            label: "會員申請",
+            href: "/admin/review?tab=member-requests",
+            count: memberRequests.total,
+          },
         ]}
       />
 
@@ -130,6 +142,8 @@ export default async function AdminReviewPage({
         <RedemptionsTab />
       ) : active === "hyrox-results" ? (
         <HyroxResultsTab />
+      ) : active === "member-requests" ? (
+        <MemberRequestsTab />
       ) : (
         <HyroxTab />
       )}
