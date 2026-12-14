@@ -136,10 +136,15 @@ export default async function RecordsPage({
 }: {
   searchParams: Promise<{ tab?: string; page?: string }>;
 }) {
-  const profile = await getCurrentProfile();
-  if (!profile) redirect("/login?next=/dashboard/records");
-
   const sp = await searchParams;
+  const profile = await getCurrentProfile();
+  // 第二道防線（proxy 已處理未登入）：登入後要回到同一個分頁，
+  // 不能只帶 /dashboard/records，否則 ?tab=hyrox 會掉回預設「賽事報名」。
+  if (!profile) {
+    const qs = sp.tab ? `?tab=${encodeURIComponent(sp.tab)}` : "";
+    redirect(`/login?next=${encodeURIComponent(`/dashboard/records${qs}`)}`);
+  }
+
   const tab: TabKey = (TABS as readonly { key: string }[]).some((t) => t.key === sp.tab)
     ? (sp.tab as TabKey)
     : "races";

@@ -108,17 +108,18 @@ export default async function proxy(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  if (!user && pathname.startsWith("/dashboard")) {
+  /*
+   * 未登入導去登入頁：next 必須連 query 一起帶走。
+   * 原本只寫 pathname，於是 /dashboard/records?tab=hyrox、
+   * /admin/review?tab=member-requests 登入後都掉回預設分頁。
+   * 先清空 url.search（否則 tab 會同時黏在 /login 的網址上），
+   * 再把 pathname + 原 search 一併塞進 next。
+   */
+  if (!user && needsAuth) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
-    url.searchParams.set("next", pathname);
-    return NextResponse.redirect(url);
-  }
-
-  if (!user && pathname.startsWith("/admin")) {
-    const url = request.nextUrl.clone();
-    url.pathname = "/login";
-    url.searchParams.set("next", pathname);
+    url.search = "";
+    url.searchParams.set("next", pathname + request.nextUrl.search);
     return NextResponse.redirect(url);
   }
 
