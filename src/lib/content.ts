@@ -143,8 +143,6 @@ export interface SitePageSignup {
   page_title: string;
   intro: string;
   form_intro: string;
-  display_name_label: string;
-  display_name_placeholder: string;
   email_label: string;
   email_placeholder: string;
   password_label: string;
@@ -433,8 +431,6 @@ export const DEFAULT_PAGES: SitePages = {
     page_title: "註冊會員",
     intro: "免費加入 MSW 街健館。每週定期訓練、每月 300 公里跑步挑戰， 里程與簽到都由後台確認後入帳，讓訓練變成看得見的累積。",
     form_intro: "填寫電郵與密碼即可建立帳號，無需審核。",
-    display_name_label: "顯示名稱（排行榜上顯示）",
-    display_name_placeholder: "例如：阿健",
     email_label: "電郵",
     email_placeholder: "you@example.com",
     password_label: "密碼（至少 8 個字元）",

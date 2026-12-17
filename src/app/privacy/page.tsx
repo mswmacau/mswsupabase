@@ -27,7 +27,7 @@ export const metadata: Metadata = {
 const DATA_GROUPS: { label: string; items: string }[] = [
   {
     label: "註冊帳戶時",
-    items: "電郵地址、姓名、性別、電話、Instagram 帳號（選填）。",
+    items: "電郵地址、姓名、性別、電話（會員註冊只收後 4 位數字）、Instagram 帳號（選填）。",
   },
   {
     label: "活動報名時",

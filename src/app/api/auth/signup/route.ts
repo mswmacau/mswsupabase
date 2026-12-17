@@ -18,6 +18,8 @@ import { parseRealNameFields } from "@/lib/profile-fields";
  *   /complete-profile 兩條路都要能走，前端只送 email/password 時不可 400。
  *   一旦有送，驗證口徑與 /api/profile/complete 完全相同（同一支 parser）。
  *   2026-12-17：站主要求取消收集 id_last4（身份證後四位），改收 Instagram 帳號（選填）。
+ *   2026-12-18：會員註冊電話改為只收後 4 位數字（phoneRule: "last4"，與 /api/profile/complete
+ *   一致）；前端不再送 display_name，排行榜顯示名稱由後端用姓名 → 電郵前綴補上。
  */
 export async function POST(request: Request) {
   try {
@@ -51,7 +53,10 @@ export async function POST(request: Request) {
       );
 
     // 實名資料：可以完全不填，但填了就必須合法（不合法 → 400 + 欄位錯誤）
-    const parsedRealName = parseRealNameFields(body, "optional");
+    // 2026-12-18：電話只收後 4 位數字（4 位，或完整 8 位澳門號碼自動取後 4 位）
+    const parsedRealName = parseRealNameFields(body, "optional", {
+      phoneRule: "last4",
+    });
     if (!parsedRealName.ok) return jsonValidation(parsedRealName.fields);
     const realName = parsedRealName.value;
 

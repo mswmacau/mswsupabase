@@ -14,13 +14,20 @@
  *   · 所有字串先 trim 再驗，長度以「字元（code point）」計，
  *     避免 emoji／罕用字被算成 2 個而誤判超長。
  *
- * 【電話口徑（澳門）】寬鬆驗證：容許空格、連字號、括號、+853／853 國碼，
- * 正規化後必須剛好 8 位數字，入庫只存這 8 位數字（不存國碼）。
- * （DB 端 handle_new_user 與本檔用同一套規則清洗，見 migration-paid-events-1.sql G 段。）
+ * 【電話口徑（澳門）】兩套模式（由 parseRealNameFields 的 options.phoneRule 選）：
+ *   · "full"（預設，HYROX 報名用）：寬鬆驗證，容許空格、連字號、括號、+853／853 國碼，
+ *     正規化後必須剛好 8 位數字，入庫存 8 位數字（不存國碼）。
+ *   · "last4"（2026-12-18 起，會員註冊 / 完成註冊用）：只收集電話號碼最後 4 位數字。
+ *     接受 4 位數字（或不小心貼上完整澳門 8 位號碼 → 自動取後 4 位），入庫存 4 位數字。
+ *     DB 端 handle_new_user 與本檔用同一套規則清洗（見 migration-20261218-registration-fields.sql）。
+ *
+ * 【姓名】中英均可：2–40 個字元（code point），除控制字元與 < > 外不限制字形。
  *
  * 【2026-12-17】站主指示：註冊取消「身份證後四位」(id_last4)，改為
  * 「Instagram 帳號（選填）」。本檔唔再解析／要求 id_last4；新增 instagram 選填。
  * DB 端見 migration-20261217-member-instagram.sql（profiles.instagram + handle_new_user）。
+ * 【2026-12-18】站主指示：會員註冊電話改為只收後 4 位數字、姓名標示「中英均可」、
+ * 取消顯示名稱輸入（display_name 由 handle_new_user 用姓名／電郵前綴補上）。
  */
 
 /** 與 DB check constraint profiles_gender_check 一字對齊 */
@@ -52,6 +59,12 @@ export const FULL_NAME_MIN = 2;
 export const FULL_NAME_MAX = 40;
 export const PHONE_MAX = 30;
 
+/** 註冊電話（後 4 位數字）：剛好 4 位數字 */
+export const PHONE_LAST4_RE = /^[0-9]{4}$/;
+
+/** 電話驗證模式：full＝完整澳門 8 位（HYROX 報名）；last4＝註冊只收後 4 位 */
+export type PhoneRule = "full" | "last4";
+
 /** Instagram 帳號上限（官方帳號名稱最長 30 字） */
 export const INSTAGRAM_MAX = 30;
 /** Instagram 帳號格式：去掉開頭 @ 之後，只准英文字母、數字、底線、點，1–30 字 */
@@ -76,8 +89,8 @@ export const PHONE_INTL_MAX = 15;
  *   · 接受港澳、內地及海外號碼，唔再硬鎖澳門 8 位
  *   · 容許 +、-、空格、括號、點號等常見分隔符
  *   · 去掉分隔符與開頭 + 後，必須是 7–15 位數字，入庫只存數字
- * 註冊／補實名的伺服器口徑（normalizePhone）暫時維持澳門 8 位，
- * 這個較寬的口徑只用於「會員自己改資料」與「管理員改會員」。
+ * 個人資料頁（會員自己改資料）與管理員改會員用這個較寬口徑。
+ * 註冊（2026-12-18 起）只收後 4 位（normalizePhoneLast4）；HYROX 報名仍要求完整 8 位（normalizePhone）。
  */
 export function normalizePhoneIntl(raw: string): string | null {
   const cleaned = raw.replace(/[\s\-().]/g, "").replace(/^\+/, "");
@@ -95,12 +108,29 @@ export function normalizePhoneIntl(raw: string): string | null {
  *
  * 國碼只在「後面剛好還有 8 位數字」時才剝掉（lookahead），
  * 避免把剛好以 853 開頭的 8 位本地號碼吃掉 3 位變成 5 位而誤判為無效。
- * 同一套規則在 DB 的 handle_new_user 也有一份（migration-paid-events-1.sql G 段）。
+ * 同一套規則在 DB 的 handle_new_user 也有一份（2026-12-18 起該 trigger 同時支援
+ * 註冊的 4 位後四位，見 migration-20261218-registration-fields.sql）。
  */
 export function normalizePhone(raw: string): string | null {
   const cleaned = raw.replace(/[\s\-()]/g, "");
   const stripped = cleaned.replace(/^\+?853(?=[0-9]{8}$)/, "");
   return /^[0-9]{8}$/.test(stripped) ? stripped : null;
+}
+
+/**
+ * 電話後 4 位正規化（會員註冊用；2026-12-18 起）
+ *   "5678" → "5678"
+ *   "6612 3456" / "+853 6612 3456" → "3456"（不小心貼上完整澳門號碼時自動取後 4 位）
+ * 其餘（不是 4 位，也不是 8 位澳門號碼）→ null
+ */
+export function normalizePhoneLast4(raw: string): string | null {
+  let cleaned = raw.replace(/[\s\-()]/g, "");
+  // 完整澳門 8 位號碼（可帶 +853／853）→ 取後 4 位
+  if (cleaned.length > 8) {
+    cleaned = cleaned.replace(/^\+?853(?=[0-9]{8}$)/, "");
+  }
+  if (/^[0-9]{8}$/.test(cleaned)) cleaned = cleaned.slice(-4);
+  return PHONE_LAST4_RE.test(cleaned) ? cleaned : null;
 }
 
 /**
@@ -110,13 +140,17 @@ export function normalizePhone(raw: string): string | null {
  * @param mode   "required"：姓名／性別／電話必填（/api/profile/complete、HYROX 報名）
  *               "optional"：可全部不填，但填了就必須合法（/api/auth/signup）
  *               （Instagram 選填，兩邊都唔會強制。）
+ * @param options.phoneRule "full"（預設：8 位澳門電話，HYROX 報名）｜
+ *                          "last4"（只收電話號碼後 4 位數字，會員註冊 / 完成註冊）
  */
 export function parseRealNameFields(
   body: Record<string, unknown>,
-  mode: "required" | "optional"
+  mode: "required" | "optional",
+  options?: { phoneRule?: PhoneRule }
 ): ParseRealNameResult {
   const fields: Record<string, string> = {};
   const required = mode === "required";
+  const phoneRule: PhoneRule = options?.phoneRule ?? "full";
 
   /** 取出字串欄位；非字串（含 number / object）一律當作格式錯誤 */
   function readString(key: string): { present: boolean; value: string; bad: boolean } {
@@ -134,7 +168,7 @@ export function parseRealNameFields(
     if (f.bad) {
       fields.full_name = "姓名格式錯誤。";
     } else if (!f.present) {
-      if (required) fields.full_name = "請填寫真實姓名。";
+      if (required) fields.full_name = "請填寫姓名（中英均可）。";
     } else if (UNSAFE_RE.test(f.value)) {
       fields.full_name = "姓名含有不允許的符號。";
     } else if (charLen(f.value) < FULL_NAME_MIN || charLen(f.value) > FULL_NAME_MAX) {
@@ -159,16 +193,29 @@ export function parseRealNameFields(
     }
   }
 
-  /* ---------- phone ---------- */
+  /* ---------- phone（full＝8 位澳門電話；last4＝註冊只收後 4 位數字） ---------- */
   let phone: string | null = null;
   {
     const f = readString("phone");
     if (f.bad) {
       fields.phone = "電話格式錯誤。";
     } else if (!f.present) {
-      if (required) fields.phone = "請填寫聯絡電話。";
+      if (required) {
+        fields.phone =
+          phoneRule === "last4"
+            ? "請填寫電話號碼後 4 位數字。"
+            : "請填寫聯絡電話。";
+      }
     } else if (f.value.length > PHONE_MAX) {
       fields.phone = `電話最多 ${PHONE_MAX} 個字元。`;
+    } else if (phoneRule === "last4") {
+      const normalized = normalizePhoneLast4(f.value);
+      if (!normalized) {
+        fields.phone =
+          "請填寫電話號碼後 4 位數字（只需填最後 4 位，例如 5678）。";
+      } else {
+        phone = normalized;
+      }
     } else {
       const normalized = normalizePhone(f.value);
       if (!normalized) {

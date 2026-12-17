@@ -13,7 +13,7 @@
  *   2) 客戶端初始化失敗 → 500（不假裝成功）
  *   3) 未登入 → 401 UNAUTHENTICATED（getUser() 走 Supabase Auth，非只讀 cookie）
  *   4) body 畸形 → 400 VALIDATION
- *   5) 欄位嚴格驗證（姓名 2–40 字、性別枚舉、澳門電話 8 位可帶 +853；
+ *   5) 欄位嚴格驗證（姓名 2–40 字、中英均可；性別枚舉；電話號碼後 4 位數字；
  *      Instagram 選填，填了要合格式）→ 400 VALIDATION + fields
  *   6) 更新 profiles（只更新自己的列：where id = auth.uid()，另有 RLS
  *      profiles_update_own 雙重把關）→ 更新的列數為 0 時回 404
@@ -60,7 +60,8 @@ export async function POST(request: Request) {
     if (!body) return jsonBadJson();
 
     // 5) 姓名／性別／電話必填（這支端點的用途就是「補完實名資料」）；Instagram 選填
-    const parsed = parseRealNameFields(body, "required");
+    // 2026-12-18：電話改只收後 4 位數字（與 /api/auth/signup 同一套規則）
+    const parsed = parseRealNameFields(body, "required", { phoneRule: "last4" });
     if (!parsed.ok) return jsonValidation(parsed.fields);
     const { full_name, gender, phone, instagram } = parsed.value;
 

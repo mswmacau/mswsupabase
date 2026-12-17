@@ -4,12 +4,12 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, ArrowRight, Loader2 } from "lucide-react";
 import { safeNext } from "@/lib/safe-next";
-import { INSTAGRAM_RE } from "@/lib/profile-fields";
+import { INSTAGRAM_RE, normalizePhoneLast4 } from "@/lib/profile-fields";
 
 const MSG = {
-  full_name: "請填寫真實姓名（2–40 字）。",
+  full_name: "請填寫姓名（中英均可，2–40 字）。",
   gender: "請選擇性別。",
-  phone: "請填寫 8 位數字電話號碼。",
+  phone: "請填寫電話號碼後 4 位數字（只需填最後 4 位，例如 5678）。",
   instagram: "Instagram 帳號只能包含英文字母、數字、底線與點，最多 30 字。",
   submit: "提交失敗，請稍後再試。",
   network: "網路錯誤，請稍後再試。",
@@ -23,14 +23,6 @@ const GENDERS = [
   { value: "female", label: "女" },
   { value: "undisclosed", label: "不方便透露" },
 ] as const;
-
-/** 電話正規化：去掉空白／括號／連字號，只留一個 +853 前綴 */
-function normalizePhone(raw: string): string {
-  const digits = raw.replace(/[\s\-().]/g, "");
-  return digits.replace(/^\+?853(?=\d{8}$)/, "+853");
-}
-
-const PHONE_PATTERN = /^(\+853)?\d{8}$/;
 
 /** 與註冊頁同一套規則，blur 即時驗證 */
 function validateValues(values: {
@@ -46,7 +38,8 @@ function validateValues(values: {
 
   if (!GENDERS.some((g) => g.value === values.gender)) found.gender = MSG.gender;
 
-  if (!PHONE_PATTERN.test(normalizePhone(values.phone))) found.phone = MSG.phone;
+  // 2026-12-18：電話只收後 4 位數字（填完整 8 位亦可，會自動取後 4 位）
+  if (normalizePhoneLast4(values.phone) === null) found.phone = MSG.phone;
 
   // Instagram 選填（2026-12-17 取代原「身份證後四位」）：唔填唔錯，填就要合格式
   const ig = values.instagram.trim().replace(/^@+/, "");
@@ -123,7 +116,7 @@ export function CompleteProfileForm({
         body: JSON.stringify({
           full_name: values.fullName.trim(),
           gender: values.gender,
-          phone: normalizePhone(values.phone),
+          phone: normalizePhoneLast4(values.phone) ?? "",
           instagram: values.instagram.trim().replace(/^@+/, ""),
         }),
       });
@@ -203,7 +196,7 @@ export function CompleteProfileForm({
 
       <div>
         <label className="label" htmlFor="full_name">
-          姓名（真實姓名）
+          姓名（中英均可）
         </label>
         <input
           id="full_name"
@@ -211,8 +204,10 @@ export function CompleteProfileForm({
           type="text"
           autoComplete="name"
           required
+          minLength={2}
+          maxLength={40}
           defaultValue={defaults.full_name}
-          placeholder="陳大文"
+          placeholder="陳大文 / Tai Man Chan"
           aria-invalid={fieldErrors.full_name ? true : undefined}
           aria-describedby={fieldErrors.full_name ? "full-name-error" : undefined}
           className={`field ${fieldErrors.full_name ? "border-red-500/70" : ""}`}
@@ -256,19 +251,23 @@ export function CompleteProfileForm({
 
         <div className="min-w-0">
           <label className="label" htmlFor="phone">
-            電話號碼
+            電話號碼（後 4 位數字）
           </label>
           <input
             id="phone"
             name="phone"
-            type="tel"
-            inputMode="tel"
-            autoComplete="tel"
+            type="text"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            autoComplete="off"
             required
+            maxLength={4}
             defaultValue={defaults.phone}
-            placeholder="+853 6666 7777"
+            placeholder="例如：5678"
             aria-invalid={fieldErrors.phone ? true : undefined}
-            aria-describedby={fieldErrors.phone ? "phone-error" : undefined}
+            aria-describedby={
+              fieldErrors.phone ? "phone-hint phone-error" : "phone-hint"
+            }
             className={`field ${fieldErrors.phone ? "border-red-500/70" : ""}`}
           />
           {fieldErrors.phone && (
@@ -276,6 +275,9 @@ export function CompleteProfileForm({
               {fieldErrors.phone}
             </p>
           )}
+          <p id="phone-hint" className="mt-1.5 text-xs text-white/55">
+            只填電話號碼最後 4 位數字（例如 6688 1234 → 填 1234）。
+          </p>
         </div>
       </div>
 

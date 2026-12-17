@@ -176,8 +176,6 @@ const PAGE_FIELD_LABELS: Partial<
   },
   signup: {
     intro: "頁面簡介（左欄大字下方）",
-    display_name_label: "顯示名稱欄位標籤",
-    display_name_placeholder: "顯示名稱提示文字",
     confirm_label: "確認密碼欄位標籤",
     confirm_placeholder: "確認密碼提示文字",
     confirm_hint: "確認密碼欄位說明",

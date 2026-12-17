@@ -7,19 +7,17 @@ import { AlertCircle, ArrowRight, CheckCircle2, Loader2, MailCheck } from "lucid
 import { DEFAULT_PAGES, type SitePageSignup } from "@/lib/content";
 import { GoogleAuthButton } from "@/components/GoogleAuthButton";
 import { safeNext } from "@/lib/safe-next";
-import { INSTAGRAM_RE } from "@/lib/profile-fields";
+import { INSTAGRAM_RE, normalizePhoneLast4 } from "@/lib/profile-fields";
 
 /** F-S1：密碼最短長度（前端較 API 嚴格，見交付說明） */
 const PASSWORD_MIN = 8;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const PHONE_PATTERN = /^(\+853)?\d{8}$/;
 
 /** 新增欄位的文案（SitePageSignup 沒有對應鍵，且 content.ts 不在本次改動範圍） */
 const MSG = {
-  full_name: "請填寫真實姓名（2–40 字）。",
-  display_name: "請填寫顯示名稱（2–20 字）。",
+  full_name: "請填寫姓名（中英均可，2–40 字）。",
   gender: "請選擇性別。",
-  phone: "請填寫 8 位數字電話號碼。",
+  phone: "請填寫電話號碼後 4 位數字（只需填最後 4 位，例如 5678）。",
   instagram: "Instagram 帳號只能包含英文字母、數字、底線與點，最多 30 字。",
 } as const;
 
@@ -29,7 +27,6 @@ const FIELD_NAMES: FieldKey[] = [
   "password",
   "confirm_password",
   "full_name",
-  "display_name",
   "gender",
   "phone",
   "instagram",
@@ -46,26 +43,18 @@ type FieldKey =
   | "password"
   | "confirm_password"
   | "full_name"
-  | "display_name"
   | "gender"
   | "phone"
   | "instagram";
 type FieldErrors = Partial<Record<FieldKey, string>>;
 
-/** 電話正規化：去掉空白／括號／連字號，只留一個 +853 前綴 */
-function normalizePhone(raw: string): string {
-  const digits = raw.replace(/[\s\-().]/g, "");
-  return digits.replace(/^\+?853(?=\d{8}$)/, "+853");
-}
-
-/** 電郵格式、密碼長度、兩次密碼一致、姓名長度、暱稱長度、性別、電話、Instagram（選填） */
+/** 電郵格式、密碼長度、兩次密碼一致、姓名長度（中英均可）、性別、電話後 4 位、Instagram（選填） */
 function validateFields(
   values: {
     email: string;
     password: string;
     confirmPassword: string;
     fullName: string;
-    displayName: string;
     gender: string;
     phone: string;
     instagram: string;
@@ -89,16 +78,12 @@ function validateFields(
     found.full_name = MSG.full_name;
   }
 
-  const displayName = values.displayName.trim();
-  if (displayName.length < 2 || displayName.length > 20) {
-    found.display_name = MSG.display_name;
-  }
-
   if (!GENDERS.some((g) => g.value === values.gender)) {
     found.gender = MSG.gender;
   }
 
-  if (!PHONE_PATTERN.test(normalizePhone(values.phone))) {
+  // 2026-12-18：註冊電話只收後 4 位數字（填完整 8 位亦可，會自動取後 4 位）
+  if (normalizePhoneLast4(values.phone) === null) {
     found.phone = MSG.phone;
   }
 
@@ -163,7 +148,6 @@ export function SignupForm({
       password: String(fd.get("password") ?? ""),
       confirmPassword: String(fd.get("confirm_password") ?? ""),
       fullName: String(fd.get("full_name") ?? ""),
-      displayName: String(fd.get("display_name") ?? ""),
       gender: String(fd.get("gender") ?? ""),
       phone: String(fd.get("phone") ?? ""),
       instagram: String(fd.get("instagram") ?? ""),
@@ -220,10 +204,10 @@ export function SignupForm({
         body: JSON.stringify({
           email: fd.get("email"),
           password: fd.get("password"),
-          display_name: values.displayName.trim(),
+          // 2026-12-18：取消顯示名稱輸入（排行榜顯示名稱由後端用姓名／電郵前綴補上）
           full_name: values.fullName.trim(),
           gender: values.gender,
-          phone: normalizePhone(values.phone),
+          phone: normalizePhoneLast4(values.phone) ?? "",
           instagram: values.instagram.trim().replace(/^@+/, ""),
           privacy_accepted: true,
           next,
@@ -392,61 +376,60 @@ export function SignupForm({
           </p>
         </div>
 
-        {/* 4 姓名 / 5 顯示名稱：390 寬單欄，sm 以上並排 */}
-        <div className="grid gap-5 sm:grid-cols-2">
-          <div className="min-w-0">
-            <label className="label" htmlFor="full_name">
-              姓名（真實姓名）
-            </label>
-            <input
-              id="full_name"
-              name="full_name"
-              type="text"
-              autoComplete="name"
-              required
-              minLength={2}
-              maxLength={40}
-              placeholder="陳大文"
-              aria-invalid={fieldErrors.full_name ? true : undefined}
-              aria-describedby={
-                fieldErrors.full_name ? "full-name-error" : undefined
-              }
-              className={`field ${fieldErrors.full_name ? "border-red-500/70" : ""}`}
-            />
-            {fieldErrors.full_name && (
-              <p id="full-name-error" className="mt-1.5 text-xs text-red-300">
-                {fieldErrors.full_name}
-              </p>
-            )}
-          </div>
+        {/* 4 姓名（中英均可）。2026-12-18：取消「顯示名稱（排行榜上顯示）」輸入框 */}
+        <div>
+          <label className="label" htmlFor="full_name">
+            姓名（中英均可）
+          </label>
+          <input
+            id="full_name"
+            name="full_name"
+            type="text"
+            autoComplete="name"
+            required
+            minLength={2}
+            maxLength={40}
+            placeholder="陳大文 / Tai Man Chan"
+            aria-invalid={fieldErrors.full_name ? true : undefined}
+            aria-describedby={fieldErrors.full_name ? "full-name-error" : undefined}
+            className={`field ${fieldErrors.full_name ? "border-red-500/70" : ""}`}
+          />
+          {fieldErrors.full_name && (
+            <p id="full-name-error" className="mt-1.5 text-xs text-red-300">
+              {fieldErrors.full_name}
+            </p>
+          )}
+        </div>
 
-          <div className="min-w-0">
-            <label className="label" htmlFor="display_name">
-              {labels.display_name_label}
-            </label>
-            <input
-              id="display_name"
-              name="display_name"
-              type="text"
-              autoComplete="nickname"
-              required
-              minLength={2}
-              maxLength={20}
-              placeholder={labels.display_name_placeholder}
-              aria-invalid={fieldErrors.display_name ? true : undefined}
-              aria-describedby={
-                fieldErrors.display_name ? "display-name-error" : undefined
-              }
-              className={`field ${
-                fieldErrors.display_name ? "border-red-500/70" : ""
-              }`}
-            />
-            {fieldErrors.display_name && (
-              <p id="display-name-error" className="mt-1.5 text-xs text-red-300">
-                {fieldErrors.display_name}
-              </p>
-            )}
-          </div>
+        {/* 5 電話號碼（2026-12-18 起只收後 4 位數字） */}
+        <div>
+          <label className="label" htmlFor="phone">
+            電話號碼（後 4 位數字）
+          </label>
+          <input
+            id="phone"
+            name="phone"
+            type="text"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            autoComplete="off"
+            required
+            maxLength={4}
+            placeholder="例如：5678"
+            aria-invalid={fieldErrors.phone ? true : undefined}
+            aria-describedby={
+              fieldErrors.phone ? "phone-hint phone-error" : "phone-hint"
+            }
+            className={`field ${fieldErrors.phone ? "border-red-500/70" : ""}`}
+          />
+          {fieldErrors.phone && (
+            <p id="phone-error" className="mt-1.5 text-xs text-red-300">
+              {fieldErrors.phone}
+            </p>
+          )}
+          <p id="phone-hint" className="mt-1.5 text-xs text-white/55">
+            只填電話號碼最後 4 位數字（例如 6688 1234 → 填 1234）。
+          </p>
         </div>
 
         {/* 6 性別 */}
@@ -475,30 +458,6 @@ export function SignupForm({
           {fieldErrors.gender && (
             <p id="gender-error" className="mt-1.5 text-xs text-red-300">
               {fieldErrors.gender}
-            </p>
-          )}
-        </div>
-
-        {/* 7 電話號碼 */}
-        <div>
-          <label className="label" htmlFor="phone">
-            電話號碼
-          </label>
-          <input
-            id="phone"
-            name="phone"
-            type="tel"
-            inputMode="tel"
-            autoComplete="tel"
-            required
-            placeholder="+853 6666 7777"
-            aria-invalid={fieldErrors.phone ? true : undefined}
-            aria-describedby={fieldErrors.phone ? "phone-error" : undefined}
-            className={`field ${fieldErrors.phone ? "border-red-500/70" : ""}`}
-          />
-          {fieldErrors.phone && (
-            <p id="phone-error" className="mt-1.5 text-xs text-red-300">
-              {fieldErrors.phone}
             </p>
           )}
         </div>
