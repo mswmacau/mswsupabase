@@ -220,7 +220,7 @@ export default async function ProfilePage() {
               我的班表與活動報名
             </h2>
             <Link
-              href="/dashboard/records?tab=training"
+              href="/dashboard/records"
               className="inline-flex min-h-11 items-center gap-1 text-xs font-semibold text-white/60 transition hover:text-white"
             >
               全部紀錄 <ArrowRight size={13} aria-hidden />
