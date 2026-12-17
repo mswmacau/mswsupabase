@@ -23,7 +23,6 @@ import {
   AlertCircle,
   Check,
   Download,
-  ExternalLink,
   FileText,
   ImageOff,
   Loader2,
@@ -31,15 +30,34 @@ import {
   UserCheck,
   X,
 } from "lucide-react";
-import { AdminError, AdminModal, AdminNotice } from "@/components/admin/ui";
+import {
+  AdminError,
+  AdminModal,
+  AdminNotice,
+  ConfirmDialog,
+} from "@/components/admin/ui";
+import {
+  ImageLightbox,
+  type LightboxItem,
+} from "@/components/admin/ImageLightbox";
 import { PaymentBadge } from "@/components/hyrox/PaymentBadge";
 import { getHyrox, postHyrox } from "@/components/hyrox/api";
 import {
+  PAYMENT_META,
   eventDateValue,
   groupLabel,
   type HyroxAdminRegistrationRow,
   type HyroxEvent,
 } from "@/components/hyrox/shared";
+import {
+  BULK_MAX_IDS,
+  BULK_NOTE_MAX,
+  BULK_NOTE_MIN,
+  type BulkItemResult,
+  type PaymentBulkResponse,
+  type PaymentBulkSummary,
+} from "@/lib/hyrox/bulk-types";
+import type { PaymentStatus } from "@/lib/types";
 import { resolveRegistrationConfig } from "@/lib/hyrox-form-config";
 import type {
   HyroxRegistrationConfig,
@@ -354,7 +372,21 @@ function displayAnswer(
   return text === "" ? "—" : text;
 }
 
-export function PaymentReview({ events }: { events: HyroxEvent[] }) {
+/**
+ * 批量審核（2026-12-17）：
+ *   · canWrite 預設 false（fail closed）：未傳（例如 /admin/hyrox 舊入口）
+ *     完全不渲染勾選框、sticky 操作列與任何批量彈窗，其餘行為不變。
+ *   · pointsPerConfirm 只給批量確認彈窗的積分摘要（後端實際發分仍以規則表為準）。
+ */
+export function PaymentReview({
+  events,
+  canWrite = false,
+  pointsPerConfirm = 0,
+}: {
+  events: HyroxEvent[];
+  canWrite?: boolean;
+  pointsPerConfirm?: number;
+}) {
   const router = useRouter();
 
   /** 預設選第一場已上架的場次（沒有就選列表第一場） */
@@ -384,14 +416,34 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  const [lightbox, setLightbox] = useState<{ url: string; label: string } | null>(
-    null
-  );
+  /** 看圖序列（該分區有截圖的列）；index 為目前顯示的那張 */
+  const [lightbox, setLightbox] = useState<{
+    items: LightboxItem[];
+    index: number;
+  } | null>(null);
   const [rejectTarget, setRejectTarget] =
     useState<HyroxAdminRegistrationRow | null>(null);
   const [rejectNote, setRejectNote] = useState("");
   const [rejectError, setRejectError] = useState<string | null>(null);
   const [rejectPending, setRejectPending] = useState(false);
+
+  /* ---- 批量審核狀態（僅 canWrite 時有 UI；狀態本身無害） ---- */
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [bulkMode, setBulkMode] = useState<
+    null | { kind: "confirm" } | { kind: "reject" }
+  >(null);
+  const [bulkNote, setBulkNote] = useState("");
+  const [bulkNoteError, setBulkNoteError] = useState<string | null>(null);
+  const [bulkError, setBulkError] = useState<string | null>(null);
+  const [bulkPending, setBulkPending] = useState(false);
+  const [bulkHint, setBulkHint] = useState<string | null>(null);
+  const [bulkOutcome, setBulkOutcome] = useState<null | {
+    decision: "confirmed" | "rejected";
+    results: BulkItemResult[];
+    summary: PaymentBulkSummary;
+    labels: Record<string, string>;
+  }>(null);
+  const selectAllRef = useRef<HTMLInputElement>(null);
 
   /**
    * 出席點名是否可用（B-15：預設 true，不再於掛載時發假 UUID 404 探測；
@@ -425,7 +477,24 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
     );
     if (seq !== seqRef.current) return; // 已經換場次，丟掉這個回應
     if (res.ok) {
-      setRows(res.registrations ?? []);
+      const fresh = res.registrations ?? [];
+      setRows(fresh);
+      // 刷新後只保留「仍在待審」的已選 id（已審完／消失的自動剔除）
+      setSelected((prev) => {
+        if (prev.size === 0) return prev;
+        const next = new Set<string>();
+        for (const id of prev) {
+          if (
+            fresh.some(
+              (r) =>
+                r.registration_id === id && r.payment_status === "pending_review"
+            )
+          ) {
+            next.add(id);
+          }
+        }
+        return next;
+      });
       // 場次設定：題目順序與選項文案（API 回在 event.registration_config，已合併預設值；
       // 若日後改回頂層也吃得到）。完全沒回 → 用系統預設（舊三題）也無害。
       const config = resolveRegistrationConfig(
@@ -464,6 +533,7 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
     }
     void run();
   }, [eventId, fetchRows]);
+
 
   // 超過 3 秒給文字說明，而不是只有轉圈（重設在 fetchRows 內做）
   useEffect(() => {
@@ -507,6 +577,14 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
           : r
       )
     );
+
+    // 單筆審完的列若同時被勾選，從批量選取剔除（避免操作列計數含已處理列）
+    setSelected((prev) => {
+      if (!prev.has(row.registration_id)) return prev;
+      const next = new Set(prev);
+      next.delete(row.registration_id);
+      return next;
+    });
 
     // 後端發分結果在 award 裡（RPC 回傳）；跳過發分時也照實講，不要假裝發了
     const points = res.award?.points;
@@ -589,6 +667,215 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
   const confirmedCount = confirmedRows.length;
   const shownError = actionError ?? error;
 
+  /* =============================================================
+   * 批量審核（2026-12-17）：勾選、sticky 操作列、批量確認／拒絕、逐筆結果
+   * ============================================================= */
+
+  /** 可選取集合＝待審列（已確認／已拒絕分區永不渲染勾選框） */
+  const selectableRows = pendingRows;
+  const selectedRows = selectableRows.filter((r) =>
+    selected.has(r.registration_id)
+  );
+  const allSelected =
+    selectableRows.length > 0 &&
+    selectableRows.every((r) => selected.has(r.registration_id));
+  const someSelected = selectableRows.some((r) =>
+    selected.has(r.registration_id)
+  );
+
+  // 全選框的 indeterminate（部分選取）
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = someSelected && !allSelected;
+    }
+  }, [someSelected, allSelected]);
+
+  // 已選列的報名費合計：方案價（resolveRowTier）→ 沒有方案時退回自填金額
+  let selectedAmountCents = 0;
+  let unknownAmountCount = 0;
+  for (const row of selectableRows) {
+    if (!selected.has(row.registration_id)) continue;
+    const cents =
+      resolveRowTier(row, tierStats)?.amountCents ??
+      row.payment_amount_cents ??
+      null;
+    if (typeof cents === "number" && Number.isFinite(cents)) {
+      selectedAmountCents += cents;
+    } else {
+      unknownAmountCount += 1;
+    }
+  }
+
+  const knownAmountCount = Math.max(
+    0,
+    selectedRows.length - unknownAmountCount
+  );
+  const selectedAmountText =
+    selected.size === 0
+      ? "合計 MOP 0"
+      : knownAmountCount === 0
+        ? "金額未知"
+        : unknownAmountCount > 0
+          ? `合計 MOP ${mopText(selectedAmountCents)}（另有 ${unknownAmountCount} 筆金額未知）`
+          : `合計 MOP ${mopText(selectedAmountCents)}`;
+
+  function toggleSelect(id: string) {
+    if (selected.has(id)) {
+      const next = new Set(selected);
+      next.delete(id);
+      setSelected(next);
+      setBulkHint(null);
+      return;
+    }
+    if (selected.size >= BULK_MAX_IDS) {
+      setBulkHint("一次最多審核 50 筆，請分批處理。");
+      return;
+    }
+    const next = new Set(selected);
+    next.add(id);
+    setSelected(next);
+    setBulkHint(null);
+  }
+
+  function toggleAll() {
+    if (allSelected) {
+      const next = new Set(selected);
+      for (const r of selectableRows) next.delete(r.registration_id);
+      setSelected(next);
+      setBulkHint(null);
+      return;
+    }
+    setSelected(
+      new Set(selectableRows.slice(0, BULK_MAX_IDS).map((r) => r.registration_id))
+    );
+    setBulkHint(
+      selectableRows.length > BULK_MAX_IDS
+        ? "全選已達單次上限 50 筆，其餘請分批處理。"
+        : null
+    );
+  }
+
+  function openBulkMode(kind: "confirm" | "reject") {
+    setBulkMode({ kind });
+    setBulkNote("");
+    setBulkNoteError(null);
+    setBulkError(null);
+  }
+
+  /** 換場次時清空選取、上限提示與批量彈窗（避免把上一場的 id 帶到下一場） */
+  function resetBulkSelection() {
+    setSelected(new Set());
+    setBulkHint(null);
+    setBulkMode(null);
+    setBulkNote("");
+    setBulkNoteError(null);
+    setBulkError(null);
+  }
+
+  function closeBulkModal() {
+    if (bulkPending) return;
+    setBulkMode(null);
+    setBulkNote("");
+    setBulkNoteError(null);
+    setBulkError(null);
+    setBulkHint(null);
+  }
+
+  /**
+   * 看圖：以「該分區有截圖的列」建序列（待審／已確認／已拒絕各自成序列，互不混入）。
+   */
+  function openLightbox(sectionRows: RowWithAttendance[], registrationId: string) {
+    const withProof = sectionRows.filter((r) => r.proof_url);
+    if (withProof.length === 0) return;
+    const items: LightboxItem[] = withProof.map((r) => {
+      const who = r.full_name || r.display_name || "未填姓名";
+      const label = `${who} 的轉帳證明`;
+      return { url: r.proof_url as string, label, alt: label };
+    });
+    const idx = withProof.findIndex((r) => r.registration_id === registrationId);
+    setLightbox({ items, index: Math.max(0, idx) });
+  }
+
+  async function submitBulk(decision: "confirmed" | "rejected") {
+    if (bulkPending || selected.size === 0) return;
+    const trimmedNote = bulkNote.trim();
+    if (decision === "rejected") {
+      const chars = Array.from(trimmedNote).length;
+      if (chars < BULK_NOTE_MIN || chars > BULK_NOTE_MAX) {
+        setBulkNoteError("請填寫拒絕原因（2–500 字），會員會看到這段文字。");
+        return;
+      }
+    }
+    setBulkPending(true);
+    setBulkError(null);
+    setBulkNoteError(null);
+
+    // 依畫面順序送出去重後的 id（Set 已天然去重）
+    const orderedIds = pendingRows
+      .filter((r) => selected.has(r.registration_id))
+      .map((r) => r.registration_id);
+    const res = await postHyrox<PaymentBulkResponse>(
+      "/api/admin/hyrox/review/bulk",
+      decision === "confirmed"
+        ? { ids: orderedIds, decision }
+        : { ids: orderedIds, decision, note: trimmedNote }
+    );
+
+    if (!res.ok) {
+      // 請求層失敗：留在原彈窗可直接重試；選取、rows 不變
+      setBulkPending(false);
+      setBulkError(res.error);
+      return;
+    }
+
+    // 先快照名稱（待審列即將被搬走／刷新）
+    const labels: Record<string, string> = {};
+    for (const r of pendingRows) {
+      labels[r.registration_id] = r.full_name || r.display_name || "未填姓名";
+    }
+    const results = res.results ?? [];
+    const summary = res.summary;
+    const okIds = new Set(
+      results.filter((r) => r.ok).map((r) => r.id)
+    );
+    const alreadyIds = new Set(
+      results
+        .filter((r) => !r.ok && r.code === "ALREADY_REVIEWED")
+        .map((r) => r.id)
+    );
+    const failedIds = new Set(
+      results
+        .filter((r) => !r.ok && r.code !== "ALREADY_REVIEWED")
+        .map((r) => r.id)
+    );
+
+    // 本地 rows：成功列改狀態（搬到已確認／已拒絕）；ALREADY_REVIEWED 先移除
+    // （不知現值，靠隨後的 fetchRows 歸位）；失敗列留在原位不動。
+    setRows((prev) =>
+      prev
+        .filter((r) => !alreadyIds.has(r.registration_id))
+        .map((r) =>
+          okIds.has(r.registration_id)
+            ? {
+                ...r,
+                payment_status: decision,
+                admin_note:
+                  decision === "rejected" ? trimmedNote : r.admin_note,
+              }
+            : r
+        )
+    );
+    // 選取只保留失敗那批；成功與「已處理，略過」一律剔除
+    setSelected(new Set(failedIds));
+    setBulkMode(null);
+    setBulkNote("");
+    setBulkPending(false);
+    setBulkOutcome({ decision, results, summary, labels });
+
+    void fetchRows(eventId);
+    if (summary.succeeded > 0) router.refresh();
+  }
+
   /**
    * 各方案人數統計條：只有在名單端點真的回了 tier_summary 才出現。
    * 「總計」用實際列數（含沒有方案的舊報名），方案逐項照 API 給的人數，
@@ -612,7 +899,7 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
   }
 
   return (
-    <div className="min-w-0 space-y-4">
+    <div className="min-w-0 space-y-4 pb-2">
       {shownError && (
         <AdminError message={shownError} onDismiss={() => setActionError(null)} />
       )}
@@ -628,7 +915,10 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
             id="review-event"
             className="field"
             value={eventId}
-            onChange={(e) => setEventId(e.target.value)}
+            onChange={(e) => {
+              setEventId(e.target.value);
+              resetBulkSelection();
+            }}
           >
             {events.map((e) => {
               const d = eventDateValue(e.event_date);
@@ -782,7 +1072,11 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
                 setRejectNote("");
                 setRejectError(null);
               }}
-              onZoom={setLightbox}
+              onZoom={() => openLightbox(pendingRows, row.registration_id)}
+              selectable={canWrite}
+              checked={selected.has(row.registration_id)}
+              onToggleSelect={() => toggleSelect(row.registration_id)}
+              selectDisabled={bulkPending}
             />
           ))}
         </section>
@@ -817,7 +1111,8 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
                   setRejectNote("");
                   setRejectError(null);
                 }}
-                onZoom={setLightbox}
+                onZoom={() => openLightbox(confirmedRows, row.registration_id)}
+                selectable={false}
               />
             ))}
           </ul>
@@ -847,45 +1142,189 @@ export function PaymentReview({ events }: { events: HyroxEvent[] }) {
                 setRejectNote(row.admin_note ?? "");
                 setRejectError(null);
               }}
-              onZoom={setLightbox}
+              onZoom={() => openLightbox(rejectedRows, row.registration_id)}
+              selectable={false}
             />
           ))}
         </section>
       )}
 
-      {/* 大圖：沿用後台既有 Modal（Esc 關閉、焦點鎖在面板內） */}
-      {lightbox && (
-        <AdminModal
-          title={lightbox.label}
-          onClose={() => setLightbox(null)}
-          width="max-w-3xl"
-          footer={
-            <>
-              <a
-                href={lightbox.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn-base btn-ghost"
-              >
-                <ExternalLink size={15} /> 另開原圖
-              </a>
+      {/* 批量審核 sticky 操作列（僅 canWrite 且有可選待審列時渲染） */}
+      {canWrite && !loading && selectableRows.length > 0 && (
+        <div
+          role="region"
+          aria-label="批量審核操作列"
+          className="sticky bottom-0 z-20 border border-[var(--line-fine)] bg-ink-soft/95 px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] backdrop-blur sm:rounded-xl"
+        >
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <label className="flex min-h-11 items-center gap-2 text-xs text-white/75">
+                <input
+                  ref={selectAllRef}
+                  type="checkbox"
+                  checked={allSelected}
+                  onChange={toggleAll}
+                  disabled={bulkPending}
+                  aria-label={`全選本頁待審（共 ${selectableRows.length} 筆）`}
+                  className="h-4 w-4 accent-[var(--color-vital)]"
+                />
+                全選（{selectableRows.length}）
+              </label>
+              <span className="text-xs text-white/70">
+                已選 <strong className="text-white">{selected.size}</strong> 筆
+              </span>
+              <span className="text-xs text-white/60">{selectedAmountText}</span>
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row">
               <button
                 type="button"
-                onClick={() => setLightbox(null)}
-                className="btn-base btn-cobalt"
+                onClick={() => openBulkMode("confirm")}
+                disabled={selected.size === 0 || bulkPending}
+                className="btn-base btn-vital min-h-11 w-full px-4 text-sm sm:w-auto"
               >
-                關閉
+                <Check size={15} /> 批量確認收款（{selected.size}）
+              </button>
+              <button
+                type="button"
+                onClick={() => openBulkMode("reject")}
+                disabled={selected.size === 0 || bulkPending}
+                className="btn-base btn-ghost min-h-11 w-full px-4 text-sm text-red-300 sm:w-auto"
+              >
+                <X size={15} /> 批量拒絕（{selected.size}）
+              </button>
+            </div>
+          </div>
+          {bulkHint && (
+            <p role="status" className="mt-1.5 text-[11px] text-amber-300">
+              {bulkHint}
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* 大圖：共用 ImageLightbox（該分區序列；←／→ 循環、計數、另開原圖） */}
+      {lightbox && (
+        <ImageLightbox
+          items={lightbox.items}
+          index={lightbox.index}
+          onIndexChange={(next) =>
+            setLightbox((prev) => (prev ? { ...prev, index: next } : prev))
+          }
+          onClose={() => setLightbox(null)}
+        />
+      )}
+
+      {/* 批量確認收款：二次確認（取消鍵預設焦點、pending 不可關） */}
+      {canWrite && bulkMode?.kind === "confirm" && (
+        <ConfirmDialog
+          title={`確認收款 ${selected.size} 筆？`}
+          description={
+            <div className="space-y-2">
+              <p>
+                將把以下 <strong>{selected.size}</strong>{" "}
+                筆標記為「已確認收款」，並依積分規則發放付費活動報名獎。
+              </p>
+              <p>
+                合計報名費：
+                <strong>
+                  {knownAmountCount > 0
+                    ? `MOP ${mopText(selectedAmountCents)}`
+                    : "金額未知"}
+                </strong>
+                {knownAmountCount > 0 && unknownAmountCount > 0
+                  ? `（另有 ${unknownAmountCount} 筆金額未知）`
+                  : ""}
+              </p>
+              {pointsPerConfirm > 0 ? (
+                <p>
+                  每筆成功確認發放 <strong>{pointsPerConfirm}</strong> 分，最多{" "}
+                  <strong>+{pointsPerConfirm * selected.size}</strong>{" "}
+                  分（已發過者不重複發放，實際以送出結果為準）。
+                </p>
+              ) : (
+                <p>目前「付費活動報名獎」積分規則為 0 分，確認收款不會發分。</p>
+              )}
+              <p className="text-xs text-white/55">
+                操作送出後不可在頁面一鍵復原；若別的管理員已先審過，該筆會標示「已處理，略過」。
+              </p>
+            </div>
+          }
+          confirmLabel={`確認 ${selected.size} 筆收款`}
+          pending={bulkPending}
+          error={bulkError}
+          onCancel={closeBulkModal}
+          onConfirm={() => void submitBulk("confirmed")}
+        />
+      )}
+
+      {/* 批量拒絕：同一個原因寫入這 N 筆（會員可見，必填 2–500 字） */}
+      {canWrite && bulkMode?.kind === "reject" && (
+        <AdminModal
+          title={`拒絕這 ${selected.size} 筆付款`}
+          description={`同一個原因會寫入這 ${selected.size} 筆的退回原因，會員都會看到。`}
+          onClose={closeBulkModal}
+          dismissible={!bulkPending}
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={closeBulkModal}
+                disabled={bulkPending}
+                className="btn-base btn-ghost"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => void submitBulk("rejected")}
+                disabled={bulkPending}
+                className="btn-base btn-vital"
+              >
+                {bulkPending ? (
+                  <>
+                    <Loader2 size={16} className="animate-spin" /> 處理中…
+                  </>
+                ) : (
+                  `確定拒絕 ${selected.size} 筆`
+                )}
               </button>
             </>
           }
         >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={lightbox.url}
-            alt="轉帳證明大圖"
-            className="max-h-[70vh] w-full bg-white object-contain"
-          />
+          <div className="space-y-3">
+            {bulkError && <AdminError message={bulkError} />}
+            {bulkNoteError && <AdminError message={bulkNoteError} />}
+            <label className="label" htmlFor="bulk-payment-reject-note">
+              拒絕原因（會員可見，必填 2–500 字）
+            </label>
+            <textarea
+              id="bulk-payment-reject-note"
+              className="field min-h-24"
+              maxLength={BULK_NOTE_MAX}
+              value={bulkNote}
+              onChange={(e) => {
+                setBulkNote(e.target.value);
+                if (
+                  Array.from(e.target.value.trim()).length >= BULK_NOTE_MIN
+                ) {
+                  setBulkNoteError(null);
+                }
+              }}
+              placeholder="例如：截圖看不到轉帳金額，請重新上傳完整截圖。"
+            />
+            <p className="text-xs text-white/50">
+              {Array.from(bulkNote.trim()).length} / 500
+            </p>
+          </div>
         </AdminModal>
+      )}
+
+      {/* 批量逐筆結果（全部成功／部分完成／沒有項目被更新） */}
+      {bulkOutcome && (
+        <PaymentBulkOutcomeModal
+          outcome={bulkOutcome}
+          onClose={() => setBulkOutcome(null)}
+        />
       )}
 
       {/* 拒絕原因 */}
@@ -962,6 +1401,10 @@ function ReviewCard({
   onConfirm,
   onReject,
   onZoom,
+  selectable = false,
+  checked = false,
+  onToggleSelect,
+  selectDisabled = false,
 }: {
   row: RowWithAttendance;
   /** 各方案統計（含金額）→ 卡片的方案徽章與應付金額 */
@@ -982,6 +1425,11 @@ function ReviewCard({
   onConfirm: () => void;
   onReject: () => void;
   onZoom: (v: { url: string; label: string }) => void;
+  /** 批量審核：只有待審且 canWrite 的卡片才渲染勾選框 */
+  selectable?: boolean;
+  checked?: boolean;
+  onToggleSelect?: () => void;
+  selectDisabled?: boolean;
 }) {
   const name = row.full_name || row.display_name || "未填姓名";
   /**
@@ -1006,6 +1454,19 @@ function ReviewCard({
   return (
     <article className="card-dark min-w-0 p-4 md:p-5">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+        {selectable && (
+          <label className="flex shrink-0 items-center gap-2 sm:pt-1">
+            <input
+              type="checkbox"
+              checked={checked}
+              onChange={onToggleSelect}
+              disabled={selectDisabled}
+              aria-label={`選取 ${name} 的付款審核`}
+              className="h-4 w-4 accent-[var(--color-vital)]"
+            />
+            <span className="sr-only">選取 {name}</span>
+          </label>
+        )}
         <div className="min-w-0 sm:w-28 sm:flex-none">
           {showProof ? (
             <button
@@ -1206,6 +1667,101 @@ function ReviewCard({
         </div>
       </div>
     </article>
+  );
+}
+
+/** 批量審核逐筆結果彈窗：全部成功／部分完成／沒有項目被更新三分支 */
+function PaymentBulkOutcomeModal({
+  outcome,
+  onClose,
+}: {
+  outcome: {
+    decision: "confirmed" | "rejected";
+    results: BulkItemResult[];
+    summary: PaymentBulkSummary;
+    labels: Record<string, string>;
+  };
+  onClose: () => void;
+}) {
+  const { decision, results, summary, labels } = outcome;
+  const { total, succeeded, already_reviewed, failed } = summary;
+  const allOk = succeeded === total;
+  const partial = succeeded > 0 && succeeded < total;
+  const title = allOk
+    ? decision === "confirmed"
+      ? "批量確認完成"
+      : "批量拒絕完成"
+    : partial
+      ? "批量審核結果：部分完成"
+      : "批量審核結果：沒有項目被更新";
+  const failedItems = results.filter((r) => !r.ok);
+  const summaryText =
+    `共 ${total} 筆：成功 ${succeeded} 筆、已處理略過 ${already_reviewed} 筆、失敗 ${failed} 筆。`;
+
+  return (
+    <AdminModal
+      title={title}
+      onClose={onClose}
+      footer={
+        <button
+          type="button"
+          onClick={onClose}
+          className="btn-base btn-cobalt"
+        >
+          完成
+        </button>
+      }
+    >
+      <div className="space-y-3">
+        {allOk ? (
+          <AdminNotice
+            message={
+              decision === "confirmed"
+                ? `已確認收款共 ${total} 筆。${
+                    summary.points_awarded > 0
+                      ? `已發放積分合計 ${summary.points_awarded} 分。`
+                      : ""
+                  }`
+                : `已拒絕共 ${total} 筆。`
+            }
+          />
+        ) : partial ? (
+          <AdminNotice message={summaryText} />
+        ) : (
+          <AdminError message={summaryText} />
+        )}
+        {!allOk && failedItems.length > 0 && (
+          <ul className="space-y-1.5">
+            {failedItems.map((r) => (
+              <li
+                key={r.id}
+                className="break-words text-xs leading-relaxed text-white/75"
+              >
+                <span className="font-semibold text-white/90">
+                  {labels[r.id] ?? `${r.id.slice(0, 8)}…`}
+                </span>
+                ：
+                <span
+                  className={
+                    r.code === "ALREADY_REVIEWED"
+                      ? "text-amber-300"
+                      : "text-red-300"
+                  }
+                >
+                  {r.code === "ALREADY_REVIEWED" ? "已處理，略過" : "失敗"}
+                </span>{" "}
+                — {r.message}
+                {r.code === "ALREADY_REVIEWED" && r.status
+                  ? `（目前狀態：${
+                      PAYMENT_META[r.status as PaymentStatus]?.label ?? r.status
+                    }）`
+                  : ""}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </AdminModal>
   );
 }
 

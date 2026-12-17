@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { ShieldAlert } from "lucide-react";
-import { getHyroxEvents } from "@/lib/queries";
+import { getHyroxEvents, getPointRules } from "@/lib/queries";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
+import { getAdminAccess } from "@/app/admin/_components/adminAccess";
 import { PaymentReview } from "../../hyrox/PaymentReview";
 
 /**
@@ -32,7 +33,14 @@ export default async function HyroxTab() {
     );
   }
 
-  const events = await getHyroxEvents({ includeArchived: true });
+  // 批量審核（2026-12-17）：canWrite 與成績分頁同口徑（review === "full"，fail closed）；
+  // pointsPerConfirm 取後台「付費活動報名獎」設定值，僅用於批量確認彈窗的摘要。
+  const [events, access, rules] = await Promise.all([
+    getHyroxEvents({ includeArchived: true }),
+    getAdminAccess(),
+    getPointRules(),
+  ]);
+  const canWrite = access.review === "full";
 
   return (
     <div className="min-w-0 space-y-4">
@@ -41,7 +49,11 @@ export default async function HyroxTab() {
         已完成確認的報名不再列出。
       </p>
 
-      <PaymentReview events={events} />
+      <PaymentReview
+        events={events}
+        canWrite={canWrite}
+        pointsPerConfirm={rules.paidEventBonus}
+      />
 
       <p className="text-xs text-white/50">
         要建立場次、改費用／名額、上傳收款碼：

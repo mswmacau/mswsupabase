@@ -24,7 +24,6 @@ import {
   Check,
   ChevronDown,
   Download,
-  ExternalLink,
   Loader2,
   Pencil,
   RefreshCw,
@@ -32,8 +31,26 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { AdminError, AdminModal, AdminNotice, Field } from "@/components/admin/ui";
+import {
+  AdminError,
+  AdminModal,
+  AdminNotice,
+  ConfirmDialog,
+  Field,
+} from "@/components/admin/ui";
+import {
+  ImageLightbox,
+  type LightboxItem,
+} from "@/components/admin/ImageLightbox";
 import { patchHyrox, postHyrox, type HyroxApiResult } from "@/components/hyrox/api";
+import {
+  BULK_MAX_IDS,
+  BULK_NOTE_MAX,
+  BULK_NOTE_MIN,
+  type BulkItemResult,
+  type ResultsBulkResponse,
+  type ResultsBulkSummary,
+} from "@/lib/hyrox/bulk-types";
 import { divisionEn } from "@/lib/hyrox-division-en";
 import { formatAgeGroupInput, normalizeAgeGroup } from "@/lib/hyrox-age-group";
 import { formatDate } from "@/lib/utils";
@@ -240,16 +257,20 @@ async function fetchList(
 }
 
 /**
- * canExport 預設 **false**（fail closed）：忘了傳 prop 時寧可少一顆按鈕，
- * 也不要多一顆「按下去必定 403」的。目前唯一呼叫點
- * src/app/admin/review/tabs/hyrox-results.tsx 有明確傳
- * `access.review === "full"`。
+ * canExport／canWrite 預設 **false**（fail closed）：忘了傳 prop 時寧可少一顆
+ * 按鈕／少一批勾選框，也不要多出「按下去必定 403」的 UI。
+ *   · 唯一帶 canExport 的呼叫點 src/app/admin/review/tabs/hyrox-results.tsx 明確傳
+ *     `access.review === "full"`；該頁現在同時傳 `canWrite`（同值）。
+ *   · 舊入口 /admin/hyrox-divisions 不傳 canWrite → 完全不渲染批量 UI
+ *     （勾選框、sticky 操作列、批量彈窗），其餘行為不變。
  */
 export function ResultsReview({
   canExport = false,
+  canWrite = false,
   initialStatus = "pending",
 }: {
   canExport?: boolean;
+  canWrite?: boolean;
   initialStatus?: StatusFilter;
 }) {
   const router = useRouter();
@@ -264,11 +285,33 @@ export function ResultsReview({
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  const [lightbox, setLightbox] = useState<{ url: string; label: string } | null>(null);
+  /** 看圖序列：每列先主圖（完賽證明）、有 split_proof_url 再第二張（項目時間截圖） */
+  const [lightbox, setLightbox] = useState<{
+    items: LightboxItem[];
+    index: number;
+  } | null>(null);
   const [rejectTarget, setRejectTarget] = useState<AdminResultRow | null>(null);
   const [rejectNote, setRejectNote] = useState("");
   const [rejectError, setRejectError] = useState<string | null>(null);
   const [rejectPending, setRejectPending] = useState(false);
+
+  /* ---- 批量審核狀態（2026-12-17；僅 canWrite 且待審分頁有 UI） ---- */
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [bulkMode, setBulkMode] = useState<
+    null | { kind: "approve" } | { kind: "reject" }
+  >(null);
+  const [bulkNote, setBulkNote] = useState("");
+  const [bulkNoteError, setBulkNoteError] = useState<string | null>(null);
+  const [bulkError, setBulkError] = useState<string | null>(null);
+  const [bulkPending, setBulkPending] = useState(false);
+  const [bulkHint, setBulkHint] = useState<string | null>(null);
+  const [bulkOutcome, setBulkOutcome] = useState<null | {
+    action: "approve" | "reject";
+    results: BulkItemResult[];
+    summary: ResultsBulkSummary;
+    labels: Record<string, string>;
+  }>(null);
+  const selectAllRef = useRef<HTMLInputElement>(null);
 
   /* 刪除（2026-12-01）：後台要能清掉誤提交的成績，不再只能靠 SQL。
      deleteUnavailable 一旦為 true（端點未部署）→ 所有刪除按鈕停用，
@@ -439,6 +482,7 @@ export function ResultsReview({
     const updatedStatus = res.status ?? editDraft.status;
     if (updatedStatus !== status) {
       setRows((prev) => prev.filter((r) => r.id !== editTarget.id));
+      dropFromSelection(editTarget.id);
     } else {
       setRows((prev) =>
         prev.map((r) =>
@@ -729,7 +773,19 @@ export function ResultsReview({
     const res = await fetchList(s);
     if (seq !== seqRef.current) return;
     if (res.ok) {
-      setRows(res.results ?? []);
+      const fresh = res.results ?? [];
+      setRows(fresh);
+      // 批量審核：刷新後只保留仍在待審清單的已選 id
+      setSelected((prev) => {
+        if (prev.size === 0) return prev;
+        const next = new Set<string>();
+        for (const id of prev) {
+          if (fresh.some((r) => r.id === id && r.status === "pending")) {
+            next.add(id);
+          }
+        }
+        return next;
+      });
     } else {
       setRows([]);
       setError(res.error);
@@ -744,12 +800,23 @@ export function ResultsReview({
     void run();
   }, [status, fetchRows]);
 
+
   // 超過 3 秒給文字說明，而不是只有轉圈
   useEffect(() => {
     if (!loading) return;
     const t = setTimeout(() => setSlow(true), 3000);
     return () => clearTimeout(t);
   }, [loading]);
+
+  /** 某列被單筆動作移出／改狀態後，從批量選取剔除（避免操作列計數含已處理列） */
+  function dropFromSelection(id: string) {
+    setSelected((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+  }
 
   async function approve(row: AdminResultRow) {
     setBusyId(row.id);
@@ -766,6 +833,7 @@ export function ResultsReview({
     // §5-11 凍結文案
     setNotice("已確認。");
     setRows((prev) => prev.filter((r) => r.id !== row.id));
+    dropFromSelection(row.id);
     router.refresh();
   }
 
@@ -791,6 +859,7 @@ export function ResultsReview({
     // §5-11 凍結文案
     setNotice("已拒絕。");
     setRows((prev) => prev.filter((r) => r.id !== rejectTarget.id));
+    dropFromSelection(rejectTarget.id);
     setRejectTarget(null);
     setRejectNote("");
     router.refresh();
@@ -837,6 +906,7 @@ export function ResultsReview({
       }
       // 成功：先把卡片移掉（不必重抓整份名單，其他列的簽名網址無需重簽）
       setRows((prev) => prev.filter((r) => r.id !== target.id));
+      dropFromSelection(target.id);
       setDeleteTarget(null);
       setNotice("已刪除。");
       router.refresh();
@@ -848,6 +918,206 @@ export function ResultsReview({
   }
 
   const shownError = actionError ?? error;
+
+  /* =============================================================
+   * 批量審核（2026-12-17）：勾選、sticky 操作列、批量核可／拒絕、逐筆結果
+   * ============================================================= */
+
+  /** 可選取集合：只在「待審核」分頁，且列本身仍是 pending（其他分頁永不渲染勾選框） */
+  const selectableRows =
+    status === "pending" ? rows.filter((r) => r.status === "pending") : [];
+  const selectedRows = selectableRows.filter((r) => selected.has(r.id));
+  const allSelected =
+    selectableRows.length > 0 &&
+    selectableRows.every((r) => selected.has(r.id));
+  const someSelected = selectableRows.some((r) => selected.has(r.id));
+
+  // 全選框的 indeterminate（部分選取）
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = someSelected && !allSelected;
+    }
+  }, [someSelected, allSelected]);
+
+  // 批量核可摘要（全部由已載入的已選列計算；「相近」以完整 rows 的相鄰列判定）
+  const raceNames: string[] = [];
+  const divisionCounts = new Map<string, number>();
+  let nearCount = 0;
+  let testCount = 0;
+  for (const row of selectedRows) {
+    if (!raceNames.includes(row.race_name)) raceNames.push(row.race_name);
+    const divLabel = row.division_label || row.division_code;
+    divisionCounts.set(divLabel, (divisionCounts.get(divLabel) ?? 0) + 1);
+    const idx = rows.findIndex((r) => r.id === row.id);
+    if (idx > 0 && isNear(rows[idx - 1], rows[idx])) nearCount += 1;
+    if (row.is_test) testCount += 1;
+  }
+  const raceText =
+    raceNames.length <= 3
+      ? raceNames.join("、")
+      : `${raceNames.slice(0, 3).join("、")} 等 ${raceNames.length} 場`;
+  const divisionEntries = Array.from(divisionCounts.entries());
+  const divisionText =
+    divisionEntries.length <= 4
+      ? divisionEntries.map(([label, count]) => `${label} ${count}`).join("、")
+      : `${divisionEntries
+          .slice(0, 4)
+          .map(([label, count]) => `${label} ${count}`)
+          .join("、")} 等`;
+
+  function toggleSelect(id: string) {
+    if (selected.has(id)) {
+      const next = new Set(selected);
+      next.delete(id);
+      setSelected(next);
+      setBulkHint(null);
+      return;
+    }
+    if (selected.size >= BULK_MAX_IDS) {
+      setBulkHint("一次最多審核 50 筆，請分批處理。");
+      return;
+    }
+    const next = new Set(selected);
+    next.add(id);
+    setSelected(next);
+    setBulkHint(null);
+  }
+
+  function toggleAll() {
+    if (allSelected) {
+      const next = new Set(selected);
+      for (const r of selectableRows) next.delete(r.id);
+      setSelected(next);
+      setBulkHint(null);
+      return;
+    }
+    setSelected(
+      new Set(selectableRows.slice(0, BULK_MAX_IDS).map((r) => r.id))
+    );
+    setBulkHint(
+      selectableRows.length > BULK_MAX_IDS
+        ? "全選已達單次上限 50 筆，其餘請分批處理。"
+        : null
+    );
+  }
+
+  function openBulkMode(kind: "approve" | "reject") {
+    setBulkMode({ kind });
+    setBulkNote("");
+    setBulkNoteError(null);
+    setBulkError(null);
+  }
+
+  /** 切狀態分頁：清空選取、上限提示與批量彈窗（已確認／已拒絕分頁沒有批量 UI） */
+  function resetBulkSelection() {
+    setSelected(new Set());
+    setBulkHint(null);
+    setBulkMode(null);
+    setBulkNote("");
+    setBulkNoteError(null);
+    setBulkError(null);
+  }
+
+  function closeBulkModal() {
+    if (bulkPending) return;
+    resetBulkSelection();
+  }
+
+  /**
+   * 看圖序列：每列先主圖（完賽證明），有 split_proof_url 再第二張（項目時間截圖）；
+   * 同列兩張 label 不同，可與 ProofThumb 傳來的 {url,label} 對回正確 index。
+   */
+  function buildLightboxItems(list: AdminResultRow[]): LightboxItem[] {
+    const items: LightboxItem[] = [];
+    for (const row of list) {
+      const name = row.display_name ?? "會員";
+      if (row.proof_url) {
+        items.push({
+          url: row.proof_url,
+          label: `${name} 的完賽證明`,
+          alt: `${name}的完賽證明截圖`,
+        });
+      }
+      if (row.split_proof_url) {
+        items.push({
+          url: row.split_proof_url,
+          label: `${name} 的項目時間截圖`,
+          alt: `${name}的項目時間截圖`,
+        });
+      }
+    }
+    return items;
+  }
+
+  function openLightbox(v: { url: string; label: string }) {
+    const items = buildLightboxItems(rows);
+    const i = items.findIndex(
+      (it) => it.url === v.url && it.label === v.label
+    );
+    setLightbox({ items, index: i >= 0 ? i : 0 });
+  }
+
+  async function submitBulk(action: "approve" | "reject") {
+    if (bulkPending || selected.size === 0) return;
+    const trimmedNote = bulkNote.trim();
+    if (action === "reject") {
+      const chars = Array.from(trimmedNote).length;
+      if (chars < BULK_NOTE_MIN || chars > BULK_NOTE_MAX) {
+        setBulkNoteError("請填寫拒絕原因（2–500 字），會員會看到這段文字。");
+        return;
+      }
+    }
+    setBulkPending(true);
+    setBulkError(null);
+    setBulkNoteError(null);
+
+    // 依畫面順序送出去重後的 id
+    const orderedIds = selectableRows
+      .filter((r) => selected.has(r.id))
+      .map((r) => r.id);
+    const res = await postHyrox<ResultsBulkResponse>(
+      "/api/admin/hyrox/results/review/bulk",
+      action === "approve"
+        ? { ids: orderedIds, action }
+        : { ids: orderedIds, action, admin_note: trimmedNote }
+    );
+
+    if (!res.ok) {
+      // 請求層失敗：留在原彈窗可直接重試；選取、rows 不變
+      setBulkPending(false);
+      setBulkError(res.error);
+      return;
+    }
+
+    // 先快照名稱（列即將被移除／刷新）
+    const labels: Record<string, string> = {};
+    for (const row of selectableRows) {
+      labels[row.id] = row.team_name || row.display_name || "會員";
+    }
+    const results = res.results ?? [];
+    const summary = res.summary;
+    // 成功與「已處理，略過」一律移出待審清單；失敗列留在原位
+    const resolvedIds = new Set(
+      results
+        .filter((r) => r.ok || r.code === "ALREADY_REVIEWED")
+        .map((r) => r.id)
+    );
+    const failedIds = new Set(
+      results
+        .filter((r) => !r.ok && r.code !== "ALREADY_REVIEWED")
+        .map((r) => r.id)
+    );
+
+    setBulkPending(false);
+    setBulkMode(null);
+    setBulkNote("");
+    setRows((prev) => prev.filter((r) => !resolvedIds.has(r.id)));
+    setSelected(new Set(orderedIds.filter((id) => failedIds.has(id))));
+    setBulkOutcome({ action, results, summary, labels });
+
+    void fetchRows(status);
+    if (summary.succeeded > 0) router.refresh();
+  }
 
   return (
     <div className="min-w-0 space-y-4">
@@ -876,7 +1146,11 @@ export function ResultsReview({
                 key={tab.key}
                 type="button"
                 aria-pressed={active}
-                onClick={() => setStatus(tab.key)}
+                onClick={() => {
+                  if (tab.key === status) return;
+                  setStatus(tab.key);
+                  resetBulkSelection();
+                }}
                 className={`min-h-11 px-4 py-2 text-sm transition ${
                   active
                     ? "slab bg-vital font-bold text-white"
@@ -969,6 +1243,10 @@ export function ResultsReview({
         <ul className="space-y-3">
           {rows.map((row, i) => {
             const near = i > 0 && isNear(rows[i - 1], row);
+            /* 批量審核：只在待審分頁、可寫權限、列本身 pending 時才渲染勾選框 */
+            const selectable =
+              canWrite && status === "pending" && row.status === "pending";
+            const rowWho = row.team_name || row.display_name || "會員";
             const stationCount = countFilledStations(row.station_splits);
             const stationEditing = stationOpenId === row.id;
             const runCount = countFilledRuns(row.run_splits);
@@ -982,13 +1260,26 @@ export function ResultsReview({
             return (
               <li key={row.id} className="card-dark min-h-[72px] p-4">
                 <div className="flex flex-col gap-4 md:flex-row">
+                  {selectable && (
+                    <label className="flex shrink-0 items-center gap-2 md:pt-1">
+                      <input
+                        type="checkbox"
+                        checked={selected.has(row.id)}
+                        onChange={() => toggleSelect(row.id)}
+                        disabled={bulkPending}
+                        aria-label={`選取 ${rowWho} 的完賽成績`}
+                        className="h-4 w-4 accent-[var(--color-vital)]"
+                      />
+                      <span className="sr-only">選取 {rowWho}</span>
+                    </label>
+                  )}
                   {/* 證明截圖（signed URL，1 小時） */}
                   <ProofThumb
                     url={row.proof_url}
                     label={`${row.display_name ?? "會員"} 的完賽證明`}
                     alt={`${row.display_name ?? "會員"}的完賽證明截圖`}
                     ariaLabel="查看完賽證明截圖大圖"
-                    onOpen={setLightbox}
+                    onOpen={openLightbox}
                   />
 
                   {/* 第二張圖：項目時間證明（有才顯示，不放假圖） */}
@@ -999,7 +1290,7 @@ export function ResultsReview({
                       alt={`${row.display_name ?? "會員"}的項目時間截圖`}
                       ariaLabel="查看項目時間截圖大圖"
                       caption="項目時間截圖"
-                      onOpen={setLightbox}
+                      onOpen={openLightbox}
                     />
                   )}
 
@@ -1542,6 +1833,58 @@ export function ResultsReview({
         </ul>
       )}
 
+      {/* 批量審核 sticky 操作列（僅 canWrite、待審分頁且有可選列時渲染） */}
+      {canWrite && !loading && !error && selectableRows.length > 0 && (
+        <div
+          role="region"
+          aria-label="批量審核操作列"
+          className="sticky bottom-0 z-20 border border-[var(--line-fine)] bg-ink-soft/95 px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] backdrop-blur sm:rounded-xl"
+        >
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <label className="flex min-h-11 items-center gap-2 text-xs text-white/75">
+                <input
+                  ref={selectAllRef}
+                  type="checkbox"
+                  checked={allSelected}
+                  onChange={toggleAll}
+                  disabled={bulkPending}
+                  aria-label={`全選本頁待審（共 ${selectableRows.length} 筆）`}
+                  className="h-4 w-4 accent-[var(--color-vital)]"
+                />
+                全選（{selectableRows.length}）
+              </label>
+              <span className="text-xs text-white/70">
+                已選 <strong className="text-white">{selected.size}</strong> 筆
+              </span>
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <button
+                type="button"
+                onClick={() => openBulkMode("approve")}
+                disabled={selected.size === 0 || bulkPending}
+                className="btn-base btn-cobalt min-h-11 w-full px-4 text-sm sm:w-auto"
+              >
+                <Check size={15} /> 批量核可（{selected.size}）
+              </button>
+              <button
+                type="button"
+                onClick={() => openBulkMode("reject")}
+                disabled={selected.size === 0 || bulkPending}
+                className="btn-base btn-ghost min-h-11 w-full px-4 text-sm text-red-300 sm:w-auto"
+              >
+                <X size={15} /> 批量拒絕（{selected.size}）
+              </button>
+            </div>
+          </div>
+          {bulkHint && (
+            <p role="status" className="mt-1.5 text-[11px] text-amber-300">
+              {bulkHint}
+            </p>
+          )}
+        </div>
+      )}
+
       {/* 編輯基本資料（任何狀態都可修正，包含已確認上榜的錯漏資料） */}
       {editTarget && editDraft && (
         <AdminModal
@@ -1813,35 +2156,122 @@ export function ResultsReview({
         </AdminModal>
       )}
 
-      {/* 大圖：沿用後台既有 Modal（Esc 關閉、焦點鎖在面板內） */}
+      {/* 大圖：共用 ImageLightbox（序列＝各列主圖＋有 split 圖時緊接其後；←／→ 循環） */}
       {lightbox && (
-        <AdminModal
-          title={lightbox.label}
+        <ImageLightbox
+          items={lightbox.items}
+          index={lightbox.index}
+          onIndexChange={(next) =>
+            setLightbox((prev) => (prev ? { ...prev, index: next } : prev))
+          }
           onClose={() => setLightbox(null)}
-          width="max-w-3xl"
+        />
+      )}
+
+      {/* 批量核可：二次確認＋摘要（賽事／類別分佈／相近／測試帳號／無積分＋60 秒更新提醒） */}
+      {canWrite && bulkMode?.kind === "approve" && (
+        <ConfirmDialog
+          title={`核可 ${selected.size} 筆完賽成績？`}
+          description={
+            <div className="space-y-2">
+              <p>
+                將核可 <strong>{selected.size}</strong>{" "}
+                筆完賽成績，核可後即時上榜（公開完賽排行榜 60 秒內更新）。
+              </p>
+              <p>賽事：{raceText}</p>
+              <p>類別分佈：{divisionText}</p>
+              {nearCount > 0 && (
+                <p>
+                  當中有 {nearCount}{" "}
+                  筆與上一列完賽時間相近（同類別同日 ±5 秒），請確認不是重複提交。
+                </p>
+              )}
+              {testCount > 0 && (
+                <p>當中有 {testCount} 筆為測試帳號（核可後不列公開榜）。</p>
+              )}
+              <p className="text-xs text-white/55">
+                完賽成績核可不發放積分；操作送出後不可在頁面一鍵復原。若別的管理員已先審過，該筆會標示「已處理，略過」。
+              </p>
+            </div>
+          }
+          confirmLabel={`核可 ${selected.size} 筆`}
+          tone="danger"
+          pending={bulkPending}
+          error={bulkError}
+          onCancel={closeBulkModal}
+          onConfirm={() => void submitBulk("approve")}
+        />
+      )}
+
+      {/* 批量拒絕：同一個原因寫入這 N 筆（會員可見，必填 2–500 字） */}
+      {canWrite && bulkMode?.kind === "reject" && (
+        <AdminModal
+          title={`拒絕這 ${selected.size} 筆完賽成績`}
+          description={`同一個原因會寫入這 ${selected.size} 筆的拒絕原因，會員都會看到。`}
+          onClose={closeBulkModal}
+          dismissible={!bulkPending}
           footer={
             <>
-              <a
-                href={lightbox.url}
-                target="_blank"
-                rel="noopener noreferrer"
+              <button
+                type="button"
+                onClick={closeBulkModal}
+                disabled={bulkPending}
                 className="btn-base btn-ghost"
               >
-                <ExternalLink size={15} /> 另開原圖
-              </a>
-              <button type="button" onClick={() => setLightbox(null)} className="btn-base btn-cobalt">
-                關閉
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => void submitBulk("reject")}
+                disabled={bulkPending}
+                className="btn-base btn-vital"
+              >
+                {bulkPending ? (
+                  <>
+                    <Loader2 size={16} className="animate-spin" /> 處理中…
+                  </>
+                ) : (
+                  `確定拒絕 ${selected.size} 筆`
+                )}
               </button>
             </>
           }
         >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={lightbox.url}
-            alt="完賽證明大圖"
-            className="max-h-[70vh] w-full bg-white object-contain"
-          />
+          <div className="space-y-3">
+            {bulkError && <AdminError message={bulkError} />}
+            {bulkNoteError && <AdminError message={bulkNoteError} />}
+            <label className="label" htmlFor="bulk-result-reject-note">
+              拒絕原因（會員可見，必填 2–500 字）
+            </label>
+            <textarea
+              id="bulk-result-reject-note"
+              className="field min-h-24"
+              maxLength={BULK_NOTE_MAX}
+              rows={3}
+              value={bulkNote}
+              onChange={(e) => {
+                setBulkNote(e.target.value);
+                if (
+                  Array.from(e.target.value.trim()).length >= BULK_NOTE_MIN
+                ) {
+                  setBulkNoteError(null);
+                }
+              }}
+              placeholder="例：截圖看不到完賽時間，請補一張含時間的畫面。"
+            />
+            <p className="text-xs text-white/50">
+              {Array.from(bulkNote.trim()).length} / 500
+            </p>
+          </div>
         </AdminModal>
+      )}
+
+      {/* 批量逐筆結果（全部成功／部分完成／沒有項目被更新） */}
+      {bulkOutcome && (
+        <ResultsBulkOutcomeModal
+          outcome={bulkOutcome}
+          onClose={() => setBulkOutcome(null)}
+        />
       )}
 
       {/* 拒絕原因（§5-11 凍結文案欄位名） */}
@@ -1934,5 +2364,89 @@ export function ResultsReview({
         </AdminModal>
       )}
     </div>
+  );
+}
+
+/** 批量審核逐筆結果彈窗：全部成功／部分完成／沒有項目被更新三分支（成績版） */
+function ResultsBulkOutcomeModal({
+  outcome,
+  onClose,
+}: {
+  outcome: {
+    action: "approve" | "reject";
+    results: BulkItemResult[];
+    summary: ResultsBulkSummary;
+    labels: Record<string, string>;
+  };
+  onClose: () => void;
+}) {
+  const { action, results, summary, labels } = outcome;
+  const { total, succeeded, already_reviewed, failed } = summary;
+  const allOk = succeeded === total;
+  const partial = succeeded > 0 && succeeded < total;
+  const title = allOk
+    ? action === "approve"
+      ? "批量核可完成"
+      : "批量拒絕完成"
+    : partial
+      ? "批量審核結果：部分完成"
+      : "批量審核結果：沒有項目被更新";
+  const failedItems = results.filter((r) => !r.ok);
+  const summaryText = `共 ${total} 筆：成功 ${succeeded} 筆、已處理略過 ${already_reviewed} 筆、失敗 ${failed} 筆。`;
+  const statusLabel = (s: string) =>
+    s === "approved" ? "已確認" : s === "rejected" ? "已拒絕" : "待審核";
+
+  return (
+    <AdminModal
+      title={title}
+      onClose={onClose}
+      footer={
+        <button
+          type="button"
+          onClick={onClose}
+          className="btn-base btn-cobalt"
+        >
+          完成
+        </button>
+      }
+    >
+      <div className="space-y-3">
+        {allOk ? (
+          <AdminNotice
+            message={`已${action === "approve" ? "核可" : "拒絕"}共 ${total} 筆。`}
+          />
+        ) : partial ? (
+          <AdminNotice message={summaryText} />
+        ) : (
+          <AdminError message={summaryText} />
+        )}
+        {!allOk && failedItems.length > 0 && (
+          <ul className="space-y-1.5">
+            {failedItems.map((r) => (
+              <li
+                key={r.id}
+                className="break-words text-xs leading-relaxed text-white/75"
+              >
+                <span className="font-semibold text-white/90">
+                  {labels[r.id] ?? `${r.id.slice(0, 8)}…`}
+                </span>
+                ：
+                <span
+                  className={
+                    r.code === "ALREADY_REVIEWED"
+                      ? "text-amber-300"
+                      : "text-red-300"
+                  }
+                >
+                  {r.code === "ALREADY_REVIEWED" ? "已處理，略過" : "失敗"}
+                </span>{" "}
+                — {r.message}
+                {r.status ? `（目前狀態：${statusLabel(r.status)}）` : ""}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </AdminModal>
   );
 }

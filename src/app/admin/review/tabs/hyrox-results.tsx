@@ -22,6 +22,8 @@ export default async function HyroxResultsTab() {
    */
   const access = await getAdminAccess();
   const canExport = access.review === "full";
+  // 批量審核（2026-12-17）：與 canExport 同值（review === "full"，fail closed）。
+  const canWrite = access.review === "full";
 
   if (!isSupabaseConfigured) {
     return (
@@ -42,7 +44,7 @@ export default async function HyroxResultsTab() {
         核對完賽截圖與成績；核可後即時上榜（完賽排行榜 60 秒內更新）。
         拒絕要填原因，會員會看到。
       </p>
-      <ResultsReview canExport={canExport} />
+      <ResultsReview canExport={canExport} canWrite={canWrite} />
     </div>
   );
 }

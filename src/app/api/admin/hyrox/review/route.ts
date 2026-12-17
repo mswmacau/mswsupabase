@@ -12,6 +12,9 @@
  *   · RPC 的 code 原樣回傳：ALREADY_REVIEWED → 409、NOT_FOUND → 404、
  *     INVALID_DECISION / INVALID_ARGUMENT → 400、NOT_ADMIN → 403
  *
+ * 審核核心（讀取→RPC→稽核）已抽到 src/lib/hyrox/review-payment.ts，與批量端點共用；
+ * 本檔只保留守衛、請求層驗證、revalidate 與 HTTP 回應（對外契約零變化）。
+ *
  * 【為什麼不自己 update】
  *   review_event_payment 在**同一個交易**內改狀態並經 award_paid_event_bonus
  *   → credit_points 發分（migration-paid-events-1.sql E/F 段）。自己 update 會
@@ -21,7 +24,6 @@
  */
 
 import { revalidatePath, revalidateTag } from "next/cache"; import { authorizeModule } from "@/lib/admin-guard";
-import { writeAuditLog } from "@/lib/audit";
 import { HYROX_EVENTS_TAG } from "@/lib/queries";
 import {
   isUuid,
@@ -29,48 +31,12 @@ import {
   jsonDbError,
   jsonInternal,
   jsonMethodNotAllowed,
-  jsonNotFound,
   jsonOk,
   jsonValidation,
   readJson,
 } from "@/lib/api";
-import {
-  HYROX_SERIES,
-  hyroxErr,
-  type HyroxErrorCode,
-} from "@/app/api/hyrox/_shared/contract";
-import type { PaymentStatus } from "@/lib/types";
-
-type RpcResult = {
-  ok?: boolean;
-  code?: string;
-  payment_status?: PaymentStatus;
-  award?: Record<string, unknown>;
-};
-
-/**
- * RPC code → HTTP 狀態與文案（code 原樣回傳，契約要求）。
- * 註：RPC 對「不是 pending_review」的列回 ALREADY_REVIEWED（附 payment_status），
- * 這是正常的情境（例如另一位管理員已審完），所以 409 而不是 500。
- */
-const RPC_OUTCOME: Record<
-  string,
-  { code: HyroxErrorCode; status: number; message: string }
-> = {
-  NOT_FOUND: { code: "NOT_FOUND", status: 404, message: "找不到這筆報名。" },
-  ALREADY_REVIEWED: {
-    code: "ALREADY_REVIEWED",
-    status: 409,
-    message: "這筆報名已經審核過，請重新整理後再試。",
-  },
-  INVALID_DECISION: {
-    code: "INVALID_DECISION",
-    status: 400,
-    message: "審核結果只能是通過或退回。",
-  },
-  INVALID_ARGUMENT: { code: "VALIDATION", status: 400, message: "資料格式錯誤。" },
-  NOT_ADMIN: { code: "FORBIDDEN", status: 403, message: "權限不足。" },
-};
+import { hyroxErr } from "@/app/api/hyrox/_shared/contract";
+import { PAYMENT_RPC_OUTCOME, reviewHyroxPaymentOne } from "@/lib/hyrox/review-payment";
 
 /** note 的長度上限（與 DB check 的 admin_note ≤ 500 對齊） */
 const NOTE_MAX = 500;
@@ -108,84 +74,26 @@ export async function POST(request: Request) {
       note = trimmed === "" ? null : trimmed;
     }
 
-    // 先把這支端點限制在 HYROX 模組內：確認報名屬於 series='hyrox' 的場次
-    const { data: reg, error: readErr } = await supabase
-      .from("event_registrations")
-      .select("id, payment_status, event:events(id, series)")
-      .eq("id", registrationId)
-      .maybeSingle();
-
-    if (readErr) return jsonInternal("POST /api/admin/hyrox/review read", readErr);
-    if (!reg) return jsonNotFound("找不到這筆報名。");
-
-    const relatedEvent = (
-      reg as unknown as { event: { id: string; series: string | null } | null }
-    ).event;
-    if (!relatedEvent || relatedEvent.series !== HYROX_SERIES) {
-      return jsonNotFound("找不到這筆報名。");
-    }
-
-    // 走 RPC：狀態機 + 同交易發分（不自己 update）
-    const { data, error } = await supabase.rpc("review_event_payment", {
-      p_registration_id: registrationId,
-      p_decision: decision,
-      p_note: note,
-    });
-
-    if (error) return jsonDbError("POST /api/admin/hyrox/review rpc", error);
-
-    const row = (data ?? {}) as RpcResult;
-
-    if (row.ok !== true) {
-      const code = row.code ?? "INTERNAL";
-      const outcome = RPC_OUTCOME[code];
-      if (!outcome) {
-        return jsonInternal("POST /api/admin/hyrox/review unexpected", { code, row });
-      }
-      return hyroxErr(outcome.code, outcome.status, outcome.message, {
-        payload: "payment_status" in row ? { payment_status: row.payment_status } : undefined,
-      });
-    }
-
-    // 稽核日誌（best-effort，失敗不影響已完成的審核；見 src/lib/audit.ts 的取捨）
-    // 摘要顯示會員與場次名稱，不寫 UUID（站主看不懂 UUID）。
-    // 查名稱失敗時退回 UUID，不影響審核結果。
-    let auditLabel = registrationId;
-    try {
-      const { data: info } = await supabase
-        .from("event_registrations")
-        .select(
-          "profile:profiles!event_registrations_user_id_fkey(display_name,full_name)," +
-            "event:events(title,event_date)"
-        )
-        .eq("id", registrationId)
-        .maybeSingle();
-      const detail = info as unknown as {
-        profile?: { display_name?: string | null; full_name?: string | null } | null;
-        event?: { title?: string | null; event_date?: string | null } | null;
-      } | null;
-      const memberName = (
-        detail?.profile?.full_name ||
-        detail?.profile?.display_name ||
-        ""
-      ).trim();
-      const eventTitle = (detail?.event?.title ?? "").trim();
-      if (memberName || eventTitle) {
-        auditLabel = `${memberName || "未知會員"}${eventTitle ? `（${eventTitle}）` : ""}`;
-      }
-    } catch {
-      /* 退回 UUID */
-    }
-
-    await writeAuditLog(
+    // series 檢查＋RPC＋稽核（單筆模式：audit 摘要不加「批次」前綴）
+    const res = await reviewHyroxPaymentOne(
       supabase,
       actorId,
-      "hyrox",
-      decision,
-      decision === "confirmed"
-        ? `HYROX 報名付款審核通過：${auditLabel}`
-        : `HYROX 報名付款審核退回：${auditLabel}`
+      { registrationId, decision, note },
+      { batch: false }
     );
+
+    if (!res.ok) {
+      if (res.code === "INTERNAL") {
+        return jsonInternal("POST /api/admin/hyrox/review", res.cause);
+      }
+      const outcome = PAYMENT_RPC_OUTCOME[res.code];
+      if (!outcome) {
+        return jsonInternal("POST /api/admin/hyrox/review unexpected", { code: res.code });
+      }
+      return hyroxErr(outcome.code, outcome.status, outcome.message, {
+        payload: res.status ? { payment_status: res.status } : undefined,
+      });
+    }
 
     // 前台狀態與後台名單／統計都會變
     revalidatePath("/hyrox");
@@ -194,9 +102,9 @@ export async function POST(request: Request) {
     revalidateTag(HYROX_EVENTS_TAG, { expire: 60 });
 
     return jsonOk({
-      registration: { id: registrationId, payment_status: row.payment_status ?? decision },
+      registration: { id: res.id, payment_status: res.status },
       // RPC 內部的發分結果（skipped / points / reason），給後台顯示「已發 30 分」
-      award: row.award ?? null,
+      award: res.award,
     });
   } catch (err) {
     return jsonDbError("POST /api/admin/hyrox/review", err);
