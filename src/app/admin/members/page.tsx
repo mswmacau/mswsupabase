@@ -34,7 +34,7 @@ export default async function AdminMembersPage({
      ① 先 canView（none → 拒訪卡，連名單都不查）
      ② 再 isReadOnly（read → 頂部提示 + 所有寫入入口不渲染）
      順序不可顛倒：members 目前矩陣裡只會是 full/read，但若日後改成 none，
-     少了①就會把會員名單（姓名／電話／身份證後四位）以「唯讀」形式露出來。 */
+     少了①就會把會員名單（姓名／電話）以「唯讀」形式露出來。 */
   const access = await getAdminAccess();
   if (!canView(access, "members")) {
     return <AdminDeniedCard moduleLabel={MODULE_LABELS.members} />;

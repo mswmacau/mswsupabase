@@ -6,7 +6,8 @@ import { BRAND } from "@/lib/config";
  *
  * 三個現實用途，寫作時同時滿足：
  *  1. 交給 Google OAuth 同意畫面當「隱私政策連結」（需為實質內容，非模板）
- *  2. 網站即將收集「身份證後四位」（活動保險用），依澳門《個人資料保護法》第 8/2005 號法律告知
+ *  2. 網站收集會員選填的 Instagram 帳號（原「身份證後四位」已於 2026-12-17 停收並從系統刪除），
+ *     依澳門《個人資料保護法》第 8/2005 號法律告知
  *  3. 現有功能已在收集跑步截圖、轉帳截圖、積分紀錄、瀏覽統計
  *
  * 紀律：
@@ -19,14 +20,14 @@ import { BRAND } from "@/lib/config";
 export const metadata: Metadata = {
   title: "私隱政策",
   description:
-    "MSW 街健館如何收集、使用及保存你的個人資料，包括活動保險登記所需的身份證後四位。",
+    "MSW 街健館如何收集、使用及保存你的個人資料，包括帳戶資料、活動報名、付款紀錄與你的權利。",
 };
 
 /** 收集的資料分組（第 1 節） */
 const DATA_GROUPS: { label: string; items: string }[] = [
   {
     label: "註冊帳戶時",
-    items: "電郵地址、姓名、性別、電話、身份證後四位。",
+    items: "電郵地址、姓名、性別、電話、Instagram 帳號（選填）。",
   },
   {
     label: "活動報名時",
@@ -44,7 +45,7 @@ const DATA_GROUPS: { label: string; items: string }[] = [
 
 /** 逐項用途對應（第 2 節） */
 const PURPOSES: { data: string; purpose: string }[] = [
-  { data: "身份證後四位", purpose: "僅用於活動報名及保險登記，不作其他用途。" },
+  { data: "Instagram 帳號（選填）", purpose: "會員聯絡用途（例如活動安排及報名事宜）；不填也不影響使用網站功能。" },
   { data: "電話", purpose: "活動改期、天氣取消等緊急通知。" },
   { data: "跑步紀錄截圖", purpose: "核實你提交的跑步紀錄。" },
   { data: "轉帳／付款截圖", purpose: "核實活動報名費用的收款。" },
@@ -63,8 +64,8 @@ const RETENTION: { label: string; period: string }[] = [
     period: "帳號存續期間保存；你要求刪除帳號時一併刪除。",
   },
   {
-    label: "活動保險相關資料（包括身份證後四位）",
-    period: "活動結束後 2 年刪除。",
+    label: "身份證後四位（已停收）",
+    period: "已於 2026-12-17 停止收集，並從會員帳戶資料中刪除，不再保存。",
   },
   {
     label: "跑步與轉帳截圖",
@@ -202,7 +203,7 @@ export default function PrivacyPage() {
             <Points
               items={[
                 "會員：登入後只看到自己的資料、積分與紀錄，看不到其他會員的。",
-                "管理員：因營運需要（審核跑步紀錄、對帳、安排活動、處理保險登記）可以查看相關資料。",
+                "管理員：因營運需要（審核跑步紀錄、對帳、安排活動、回覆會員查詢）可以查看相關資料。",
                 "第三方：我們不會出售你的個人資料，也不會提供給第三方作行銷用途。除了下一節列出的服務供應商，以及法律要求的情況，我們不會把資料交給其他人。",
               ]}
             />
@@ -250,7 +251,7 @@ export default function PrivacyPage() {
 
           {/* ===== 結尾：更新日期 + 管轄法律 ===== */}
           <section className="card-dark min-w-0 p-6 sm:p-8">
-            <p className="text-[11px] text-white/40">最後更新：2026-11-12</p>
+            <p className="text-[11px] text-white/40">最後更新：2026-12-17</p>
             <p className="mt-2 break-words text-sm leading-relaxed text-[var(--text-muted)]">
               本政策受澳門特別行政區法律管轄。
             </p>

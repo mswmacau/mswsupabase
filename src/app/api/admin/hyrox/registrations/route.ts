@@ -4,7 +4,7 @@
  * 回傳：{ ok:true,
  *   event:{id,title,registration_config},       // 場次目前最新題目／方案清單
  *   registrations:[{
- *     registration_id, display_name, full_name, gender, phone, id_last4, instagram,
+ *     registration_id, display_name, full_name, gender, phone, instagram,
  *     group_pref, weekly_freq, longest_run,
  *     selected_tier_id, selected_tier_label, custom_answers,
  *     payment_status, payment_amount_cents, admin_note, created_at, proof_url }],
@@ -21,7 +21,7 @@
  * 安全：
  *   · 全部經 authorizeModule('events', { write:false })：未設定 400 / 未登入 401 / 非管理員 403。
  *   · event_id 先驗 uuid，不讓 Postgres 22P02 變 500。
- *   · 個資（姓名／電話／證件後四位）只在這裡回給已授權管理員；server log 不印。
+ *   · 個資（姓名／電話／Instagram）只在這裡回給已授權管理員；server log 不印。
  *
  * 降級：selected_tier_id / selected_tier_label / custom_answers（migration-20261208）、
  * attended_at（migration-event-attendance）、profiles.instagram
@@ -69,7 +69,6 @@ type RawRow = {
     full_name: string | null;
     gender: HyroxAdminRegistrationRow["gender"];
     phone: string | null;
-    id_last4: string | null;
     /** 2026-12-17 起改收 Instagram（選填）；migration 未貼時 undefined */
     instagram?: string | null;
   } | null;
@@ -102,7 +101,7 @@ type TierSummaryRow = {
 };
 
 /** profiles 嵌入欄位：舊欄位（一定存在）＋ instagram（migration-20261217 後才有） */
-const PROFILE_COLUMNS = "display_name,full_name,gender,phone,id_last4";
+const PROFILE_COLUMNS = "display_name,full_name,gender,phone";
 const PROFILE_COLUMNS_WITH_INSTAGRAM = `${PROFILE_COLUMNS},instagram`;
 
 /** 名單查詢的基礎欄位；withInstagram=false 係未跑 migration 的舊口徑 */
@@ -307,7 +306,6 @@ export async function GET(request: Request) {
       full_name: r.profile?.full_name ?? null,
       gender: r.profile?.gender ?? null,
       phone: r.profile?.phone ?? null,
-      id_last4: r.profile?.id_last4 ?? null,
       instagram: r.profile?.instagram ?? null,
       group_pref: r.group_pref,
       weekly_freq: r.weekly_freq,

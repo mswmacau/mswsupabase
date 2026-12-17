@@ -13,16 +13,21 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { normalizePhoneIntl } from "@/lib/profile-fields";
+import { INSTAGRAM_RE, normalizePhoneIntl } from "@/lib/profile-fields";
+
+const IG_MSG =
+  "Instagram 帳號只能包含英文字母、數字、底線與點，最多 30 字。";
 
 export function ProfileForm({
   email,
   displayName,
   phone,
+  instagram,
 }: {
   email: string;
   displayName: string;
   phone: string;
+  instagram: string;
 }) {
   const router = useRouter();
   const [name, setName] = useState(displayName);
@@ -31,6 +36,12 @@ export function ProfileForm({
   const [profileErr, setProfileErr] = useState<string | null>(null);
   const [profileFields, setProfileFields] = useState<Record<string, string>>({});
   const [savingProfile, setSavingProfile] = useState(false);
+
+  const [ig, setIg] = useState(instagram);
+  const [igMsg, setIgMsg] = useState<string | null>(null);
+  const [igErr, setIgErr] = useState<string | null>(null);
+  const [igFields, setIgFields] = useState<Record<string, string>>({});
+  const [savingIg, setSavingIg] = useState(false);
 
   const [oldPw, setOldPw] = useState("");
   const [newPw, setNewPw] = useState("");
@@ -113,6 +124,55 @@ export function ProfileForm({
       setProfileErr("網路中斷，請檢查連線後再試。");
     } finally {
       setSavingProfile(false);
+    }
+  }
+
+  async function saveInstagram(e: React.FormEvent) {
+    e.preventDefault();
+    if (savingIg) return;
+
+    const cleaned = ig.trim().replace(/^@+/, "");
+    if (cleaned !== "" && !INSTAGRAM_RE.test(cleaned)) {
+      setIgFields({ instagram: IG_MSG });
+      setIgErr("請先修正以下欄位。");
+      setIgMsg(null);
+      return;
+    }
+
+    setIgFields({});
+    setIgErr(null);
+    setIgMsg(null);
+    setSavingIg(true);
+    try {
+      const res = await fetch("/api/profile/instagram", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ instagram: cleaned === "" ? null : cleaned }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.ok) {
+        setIg(data.instagram ?? "");
+        setIgMsg(
+          data.instagram ? "Instagram 帳號已儲存。" : "已清除 Instagram 帳號。"
+        );
+        setIgFields({});
+        router.refresh();
+      } else {
+        if (data?.fields?.instagram) {
+          setIgFields({ instagram: data.fields.instagram });
+          setIgErr("請先修正以下欄位。");
+        } else {
+          setIgErr(
+            typeof data?.error === "string" && data.error
+              ? data.error
+              : "儲存失敗，請稍後再試。"
+          );
+        }
+      }
+    } catch {
+      setIgErr("網路中斷，請檢查連線後再試。");
+    } finally {
+      setSavingIg(false);
     }
   }
 
@@ -224,6 +284,69 @@ export function ProfileForm({
           className="btn-base btn-vital min-h-11 w-full sm:w-auto sm:px-5"
         >
           {savingProfile ? <Loader2 size={16} className="animate-spin" /> : null} 儲存
+        </button>
+      </form>
+
+      <form
+        id="instagram"
+        onSubmit={saveInstagram}
+        className="card-dark scroll-mt-28 space-y-4 p-6"
+        noValidate
+      >
+        <div>
+          <h2 className="text-lg font-black tracking-tight">Instagram 帳號</h2>
+          <p className="mt-1 text-xs leading-relaxed text-white/55">
+            選填。填了的話，我們可用 Instagram 與你聯絡活動安排；不填也可如常使用網站所有功能。
+            之後想清除，把欄位留空再儲存即可。
+          </p>
+        </div>
+
+        {igErr && (
+          <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-200">
+            <AlertCircle size={16} className="mt-0.5 shrink-0" />
+            <span className="min-w-0 flex-1 break-words">{igErr}</span>
+          </div>
+        )}
+        {igMsg && (
+          <div role="status" className="flex items-start gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-200">
+            <CheckCircle2 size={16} className="mt-0.5 shrink-0" />
+            <span className="min-w-0 flex-1 break-words">{igMsg}</span>
+          </div>
+        )}
+
+        <div>
+          <label className="label" htmlFor="pf-instagram">Instagram 帳號（選填）</label>
+          <input
+            id="pf-instagram"
+            className="field min-h-11"
+            value={ig}
+            onChange={(e) => setIg(e.target.value)}
+            type="text"
+            inputMode="text"
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            maxLength={40}
+            placeholder="例如 msw_runner（可留空）"
+            aria-invalid={igFields.instagram ? true : undefined}
+            aria-describedby={igFields.instagram ? "pf-instagram-hint pf-instagram-err" : "pf-instagram-hint"}
+          />
+          <p id="pf-instagram-hint" className="mt-1.5 text-xs text-white/55">
+            只需填帳號名稱（不用加 @，也不用貼連結）；英文字母、數字、底線與點，最多 30 字。
+          </p>
+          {igFields.instagram && (
+            <p id="pf-instagram-err" role="alert" className="mt-1 text-xs text-red-300">
+              {igFields.instagram}
+            </p>
+          )}
+        </div>
+
+        <button
+          type="submit"
+          disabled={savingIg}
+          className="btn-base btn-vital min-h-11 w-full sm:w-auto sm:px-5"
+        >
+          {savingIg ? <Loader2 size={16} className="animate-spin" /> : null} 儲存
         </button>
       </form>
 

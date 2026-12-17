@@ -6,7 +6,7 @@
  *   → 200 text/csv; charset=utf-8（UTF-8 BOM；RFC5987 雙檔名；no-store）
  *
  * 【Wave 3：欄位改成「依場次表單設定動態展開」】
- *   固定前段：會員名稱、姓名、性別、電話、證件後四碼、所選方案、應付金額 (MOP)
+ *   固定前段：會員名稱、姓名、性別、電話、Instagram、所選方案、應付金額 (MOP)
  *   中段動態：
  *     ① 依 events.registration_config.fields 的順序逐題展開（欄名＝題目標題）
  *     ② 再掃所有列的 custom_answers 與舊三欄（group_pref / weekly_freq / longest_run），
@@ -125,14 +125,13 @@ type RawRow = {
     full_name: string | null;
     gender: string | null;
     phone: string | null;
-    id_last4: string | null;
     /** 2026-12-17 起改收 Instagram（選填）；migration 未貼時 undefined */
     instagram?: string | null;
   } | null;
 };
 
 /** profiles 嵌入欄位：舊欄位（一定存在）＋ instagram（migration-20261217 後才有） */
-const PROFILE_COLUMNS = "display_name,full_name,gender,phone,id_last4";
+const PROFILE_COLUMNS = "display_name,full_name,gender,phone";
 const PROFILE_COLUMNS_WITH_INSTAGRAM = `${PROFILE_COLUMNS},instagram`;
 
 /** 查詢基礎欄位；withInstagram=false 係未跑 migration 的舊口徑 */
@@ -487,13 +486,12 @@ export async function GET(request: Request) {
           csvCell(r.profile?.gender ? (GENDER_LABEL[r.profile.gender] ?? r.profile.gender) : "未填"),
       },
       { header: "電話", cell: (r) => phoneCell(r.profile?.phone) },
-      // 2026-12-17：新收 Instagram 帳號（選填；取代身份證後四位）。舊欄位保留，唔丟舊資料。
+      // 2026-12-17：新收 Instagram 帳號（選填）；原「證件後四碼」欄已於同日拆除（migration-20261217-purge-id-last4.sql）。
       {
         header: "Instagram",
         cell: (r) =>
           textCell(r.profile?.instagram ? `@${r.profile.instagram}` : ""),
       },
-      { header: "證件後四碼", cell: (r) => textCell(r.profile?.id_last4 ?? "") },
       // 單一價格場次（無方案）或 migration 未貼 → 沒有方案名稱可寫
       { header: "所選方案", cell: (r) => csvCell(r.selected_tier_label ?? "—") },
       // 金額取 payment_amount_cents（伺服器依方案算出的實際應付金額）

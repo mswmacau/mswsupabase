@@ -207,6 +207,7 @@ export default async function ProfilePage() {
             email={user?.email ?? ""}
             displayName={profile?.display_name ?? profile?.full_name ?? ""}
             phone={profile?.phone ?? ""}
+            instagram={profile?.instagram ?? ""}
           />
         </div>
 

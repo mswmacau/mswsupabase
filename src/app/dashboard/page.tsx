@@ -26,6 +26,8 @@ import {
 import { MyHyroxSubmissions } from "@/components/hyrox/MyHyroxSubmissions";
 import { ProgressBar } from "@/components/ProgressBar";
 import { ProfileCompletionNotice } from "@/components/ProfileCompletionNotice";
+import { IdLast4RemovedNotice } from "@/components/IdLast4RemovedNotice";
+import { shouldShowIdLast4Notice } from "@/lib/member-notices";
 import { RunSubmissionList } from "@/components/RunSubmissionList";
 import { CancelRegistrationButton } from "@/app/races/_components/CancelRegistrationButton";
 import { getMyRaceRegistrations } from "@/lib/races";
@@ -141,6 +143,9 @@ export default async function DashboardPage() {
   const needsProfileCompletion =
     !filled(completion.full_name) || !filled(completion.gender);
 
+  // 2026-12-17：身份證後四位清理通知（只限清理當刻受影響、未填 IG、未關閉、已貼清理 SQL 嘅會員）
+  const showIdLast4Notice = shouldShowIdLast4Notice(profile);
+
   return (
     <section className="relative overflow-hidden pb-20 pt-24 md:pt-28">
       {/* 單側光暈（只在右上，刻意不對稱） */}
@@ -188,6 +193,7 @@ export default async function DashboardPage() {
         </div>
 
         {needsProfileCompletion && <ProfileCompletionNotice />}
+        {showIdLast4Notice && <IdLast4RemovedNotice />}
 
         {/* ===== 不對稱 Bento：積分／里程用超大數字主導 ===== */}
         <div className="mt-10 grid gap-4 lg:grid-cols-12">

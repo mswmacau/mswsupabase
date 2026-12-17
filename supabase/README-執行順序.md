@@ -178,3 +178,11 @@ rollback;
   程式會自動降級改查舊欄位並印 `console.warn`，**榜單照常顯示 6 列不會消失**，
   但「較上月名次升降」會退化成用顯示名稱比對（改了暱稱的人會顯示 NEW）。
   這是刻意的保險，不是正常路徑；看到那行 warning 就代表 SQL 還沒跑。
+
+---
+
+## 六、2026-12-17 追加 migration
+
+| 檔案 | 性質 | 前置／次序 |
+|---|---|---|
+| `migration-20261217-purge-id-last4.sql` | 拆除 `profiles.id_last4`（清資料 → 清 auth metadata → drop constraint → drop column → 重寫 `handle_new_user()`）＋新增 `id_last4_purged_at` / `id_last4_notice_dismissed_at` 通知欄 | 前置：`migration-paid-events-1.sql`、`migration-20261217-member-instagram.sql`；**須先部署不含 `id_last4` 嘅 code，後由站主在 SQL Editor 執行本檔**（見 `docs/plan-20261217-purge-id-last4-and-instagram-notice.md` §3.7–§3.8）；單一交易、可重跑 |

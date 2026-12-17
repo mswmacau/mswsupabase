@@ -209,9 +209,7 @@ export interface HyroxAdminRegistrationRow {
   full_name: string | null;
   gender: Gender | null;
   phone: string | null;
-  /** 舊欄位（2026-12-17 起唔再收集；舊報名紀錄仍可能有值） */
-  id_last4: string | null;
-  /** Instagram 帳號（選填；2026-12-17 取代 id_last4；migration 未貼時為 undefined） */
+  /** Instagram 帳號（選填；2026-12-17 起取代已拆除的 id_last4；migration 未貼時為 undefined） */
   instagram?: string | null;
   group_pref: string | null;
   weekly_freq: string | null;
@@ -249,10 +247,12 @@ export interface Profile {
    */
   full_name?: string | null;
   gender?: Gender | null;
-  /** 身分證件號後四位（2026-12-17 起停收；舊資料保留） */
-  id_last4?: string | null;
-  /** Instagram 帳號（選填；2026-12-17 取代 id_last4） */
+  /** Instagram 帳號（選填；2026-12-17 取代已拆除的 id_last4） */
   instagram?: string | null;
+  /** 身份證後四位清理標記：非 null＝清理當刻仍有 id_last4 資料（已拆除）。migration-20261217-purge-id-last4.sql 未貼時 undefined */
+  id_last4_purged_at?: string | null;
+  /** 清理通知已關閉（或已補填 Instagram）時間；未貼 migration 時 undefined */
+  id_last4_notice_dismissed_at?: string | null;
   /**
    * 測試帳號旗標（migration-profile-test-flag.sql）。
    * true = 不計入公開排行榜（public_leaderboard / monthly_leaderboard）與站統計。
