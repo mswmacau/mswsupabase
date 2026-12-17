@@ -1018,9 +1018,14 @@ export function ResultsReview({
     setBulkError(null);
   }
 
+  /** 關閉批量彈窗（取消／Esc／X）：只收彈窗與草稿，**保留已勾選取**（與付款頁一致） */
   function closeBulkModal() {
     if (bulkPending) return;
-    resetBulkSelection();
+    setBulkMode(null);
+    setBulkNote("");
+    setBulkNoteError(null);
+    setBulkError(null);
+    setBulkHint(null);
   }
 
   /**
