@@ -122,10 +122,23 @@ export default async function ProfilePage() {
 
       const list: UpcomingBooking[] = [];
 
+      /*
+       * HYROX 報名時系統會同步建一條班表列（session.event_id 指回活動）。
+       * 下面會把「活動報名」本體列出（有取消按鈕），所以先收集活動 id，
+       * 同一場活動的班表列就不再重複列一次，避免會員見到兩行同一個活動。
+       */
+      const hyroxEventIds = new Set<string>();
+      for (const r of ((hxRes.data as unknown as HxRow[]) ?? [])) {
+        const e = r.event;
+        if (!e || !e.event_date || e.event_date < today) continue;
+        hyroxEventIds.add(e.id);
+      }
+
       for (const r of ((trainRes.data as unknown as TrainRow[]) ?? [])) {
         const s = r.session;
         if (!s || s.status === "cancelled") continue;
         if (!s.session_date || s.session_date < today) continue;
+        if (s.event_id && hyroxEventIds.has(s.event_id)) continue;
         list.push({
           key: `t-${r.id}`,
           kind: "training",
