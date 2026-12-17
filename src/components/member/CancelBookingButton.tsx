@@ -1,24 +1,24 @@
 "use client";
 
 /**
- * src/app/dashboard/records/_components/CancelRequestButton.tsx
+ * src/components/member/CancelBookingButton.tsx
  *
- * 會員個人頁的「申請取消」按鈕（班表活動／戶外 HYROX）。
+ * 會員個人頁的「取消報名」按鈕（班表活動／戶外 HYROX）。
  *
- * 站主要求（2026-12-14）：
- *   · 取消只在會員個人頁進行，班表等正常頁面不改
- *   · 名額要管理員核實批准後才釋放；紀錄保留
- *   · 必須提早一日申請（伺服器與 DB 各自再驗一次）
+ * 2026-12-17 站主要求：
+ *   · 會員自行取消，即時釋放名額（不再等管理員核實）
+ *   · 活動開始前 1 小時內不可取消（只能聯絡教練）→ 伺服器與 DB 各自再驗一次
+ *   · 紀錄保留（狀態改「已取消」）
  *
- * 這裡只收集原因並送出 POST /api/member/cancel-request，
- * 成功後 router.refresh() 由 server 重畫狀態（已申請取消）。
+ * 這裡只收集原因並送出 POST /api/member/cancel，
+ * 成功後 router.refresh() 由 server 重畫狀態（已取消）。
  */
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, Loader2 } from "lucide-react";
 
-export function CancelRequestButton({
+export function CancelBookingButton({
   kind,
   id,
   title,
@@ -39,7 +39,7 @@ export function CancelRequestButton({
     setPending(true);
     setError(null);
     try {
-      const res = await fetch("/api/member/cancel-request", {
+      const res = await fetch("/api/member/cancel", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ kind, id, reason: reason.trim() || undefined }),
@@ -68,7 +68,7 @@ export function CancelRequestButton({
         onClick={() => setOpen(true)}
         className="clip-slab inline-flex min-h-11 items-center border border-white/20 bg-white/5 px-3 text-xs font-semibold text-white/75 transition hover:border-vital/60 hover:text-white"
       >
-        申請取消
+        取消報名
       </button>
     );
   }
@@ -76,7 +76,10 @@ export function CancelRequestButton({
   return (
     <div className="w-full space-y-3 border border-vital/40 bg-vital/[0.07] p-3">
       <p className="text-xs leading-relaxed text-white/80">
-        確定申請取消「{title}」？管理員核實後才釋放名額，紀錄會保留。
+        確定取消「{title}」？取消後名額即時釋放，紀錄會保留。
+      </p>
+      <p className="text-xs leading-relaxed text-white/55">
+        活動開始前 1 小時內不可取消，如需協助請直接聯絡教練。
       </p>
 
       {error && (
@@ -88,7 +91,7 @@ export function CancelRequestButton({
 
       <label className="block">
         <span className="mb-1 block text-xs font-semibold text-white/65">
-          原因（選填，管理員會看到）
+          原因（選填）
         </span>
         <textarea
           value={reason}
@@ -108,7 +111,7 @@ export function CancelRequestButton({
           disabled={pending}
           className="btn-base btn-vital min-h-11 px-4 text-sm disabled:opacity-60"
         >
-          {pending ? <Loader2 size={15} className="animate-spin" /> : null} 確認申請
+          {pending ? <Loader2 size={15} className="animate-spin" /> : null} 確認取消
         </button>
         <button
           type="button"

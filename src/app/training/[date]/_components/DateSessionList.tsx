@@ -484,13 +484,13 @@ function SessionActionArea({
           {status === "approved" && <Check size={16} aria-hidden />}
           {badge.text}
         </span>
-        {/* 取消只可在個人頁申請；班表頁不再直接刪除報名 */}
+        {/* 取消只可在個人頁進行；班表頁不再直接刪除報名 */}
         {(status === "pending" || status === "approved") && (
           <Link
             href="/dashboard/records?tab=training"
             className="inline-flex min-h-11 items-center text-sm text-white/70 underline decoration-white/30 underline-offset-4 transition hover:text-white"
           >
-            到我的紀錄申請取消
+            到我的紀錄取消報名
           </Link>
         )}
       </div>

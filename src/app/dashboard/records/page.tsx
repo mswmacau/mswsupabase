@@ -4,8 +4,8 @@
  * 站主要求：
  *   1. 個人頁永久顯示全部報名＋過往紀錄＋上載的跑步／HYROX 數據；
  *      用分頁展示，不以筆數截走任何紀錄。
- *   2. 班表活動（Metal 固定班＋戶外 HYROX）可提早一日在此申請取消；
- *      管理員批准後才釋放名額。
+ *   2. 班表活動（Metal 固定班＋戶外 HYROX）2026-12-17 起可在此自行取消：
+ *      即時釋放名額，開始前 1 小時截止（之後只能聯絡教練）。
  *   3. HYROX 成績可在此編輯；已上榜的修改需管理員核對才生效。
  *
  * 守衛：/dashboard/* 由 src/proxy.ts matcher 保護（未登入導去 /login）。
@@ -23,10 +23,11 @@ import { ArrowLeft, ArrowRight } from "lucide-react";
 import { createClient, getCurrentProfile } from "@/lib/supabase/server";
 import { attachImageUrls } from "@/lib/queries";
 import { RunSubmissionList } from "@/components/RunSubmissionList";
-import { formatDate, todayISO, weekdayLabel } from "@/lib/utils";
+import { formatDate, weekdayLabel } from "@/lib/utils";
+import { isCancelTooLate } from "@/lib/cancel-window";
 import { formatFinish } from "@/lib/hyrox-format";
 import type { MyHyroxResultRow, RunSubmission } from "@/lib/types";
-import { CancelRequestButton } from "./_components/CancelRequestButton";
+import { CancelBookingButton } from "@/components/member/CancelBookingButton";
 import { HyroxResultEditDialog } from "./_components/HyroxResultEditDialog";
 import "../../public-ui.css";
 
@@ -328,7 +329,6 @@ export default async function RecordsPage({
       } | null;
     };
     const rows = (data as unknown as Row[]) ?? [];
-    const today = todayISO();
 
     body = rows.length === 0 ? (
       <Empty text="暫未報名任何 HYROX 場次。" />
@@ -337,7 +337,8 @@ export default async function RecordsPage({
         {rows.map((r) => {
           const ev = r.event;
           const date = ev?.event_date ?? "";
-          const tooLate = !date || date <= today;
+          // 2026-12-17：截止線改為「開始前 1 小時」（澳門時區），唔再係當日一刀切
+          const tooLate = !date || isCancelTooLate(date, ev?.start_time ?? null);
           const badge =
             r.status === "cancelled"
               ? { label: "已取消（名額已釋放）", tone: "muted" as const }
@@ -384,9 +385,10 @@ export default async function RecordsPage({
 
               {r.cancel_requested_at && (
                 <p className="mt-2 break-words text-xs text-amber-300/90">
-                  已於 {formatDate(r.cancel_requested_at)} 申請取消
+                  {r.status === "cancelled"
+                    ? `已於 ${formatDate(r.cancel_requested_at)} 取消`
+                    : `已於 ${formatDate(r.cancel_requested_at)} 申請取消`}
                   {r.cancel_reason ? `：${r.cancel_reason}` : ""}
-                  {r.cancel_decided_at && r.status === "cancelled" ? "（已批准）" : ""}
                 </p>
               )}
               {r.cancel_admin_note && (
@@ -395,14 +397,14 @@ export default async function RecordsPage({
                 </p>
               )}
 
-              {r.status === "registered" && (
+              {(r.status === "registered" || r.status === "cancel_requested") && (
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   {tooLate ? (
                     <p className="text-xs text-white/45">
-                      活動當日或已過去，不可再申請取消。
+                      已過取消截止時間（開始前 1 小時），請直接聯絡教練。
                     </p>
                   ) : (
-                    <CancelRequestButton
+                    <CancelBookingButton
                       kind="hyrox"
                       id={r.id}
                       title={`${ev?.title ?? "HYROX 場次"} ${date ? `（${date}）` : ""}`}
@@ -565,7 +567,6 @@ export default async function RecordsPage({
       } | null;
     };
     const rows = (data as unknown as Row[]) ?? [];
-    const today = todayISO();
 
     const STATUS: Record<string, { label: string; tone: "ok" | "warn" | "danger" | "muted" }> = {
       approved: { label: "已確認", tone: "ok" },
@@ -583,11 +584,17 @@ export default async function RecordsPage({
           const s = r.session;
           const badge = STATUS[r.status] ?? { label: r.status, tone: "warn" as const };
           const date = s?.session_date ?? "";
-          const tooLate = !date || date <= today || s?.status === "cancelled";
+          // 2026-12-17：截止線改為「開始前 1 小時」（澳門時區），唔再係當日一刀切
+          const sessionCancelled = s?.status === "cancelled";
+          const tooLate =
+            !date || isCancelTooLate(date, s?.start_time ?? null) || sessionCancelled;
           // 收費活動同步建立的班表列：取消要走「HYROX 報名」頁籤（活動報名本體）
           const viaEvent = Boolean(s?.event_id);
           const canRequest =
-            (r.status === "pending" || r.status === "approved") && !viaEvent;
+            (r.status === "pending" ||
+              r.status === "approved" ||
+              r.status === "cancel_requested") &&
+            !viaEvent;
           return (
             <Card key={r.id}>
               <div className="flex flex-wrap items-start justify-between gap-2">
@@ -612,11 +619,10 @@ export default async function RecordsPage({
 
               {r.cancel_requested_at && (
                 <p className="mt-2 break-words text-xs text-amber-300/90">
-                  已於 {formatDate(r.cancel_requested_at)} 申請取消
+                  {r.status === "cancelled"
+                    ? `已於 ${formatDate(r.cancel_requested_at)} 取消`
+                    : `已於 ${formatDate(r.cancel_requested_at)} 申請取消`}
                   {r.cancel_reason ? `：${r.cancel_reason}` : ""}
-                  {r.status === "cancelled" && r.cancel_decided_at
-                    ? `（${formatDate(r.cancel_decided_at)} 批准）`
-                    : ""}
                 </p>
               )}
               {r.cancel_admin_note && (
@@ -639,7 +645,7 @@ export default async function RecordsPage({
                   >
                     HYROX 報名
                   </Link>{" "}
-                  頁籤申請取消。
+                  頁籤取消。
                 </p>
               )}
 
@@ -647,10 +653,12 @@ export default async function RecordsPage({
                 <div className="mt-3">
                   {tooLate ? (
                     <p className="text-xs text-white/45">
-                      場次當日或已過去，不可再申請取消（需提早一日）。
+                      {sessionCancelled
+                        ? "此場次已取消，名額已釋放。"
+                        : "已過取消截止時間（開始前 1 小時），請直接聯絡教練。"}
                     </p>
                   ) : (
-                    <CancelRequestButton
+                    <CancelBookingButton
                       kind="training"
                       id={r.id}
                       title={`${s?.title ?? "訓練場次"}（${date}）`}
@@ -677,7 +685,7 @@ export default async function RecordsPage({
 
         <h1 className="mt-4 text-2xl font-black tracking-tight md:text-3xl">我的紀錄</h1>
         <p className="mt-2 text-sm leading-relaxed text-white/60">
-          全部報名與紀錄都在這裡。取消請提前一日申請，管理員核實後才釋放名額。
+          全部報名與紀錄都在這裡。班表與 HYROX 報名可自行取消（開始前 1 小時截止，之後請聯絡教練）。
         </p>
 
         <nav aria-label="紀錄分類" className="mt-5 -mx-1 overflow-x-auto px-1 pb-1">

@@ -147,16 +147,16 @@ export async function POST(request: Request) {
 }
 
 /**
- * 取消報名已改為「個人頁申請、管理員核實」（2026-12-14 站主要求）。
+ * 取消報名 2026-12-17 起改為「個人頁自行取消、即時釋放名額」（開始前 1 小時截止）。
  *
- * 舊的直接刪列入口一律封鎖：會員需到 /dashboard/records?tab=training 申請，
- * 管理員批准後才轉 cancelled 並釋放名額，紀錄保留。
+ * 舊的直接刪列入口一律封鎖：會員需到 /dashboard/records?tab=training 取消，
+ * 取消後狀態轉 cancelled、名額即時釋放，紀錄保留。
  * DB 的 member DELETE 政策同步移除（見 migration-20261214-member-requests.sql），
  * 即使繞過 API 直打 PostgREST 也刪不到。
  */
 export async function DELETE() {
   return jsonConflict(
-    "請到「我的紀錄」申請取消，管理員核實後才會釋放名額。"
+    "請到「我的紀錄」取消報名（開始前 1 小時截止，之後請聯絡教練）。"
   );
 }
 
