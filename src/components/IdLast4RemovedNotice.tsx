@@ -38,7 +38,7 @@ export function IdLast4RemovedNotice({
       <p className="flex min-w-0 flex-1 items-start gap-2 text-sm leading-relaxed text-blue-100">
         <AtSign size={17} aria-hidden className="mt-0.5 shrink-0 text-accent-blue" />
         <span className="min-w-0 break-words">
-          你之前填寫的身份證後四位資料，已從你的帳戶中刪除。你可以選擇補填 Instagram 帳號（選填，不填也可如常使用）。
+          身份證後四位資料已停收並從帳戶中拆除。你可以選擇填寫 Instagram 帳號（選填，不填也可如常使用）。
         </span>
       </p>
       <div className="flex shrink-0 flex-wrap items-center gap-2">

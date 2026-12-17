@@ -1160,3 +1160,13 @@ L206-210 `<ProfileForm … />` 加一個 prop：
 2. **通知對象口徑**：我採用「清理 SQL 執行當刻仍有 `id_last4` 資料嘅會員」（由 SQL 自動標記 `id_last4_purged_at`），唔係「所有 2026-12-17 前註冊嘅會員」。即係話：舊會員若從來冇交過身份證後四位（例如 Google 登入未補資料），**唔會**收到通知。如站主想所有舊會員都收到，請講，改法只係 SQL 標記條件加 `or p.created_at < timestamptz '2026-12-17 20:37:00+08'`。
 
 ---
+
+## 9. 2026-12-18 站主追加：擴大提示對象
+
+- **站主原話**：「擴大提示對象至所有 12-17 前註冊嘅會員。」（解除了 §8 第 2 點原先「只通知真正填過 `id_last4` 嘅 57 位」嘅口徑）
+- **切點**：`created_at < 2026-12-17 20:37:00+08`（即停收身份證後四位版本 commit `b2074ca` 上線時間）。
+- **補標記範圍**：`id_last4_purged_at` 原有 57 位已標記；切點前註冊共 62 位，補標記 5 位未標記（62 − 57，其中 2 位係 `@nokiatest.com` 測試帳號）。執行後 62 位全部已標記。切點後註冊嘅會員（未見過 `id_last4` 欄位）不在範圍。
+- **新 SQL 檔**：`supabase/migration-20261218-broaden-id-last4-notice.sql`。前置：`migration-20261217-purge-id-last4.sql` 已執行；單一交易、可重跑（第二次 0 列更新）；只寫 `profiles.id_last4_purged_at`，唔改其他資料；同步更新欄位 comment 同輸出前後統計（before／marked／unmarked／after 標記數）。
+- **提示文案（改為對所有對象準確）**：`src/components/IdLast4RemovedNotice.tsx` 改為「身份證後四位資料已停收並從帳戶中拆除。你可以選擇填寫 Instagram 帳號（選填，不填也可如常使用）。」（原本「你之前填寫的身份證後四位資料，已從你的帳戶中刪除…補填」只適用於曾填寫者）。
+- **顯示邏輯不變**：`src/lib/member-notices.ts` 的 `shouldShowIdLast4Notice(profile)` 照舊——`id_last4_purged_at` 有值、`id_last4_notice_dismissed_at` 為 null、`instagram` 空白才顯示；已填 Instagram 或已按「知道了」者仍不顯示。
+

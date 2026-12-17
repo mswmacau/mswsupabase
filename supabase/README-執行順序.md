@@ -186,3 +186,11 @@ rollback;
 | 檔案 | 性質 | 前置／次序 |
 |---|---|---|
 | `migration-20261217-purge-id-last4.sql` | 拆除 `profiles.id_last4`（清資料 → 清 auth metadata → drop constraint → drop column → 重寫 `handle_new_user()`）＋新增 `id_last4_purged_at` / `id_last4_notice_dismissed_at` 通知欄 | 前置：`migration-paid-events-1.sql`、`migration-20261217-member-instagram.sql`；**須先部署不含 `id_last4` 嘅 code，後由站主在 SQL Editor 執行本檔**（見 `docs/plan-20261217-purge-id-last4-and-instagram-notice.md` §3.7–§3.8）；單一交易、可重跑 |
+
+---
+
+## 七、2026-12-18 追加 migration
+
+| 檔案 | 性質 | 前置／次序 |
+|---|---|---|
+| `migration-20261218-broaden-id-last4-notice.sql` | 擴大「身份證後四位已停收並拆除」站內提示對象：把 `created_at < 2026-12-17 20:37:00+08` 註冊而尚未標記嘅會員補寫 `profiles.id_last4_purged_at = now()`（含測試帳號）；不改其他資料 | 前置：`migration-20261217-purge-id-last4.sql` 已執行（兩欄已存在）；單一交易、可重跑（第二次執行 0 列更新）；只寫提示標記，不影響顯示邏輯（已填 Instagram 或已按「知道了」者仍不顯示） |
