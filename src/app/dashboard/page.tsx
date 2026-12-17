@@ -130,18 +130,16 @@ export default async function DashboardPage() {
   const pointRules = await getPointRules();
   const goal = pointRules.monthlyGoalKm;
 
-  // 資料補填提示：full_name / gender / id_last4 任一為空就提醒（不擋任何操作）。
+  // 資料補填提示：full_name / gender 任一為空就提醒（不擋任何操作）。
+  // 2026-12-17：唔再要求 id_last4（取消收集身份證後四位）。
   // 型別在本檔本地宣告，避免與 src/lib/types.ts 的 Profile 定義時序耦合。
   const completion = profile as typeof profile & {
     full_name?: string | null;
     gender?: string | null;
-    id_last4?: string | null;
   };
   const filled = (v?: string | null) => typeof v === "string" && v.trim() !== "";
   const needsProfileCompletion =
-    !filled(completion.full_name) ||
-    !filled(completion.gender) ||
-    !filled(completion.id_last4);
+    !filled(completion.full_name) || !filled(completion.gender);
 
   return (
     <section className="relative overflow-hidden pb-20 pt-24 md:pt-28">

@@ -434,7 +434,7 @@ export default async function HyroxRegisterPage({
                       full_name: profile.full_name ?? null,
                       gender: profile.gender ?? null,
                       phone: profile.phone ?? null,
-                      id_last4: profile.id_last4 ?? null,
+                      instagram: profile.instagram ?? null,
                     }}
                     paidEventBonus={pointRules.paidEventBonus}
                   />

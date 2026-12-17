@@ -4,17 +4,18 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, ArrowRight, Loader2 } from "lucide-react";
 import { safeNext } from "@/lib/safe-next";
+import { INSTAGRAM_RE } from "@/lib/profile-fields";
 
 const MSG = {
   full_name: "請填寫真實姓名（2–40 字）。",
   gender: "請選擇性別。",
   phone: "請填寫 8 位數字電話號碼。",
-  id_last4: "請填寫身份證後四位（4 位數字）。",
+  instagram: "Instagram 帳號只能包含英文字母、數字、底線與點，最多 30 字。",
   submit: "提交失敗，請稍後再試。",
   network: "網路錯誤，請稍後再試。",
 } as const;
 
-type FieldKey = "full_name" | "gender" | "phone" | "id_last4";
+type FieldKey = "full_name" | "gender" | "phone" | "instagram";
 type FieldErrors = Partial<Record<FieldKey, string>>;
 
 const GENDERS = [
@@ -36,7 +37,7 @@ function validateValues(values: {
   fullName: string;
   gender: string;
   phone: string;
-  idLast4: string;
+  instagram: string;
 }): FieldErrors {
   const found: FieldErrors = {};
 
@@ -47,7 +48,9 @@ function validateValues(values: {
 
   if (!PHONE_PATTERN.test(normalizePhone(values.phone))) found.phone = MSG.phone;
 
-  if (!/^\d{4}$/.test(values.idLast4.trim())) found.id_last4 = MSG.id_last4;
+  // Instagram 選填（2026-12-17 取代原「身份證後四位」）：唔填唔錯，填就要合格式
+  const ig = values.instagram.trim().replace(/^@+/, "");
+  if (ig !== "" && !INSTAGRAM_RE.test(ig)) found.instagram = MSG.instagram;
 
   return found;
 }
@@ -56,7 +59,8 @@ export type ProfileDefaults = {
   full_name: string;
   gender: string;
   phone: string;
-  id_last4: string;
+  /** Instagram 帳號（選填；2026-12-17 取代 id_last4） */
+  instagram: string;
 };
 
 export function CompleteProfileForm({
@@ -79,7 +83,7 @@ export function CompleteProfileForm({
       fullName: String(fd.get("full_name") ?? ""),
       gender: String(fd.get("gender") ?? ""),
       phone: String(fd.get("phone") ?? ""),
-      idLast4: String(fd.get("id_last4") ?? ""),
+      instagram: String(fd.get("instagram") ?? ""),
     };
   }
 
@@ -90,7 +94,7 @@ export function CompleteProfileForm({
       name !== "full_name" &&
       name !== "gender" &&
       name !== "phone" &&
-      name !== "id_last4"
+      name !== "instagram"
     ) {
       return;
     }
@@ -120,7 +124,7 @@ export function CompleteProfileForm({
           full_name: values.fullName.trim(),
           gender: values.gender,
           phone: normalizePhone(values.phone),
-          id_last4: values.idLast4.trim(),
+          instagram: values.instagram.trim().replace(/^@+/, ""),
         }),
       });
 
@@ -276,34 +280,32 @@ export function CompleteProfileForm({
       </div>
 
       <div>
-        <label className="label" htmlFor="id_last4">
-          身份證後四位
+        <label className="label" htmlFor="instagram">
+          Instagram 帳號（選填）
         </label>
         <input
-          id="id_last4"
-          name="id_last4"
+          id="instagram"
+          name="instagram"
           type="text"
-          inputMode="numeric"
           autoComplete="off"
-          maxLength={4}
-          required
-          defaultValue={defaults.id_last4}
-          placeholder="1234"
-          aria-invalid={fieldErrors.id_last4 ? true : undefined}
+          maxLength={31}
+          defaultValue={defaults.instagram}
+          placeholder="@msw_street_workout"
+          aria-invalid={fieldErrors.instagram ? true : undefined}
           aria-describedby={
-            fieldErrors.id_last4
-              ? "id-last4-hint id-last4-error"
-              : "id-last4-hint"
+            fieldErrors.instagram
+              ? "instagram-hint instagram-error"
+              : "instagram-hint"
           }
-          className={`field ${fieldErrors.id_last4 ? "border-red-500/70" : ""}`}
+          className={`field ${fieldErrors.instagram ? "border-red-500/70" : ""}`}
         />
-        {fieldErrors.id_last4 && (
-          <p id="id-last4-error" className="mt-1.5 text-xs text-red-300">
-            {fieldErrors.id_last4}
+        {fieldErrors.instagram && (
+          <p id="instagram-error" className="mt-1.5 text-xs text-red-300">
+            {fieldErrors.instagram}
           </p>
         )}
-        <p id="id-last4-hint" className="mt-1.5 text-xs text-white/55">
-          用於活動報名及保險登記，只會儲存最後四位。
+        <p id="instagram-hint" className="mt-1.5 text-xs text-white/55">
+          選填，方便教練聯絡你；不填不影響報名。
         </p>
       </div>
 

@@ -11,11 +11,13 @@ import { parseRealNameFields } from "@/lib/profile-fields";
  * （違反 SPEC H6）。改用 readJson() + jsonBadJson() 並包 try/catch；
  * 其餘回應內容與 HTTP status 一字不改。
  *
- * 【付費活動／實名資料】新增選填欄位 full_name / gender / phone / id_last4：
+ * 【付費活動／實名資料】新增選填欄位 full_name / gender / phone / instagram：
  *   寫進 options.data（raw_user_meta_data），由 handle_new_user() 搬進 profiles
- *   （supabase/migration-paid-events-1.sql G 段）。選填的理由：註冊頁與
+ *   （supabase/migration-paid-events-1.sql G 段；instagram 見
+ *   migration-20261217-member-instagram.sql）。選填的理由：註冊頁與
  *   /complete-profile 兩條路都要能走，前端只送 email/password 時不可 400。
  *   一旦有送，驗證口徑與 /api/profile/complete 完全相同（同一支 parser）。
+ *   2026-12-17：站主要求取消收集 id_last4（身份證後四位），改收 Instagram 帳號（選填）。
  */
 export async function POST(request: Request) {
   try {
@@ -77,7 +79,7 @@ export async function POST(request: Request) {
           full_name: realName.full_name,
           gender: realName.gender,
           phone: realName.phone,
-          id_last4: realName.id_last4,
+          instagram: realName.instagram,
         },
         emailRedirectTo: siteUrl ? `${siteUrl}/auth/callback` : undefined,
       },

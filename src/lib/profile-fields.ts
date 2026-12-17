@@ -17,6 +17,10 @@
  * 【電話口徑（澳門）】寬鬆驗證：容許空格、連字號、括號、+853／853 國碼，
  * 正規化後必須剛好 8 位數字，入庫只存這 8 位數字（不存國碼）。
  * （DB 端 handle_new_user 與本檔用同一套規則清洗，見 migration-paid-events-1.sql G 段。）
+ *
+ * 【2026-12-17】站主指示：註冊取消「身份證後四位」(id_last4)，改為
+ * 「Instagram 帳號（選填）」。本檔唔再解析／要求 id_last4；新增 instagram 選填。
+ * DB 端見 migration-20261217-member-instagram.sql（profiles.instagram + handle_new_user）。
  */
 
 /** 與 DB check constraint profiles_gender_check 一字對齊 */
@@ -28,7 +32,8 @@ export type RealNameFields = {
   full_name: string | null;
   gender: GenderValue | null;
   phone: string | null;
-  id_last4: string | null;
+  /** Instagram 帳號（選填；2026-12-17 取代原 id_last4，不再收集證件後四位） */
+  instagram: string | null;
 };
 
 export type ParseRealNameResult =
@@ -46,6 +51,21 @@ const UNSAFE_RE = /[\u0000-\u001f\u007f<>]/;
 export const FULL_NAME_MIN = 2;
 export const FULL_NAME_MAX = 40;
 export const PHONE_MAX = 30;
+
+/** Instagram 帳號上限（官方帳號名稱最長 30 字） */
+export const INSTAGRAM_MAX = 30;
+/** Instagram 帳號格式：去掉開頭 @ 之後，只准英文字母、數字、底線、點，1–30 字 */
+export const INSTAGRAM_RE = /^[A-Za-z0-9._]{1,30}$/;
+
+/**
+ * Instagram 帳號正規化：trim、去掉開頭 @；空字串 → null（選填）。
+ * 格式不合亦回 null —— 呼叫端要先用 INSTAGRAM_RE 判斷「無效」（見 parseRealNameFields）。
+ */
+export function normalizeInstagram(raw: string): string | null {
+  const v = raw.trim().replace(/^@+/, "");
+  if (v === "") return null;
+  return INSTAGRAM_RE.test(v) ? v : null;
+}
 
 /** 國際電話位數（去掉 +、-、空格、括號後）：7–15 位數字 */
 export const PHONE_INTL_MIN = 7;
@@ -87,8 +107,9 @@ export function normalizePhone(raw: string): string | null {
  * 解析並驗證實名資料。
  *
  * @param body   readJson() 的結果
- * @param mode   "required"：四個欄位都必填（/api/profile/complete）
+ * @param mode   "required"：姓名／性別／電話必填（/api/profile/complete、HYROX 報名）
  *               "optional"：可全部不填，但填了就必須合法（/api/auth/signup）
+ *               （Instagram 選填，兩邊都唔會強制。）
  */
 export function parseRealNameFields(
   body: Record<string, unknown>,
@@ -158,25 +179,27 @@ export function parseRealNameFields(
     }
   }
 
-  /* ---------- id_last4 ---------- */
-  let idLast4: string | null = null;
+  /* ---------- instagram（選填；2026-12-17 取代原 id_last4） ---------- */
+  let instagram: string | null = null;
   {
-    const f = readString("id_last4");
+    const f = readString("instagram");
     if (f.bad) {
-      fields.id_last4 = "證件號碼格式錯誤。";
-    } else if (!f.present) {
-      if (required) fields.id_last4 = "請填寫證件號碼後四位。";
-    } else if (!/^[0-9]{4}$/.test(f.value)) {
-      fields.id_last4 = "證件號碼後四位必須是 4 位數字。";
-    } else {
-      idLast4 = f.value;
+      fields.instagram = "Instagram 帳號格式錯誤。";
+    } else if (f.present) {
+      const v = f.value.replace(/^@+/, "");
+      if (!INSTAGRAM_RE.test(v)) {
+        fields.instagram = `Instagram 帳號只能包含英文字母、數字、底線與點，最多 ${INSTAGRAM_MAX} 字。`;
+      } else {
+        instagram = v;
+      }
     }
+    // 無填 → null（選填，唔算錯）
   }
 
   if (Object.keys(fields).length > 0) return { ok: false, fields };
 
   return {
     ok: true,
-    value: { full_name: fullName, gender, phone, id_last4: idLast4 },
+    value: { full_name: fullName, gender, phone, instagram },
   };
 }

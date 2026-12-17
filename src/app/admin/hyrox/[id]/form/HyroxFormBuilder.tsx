@@ -1261,7 +1261,7 @@ export function HyroxFormBuilder({
         >
           <div className="rounded-xl border border-[var(--line-fine)] bg-white/[0.03] p-4">
             <p className="break-words text-xs leading-relaxed text-white/60">
-              會員基本實名資料（姓名／性別／電話／身分證後四位）為保險登記必填，固定顯示在 Step 1 最上方、不在這裡增刪；其餘題目由這裡自由增刪。
+              會員基本資料（姓名／性別／電話必填、Instagram 帳號選填）固定顯示在 Step 1 最上方、不在這裡增刪；其餘題目由這裡自由增刪。
             </p>
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <button
@@ -1754,7 +1754,7 @@ export function HyroxFormBuilder({
                   </p>
 
                   <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                    {["姓名", "性別", "電話", "身分證後四位"].map((label) => (
+                    {["姓名", "性別", "電話", "Instagram 帳號（選填）"].map((label) => (
                       <div key={label} className="min-w-0">
                         <span className="label">{label}</span>
                         <input

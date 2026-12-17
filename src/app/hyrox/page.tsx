@@ -5,9 +5,11 @@
  *   1. Hero：HYROX ＋ 中文副標 ＋ 三段短介紹
  *   2. 下一場卡片（日期未定 → 顯示「日期待定」＋「開放報名後通知我」）
  *   3. 報名 CTA（未登入 / 已報名 / 未報名 三態）
- *   4. 活動資訊（訓練內容、教練、費用、天氣取消聲明）
- *   5. 完賽排行榜入口卡（F-04；文案凍結 §5-2）
- *   6. 往期場次（getHyroxPastEvents；沒有就整段不顯示，整張卡可點進詳情頁）
+ *   4. 往期場次（getHyroxPastEvents；沒有就整段不顯示，整張卡可點進詳情頁）
+ *   5. 活動資訊（訓練內容、教練、費用、天氣取消聲明）
+ *   6. 完賽排行榜入口卡（F-04；文案凍結 §5-2）
+ *
+ * 2026-12-17 站主指示：往期場次要放「下一場」下方、「活動資訊」上方。
  *
  * 資料：
  *   · 下一場／活動資訊 → getHyroxEvents()（只回 published，有快取）
@@ -277,7 +279,7 @@ export default async function HyroxPage() {
                     立即報名
                   </h3>
                   <p className="mt-2 text-sm leading-relaxed text-white/65">
-                    報名要留姓名、電話同身份證後四位（作保險登記用）。登入一次，
+                    報名要留姓名、電話（Instagram 帳號選填）。登入一次，
                     之後每月報名都不用重填。
                   </p>
                 </>
@@ -388,7 +390,54 @@ export default async function HyroxPage() {
         </div>
       </section>
 
-      {/* ===== 4. 活動資訊 ===== */}
+      {/* ===== 4. 往期場次（沒有就整段不顯示；整張卡可點進詳情頁） ===== */}
+      {past.length > 0 && (
+        <section className="pub-pad container-msw">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <h2 className="flex items-center gap-2 text-2xl font-black tracking-tight md:text-3xl">
+              <History size={22} className="text-white/45" /> 往期場次
+            </h2>
+            <p className="text-xs text-white/50">
+              按場次睇相片回顧與當日資訊
+            </p>
+          </div>
+
+          <ul className="stagger mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {past.map((e) => {
+              const date = eventDateValue(e.event_date);
+              return (
+                <li key={e.id} className="min-w-0">
+                  <Link
+                    href={`/hyrox/${e.id}`}
+                    className="card-dark group flex min-h-11 items-center gap-3 p-4 transition hover:border-white/30 md:p-5"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="stat-figure text-[11px] font-bold tracking-[0.08em] text-white/45">
+                        {date
+                          ? `${formatDate(date)}（週${weekdayLabel(date)}）`
+                          : "日期待定"}
+                      </p>
+                      <p className="mt-1.5 min-w-0 break-words text-sm font-bold leading-snug text-white/90">
+                        {e.title}
+                      </p>
+                      <p className="mt-1.5 inline-flex items-center gap-1.5 text-xs text-white/55">
+                        <Camera size={13} className="text-vital-bright" />
+                        {e.album_url ? "相片回顧" : photoCountLabel(e.photo_count)}
+                      </p>
+                    </div>
+                    <ArrowRight
+                      size={18}
+                      className="flex-none text-white/35 transition group-hover:translate-x-0.5 group-hover:text-white/70"
+                    />
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
+      {/* ===== 5. 活動資訊 ===== */}
       <section className="pub-pad container-msw">
         <h2 className="text-2xl font-black tracking-tight md:text-3xl">
           活動資訊
@@ -535,7 +584,7 @@ export default async function HyroxPage() {
         </div>
       </section>
 
-      {/* ===== 5. 完賽排行榜入口（F-04；無資料相依：空榜時卡仍顯示，
+      {/* ===== 6. 完賽排行榜入口（F-04；無資料相依：空榜時卡仍顯示，
                   導向 /hyrox/results 的空狀態頁。文案為方案 §5-2 凍結文案，逐字） ===== */}
       <section className="pub-pad container-msw">
         <div className="card-dark relative overflow-hidden p-6 md:p-8">
@@ -562,52 +611,6 @@ export default async function HyroxPage() {
         </div>
       </section>
 
-      {/* ===== 6. 往期場次（沒有就整段不顯示；整張卡可點進詳情頁） ===== */}
-      {past.length > 0 && (
-        <section className="pub-pad container-msw">
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <h2 className="flex items-center gap-2 text-2xl font-black tracking-tight md:text-3xl">
-              <History size={22} className="text-white/45" /> 往期場次
-            </h2>
-            <p className="text-xs text-white/50">
-              按場次睇相片回顧與當日資訊
-            </p>
-          </div>
-
-          <ul className="stagger mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {past.map((e) => {
-              const date = eventDateValue(e.event_date);
-              return (
-                <li key={e.id} className="min-w-0">
-                  <Link
-                    href={`/hyrox/${e.id}`}
-                    className="card-dark group flex min-h-11 items-center gap-3 p-4 transition hover:border-white/30 md:p-5"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <p className="stat-figure text-[11px] font-bold tracking-[0.08em] text-white/45">
-                        {date
-                          ? `${formatDate(date)}（週${weekdayLabel(date)}）`
-                          : "日期待定"}
-                      </p>
-                      <p className="mt-1.5 min-w-0 break-words text-sm font-bold leading-snug text-white/90">
-                        {e.title}
-                      </p>
-                      <p className="mt-1.5 inline-flex items-center gap-1.5 text-xs text-white/55">
-                        <Camera size={13} className="text-vital-bright" />
-                        {e.album_url ? "相片回顧" : photoCountLabel(e.photo_count)}
-                      </p>
-                    </div>
-                    <ArrowRight
-                      size={18}
-                      className="flex-none text-white/35 transition group-hover:translate-x-0.5 group-hover:text-white/70"
-                    />
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
     </div>
   );
 }

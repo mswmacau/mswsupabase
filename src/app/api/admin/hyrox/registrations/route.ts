@@ -4,7 +4,7 @@
  * 回傳：{ ok:true,
  *   event:{id,title,registration_config},       // 場次目前最新題目／方案清單
  *   registrations:[{
- *     registration_id, display_name, full_name, gender, phone, id_last4,
+ *     registration_id, display_name, full_name, gender, phone, id_last4, instagram,
  *     group_pref, weekly_freq, longest_run,
  *     selected_tier_id, selected_tier_label, custom_answers,
  *     payment_status, payment_amount_cents, admin_note, created_at, proof_url }],
@@ -24,7 +24,8 @@
  *   · 個資（姓名／電話／證件後四位）只在這裡回給已授權管理員；server log 不印。
  *
  * 降級：selected_tier_id / selected_tier_label / custom_answers（migration-20261208）、
- * attended_at（migration-event-attendance）都用「先探測再選欄」處理，
+ * attended_at（migration-event-attendance）、profiles.instagram
+ * （migration-20261217-member-instagram）都用「先探測再選欄」處理，
  * migration 未貼時退回舊欄位清單，名單照常列出，不是 500。
  *
  * Owner：白客（backend-engineer）
@@ -69,6 +70,8 @@ type RawRow = {
     gender: HyroxAdminRegistrationRow["gender"];
     phone: string | null;
     id_last4: string | null;
+    /** 2026-12-17 起改收 Instagram（選填）；migration 未貼時 undefined */
+    instagram?: string | null;
   } | null;
 };
 
@@ -98,11 +101,17 @@ type TierSummaryRow = {
   confirmed_count: number;
 };
 
-const BASE_COLUMNS =
+/** profiles 嵌入欄位：舊欄位（一定存在）＋ instagram（migration-20261217 後才有） */
+const PROFILE_COLUMNS = "display_name,full_name,gender,phone,id_last4";
+const PROFILE_COLUMNS_WITH_INSTAGRAM = `${PROFILE_COLUMNS},instagram`;
+
+/** 名單查詢的基礎欄位；withInstagram=false 係未跑 migration 的舊口徑 */
+const baseColumns = (withInstagram: boolean) =>
   "id,created_at,group_pref,weekly_freq,longest_run,payment_status," +
   "payment_amount_cents,payment_proof_path,admin_note," +
   "profile:profiles!event_registrations_user_id_fkey(" +
-  "display_name,full_name,gender,phone,id_last4)";
+  (withInstagram ? PROFILE_COLUMNS_WITH_INSTAGRAM : PROFILE_COLUMNS) +
+  ")";
 
 /** 出席點名欄位（migration-event-attendance.sql §1） */
 const ATTENDANCE_COLUMN = "attended_at";
@@ -198,9 +207,28 @@ export async function GET(request: Request) {
       }
     };
 
-    const [hasTierColumns, hasAttendance] = await Promise.all([
+    /** profiles 新欄位探測（例如 instagram；migration 未貼 → 唔選它） */
+    const profileColumnExists = async (column: string): Promise<boolean> => {
+      try {
+        const { error } = await supabase.from("profiles").select(column).limit(0);
+        if (!error) return true;
+        if (!isMissingColumn(error)) {
+          console.warn(
+            `[admin/hyrox] 探測 profiles.${column} 失敗（當作不存在）：`,
+            (error as { message?: unknown }).message
+          );
+        }
+        return false;
+      } catch (err) {
+        console.warn(`[admin/hyrox] 探測 profiles.${column} 例外：`, err);
+        return false;
+      }
+    };
+
+    const [hasTierColumns, hasAttendance, hasInstagram] = await Promise.all([
       columnExists("selected_tier_id"),
       columnExists(ATTENDANCE_COLUMN),
+      profileColumnExists("instagram"),
     ]);
 
     /**
@@ -211,8 +239,12 @@ export async function GET(request: Request) {
     // 免得管理員以為名單只有 500 人）
     const PAGE_LIMIT = 500;
 
-    const buildColumns = (withTier: boolean, withAttendanceCol: boolean) =>
-      BASE_COLUMNS +
+    const buildColumns = (
+      withTier: boolean,
+      withAttendanceCol: boolean,
+      withInstagram: boolean
+    ) =>
+      baseColumns(withInstagram) +
       (withTier ? `,${TIER_COLUMNS}` : "") +
       (withAttendanceCol ? `,${ATTENDANCE_COLUMN}` : "");
 
@@ -228,9 +260,17 @@ export async function GET(request: Request) {
 
     // 先試完整欄位；若仍因缺欄失敗（探測與查詢之間站主剛跑 migration 等邊界情況）
     // 就退回只有既有欄位的版本，名單本身照常回。
-    let result = await queryRows(buildColumns(hasTierColumns, hasAttendance));
+    let result = await queryRows(
+      buildColumns(hasTierColumns, hasAttendance, hasInstagram)
+    );
     if (result.error && isMissingColumn(result.error)) {
-      result = await queryRows(BASE_COLUMNS);
+      // profiles.instagram 未存在（migration 未貼）→ 先剝 instagram
+      result = await queryRows(
+        buildColumns(hasTierColumns, hasAttendance, false)
+      );
+    }
+    if (result.error && isMissingColumn(result.error)) {
+      result = await queryRows(baseColumns(false));
     }
 
     const { data, error } = result;
@@ -268,6 +308,7 @@ export async function GET(request: Request) {
       gender: r.profile?.gender ?? null,
       phone: r.profile?.phone ?? null,
       id_last4: r.profile?.id_last4 ?? null,
+      instagram: r.profile?.instagram ?? null,
       group_pref: r.group_pref,
       weekly_freq: r.weekly_freq,
       longest_run: r.longest_run,

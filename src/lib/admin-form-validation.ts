@@ -39,7 +39,7 @@ export const FORM_MSG = {
   capacityInvalid: `名額請填 ${FORM_CAPACITY_MIN}–${FORM_CAPACITY_MAX} 的整數。`,
   sortInvalid: `排序請填 ${FORM_SORT_MIN}–${FORM_SORT_MAX} 的整數。`,
   feeInvalid: "費用請填 0 或正數（澳門幣）。",
-  phoneInvalid: "電話請填 7–15 位數字（可加 +、-、空格）。",
+  phoneInvalid: "電話請填 7–15 位數字（可加 +、-、空格、*）。",
 } as const;
 
 /** 標題：trim 後 1–120 字；回傳錯誤字串或 null */
@@ -141,13 +141,15 @@ export function validateFeeYuan(value: string): string | null {
 /**
  * 一般聯絡電話（後台收款電話等）：選填，填了就要有 7–15 位數字。
  * 容許 +、-、空格、括號等常見寫法；去掉分隔符後必須全是數字。
+ * 2026-12-17 站主：收款電話可以輸入 * 遮蓋（例如 +853 66***054），
+ * * 當作一位數字（萬用字元）計入 7–15 位。
  * 澳門本地 8 位手機的嚴格口徑另見 src/lib/profile-fields.ts 的 normalizePhone。
  */
 export function validateContactPhone(value: string, required = false): string | null {
   const v = value.trim();
   if (v === "") return required ? "請填寫聯絡電話。" : null;
   const digits = v.replace(/[\s\-()]/g, "").replace(/^\+/, "");
-  if (!/^[0-9]+$/.test(digits) || digits.length < 7 || digits.length > 15) {
+  if (!/^[0-9*]+$/.test(digits) || digits.length < 7 || digits.length > 15) {
     return FORM_MSG.phoneInvalid;
   }
   return null;

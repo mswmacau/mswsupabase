@@ -6,19 +6,13 @@ import { safeNext } from "@/lib/safe-next";
 type CompletionFields = {
   full_name?: string | null;
   gender?: string | null;
-  id_last4?: string | null;
   phone?: string | null;
 };
 
 function needsCompletion(p: CompletionFields | null): boolean {
   if (!p) return true; // 還沒有 profiles 列（首次 OAuth 登入）＝視為未補齊
   const filled = (v?: string | null) => typeof v === "string" && v.trim() !== "";
-  return (
-    !filled(p.full_name) ||
-    !filled(p.gender) ||
-    !filled(p.id_last4) ||
-    !filled(p.phone)
-  );
+  return !filled(p.full_name) || !filled(p.gender) || !filled(p.phone);
 }
 
 /**
@@ -26,8 +20,8 @@ function needsCompletion(p: CompletionFields | null): boolean {
  * 一律回**相對路徑**的 Location，避免在反向代理後被導向內網 localhost。
  *
  * 換到 session 之後多做一件事（Google 註冊的人資料不齊）：
- * 若 full_name / gender / id_last4 / phone 任一為空 → 轉去 /complete-profile 補填，
- * 補完再回到原本的 next。
+ * 若 full_name / gender / phone 任一為空 → 轉去 /complete-profile 補填，
+ * 補完再回到原本的 next。（2026-12-17 起唔再要求 id_last4，改收 Instagram 選填。）
  */
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
@@ -74,7 +68,7 @@ export async function GET(request: NextRequest) {
 
   const { data: profile, error: profileError } = await supabase
     .from("profiles")
-    .select("full_name, gender, id_last4, phone")
+    .select("full_name, gender, phone")
     .eq("id", user.id)
     .maybeSingle();
 

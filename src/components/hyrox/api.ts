@@ -122,8 +122,9 @@ export type HyroxAnswerValue = string | number | string[] | null;
 /**
  * POST /api/hyrox/register 的請求 body。
  * 契約來源：src/app/api/hyrox/register/route.ts 檔頭（定稿）＋實際讀取的欄位：
- *   event_id, profile{full_name,gender,phone,id_last4}, selected_tier_id?,
+ *   event_id, profile{full_name,gender,phone,instagram?}, selected_tier_id?,
  *   answers?, disclaimer_accepted, proof_path?
+ *   （2026-12-17：profile 唔再收 id_last4，改收 Instagram 選填。）
  *
  * 舊三題（group_pref / weekly_freq / longest_run）沒有獨立欄位，
  * 它們只是預設題目 id，照樣放進 answers 內；後端只認 registration_config.fields
@@ -135,7 +136,8 @@ export interface RegisterPayload {
     full_name: string;
     gender: "male" | "female" | "undisclosed";
     phone: string;
-    id_last4: string;
+    /** Instagram 帳號（選填；2026-12-17 取代 id_last4） */
+    instagram?: string;
   };
   /** 多方案場次必填（有啟用 pricing_options 時）；無方案場次省略或 null → 後端沿用 events.fee_cents */
   selected_tier_id?: string | null;

@@ -15,18 +15,17 @@ export const metadata: Metadata = {
 type CompletionFields = {
   full_name?: string | null;
   gender?: string | null;
-  id_last4?: string | null;
   phone?: string | null;
+  /** Instagram 帳號（選填；2026-12-17 取代 id_last4） */
+  instagram?: string | null;
 };
 
 const filled = (v?: string | null) => typeof v === "string" && v.trim() !== "";
 
-/** 與 /auth/callback 同一個判斷：四欄齊了才算完成 */
+/** 與 /auth/callback 同一個判斷：姓名／性別／電話齊了就算完成（Instagram 選填，唔計） */
 function isComplete(p: CompletionFields | null): boolean {
   if (!p) return false;
-  return (
-    filled(p.full_name) && filled(p.gender) && filled(p.id_last4) && filled(p.phone)
-  );
+  return filled(p.full_name) && filled(p.gender) && filled(p.phone);
 }
 
 export default async function CompleteProfilePage({
@@ -48,7 +47,7 @@ export default async function CompleteProfilePage({
   if (supabase) {
     const { data } = await supabase
       .from("profiles")
-      .select("full_name, gender, id_last4, phone")
+      .select("full_name, gender, phone, instagram")
       .eq("id", user.id)
       .maybeSingle();
     profile = (data as CompletionFields | null) ?? null;
@@ -69,7 +68,7 @@ export default async function CompleteProfilePage({
       profile?.full_name?.trim() || meta.full_name?.trim() || meta.name?.trim() || "",
     gender: profile?.gender?.trim() ?? "",
     phone: profile?.phone?.trim() ?? "",
-    id_last4: profile?.id_last4?.trim() ?? "",
+    instagram: profile?.instagram?.trim() ?? "",
   };
 
   return (

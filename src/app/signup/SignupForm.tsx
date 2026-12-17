@@ -7,12 +7,12 @@ import { AlertCircle, ArrowRight, CheckCircle2, Loader2, MailCheck } from "lucid
 import { DEFAULT_PAGES, type SitePageSignup } from "@/lib/content";
 import { GoogleAuthButton } from "@/components/GoogleAuthButton";
 import { safeNext } from "@/lib/safe-next";
+import { INSTAGRAM_RE } from "@/lib/profile-fields";
 
 /** F-S1：密碼最短長度（前端較 API 嚴格，見交付說明） */
 const PASSWORD_MIN = 8;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_PATTERN = /^(\+853)?\d{8}$/;
-const ID_LAST4_PATTERN = /^\d{4}$/;
 
 /** 新增欄位的文案（SitePageSignup 沒有對應鍵，且 content.ts 不在本次改動範圍） */
 const MSG = {
@@ -20,7 +20,7 @@ const MSG = {
   display_name: "請填寫顯示名稱（2–20 字）。",
   gender: "請選擇性別。",
   phone: "請填寫 8 位數字電話號碼。",
-  id_last4: "請填寫身份證後四位（4 位數字）。",
+  instagram: "Instagram 帳號只能包含英文字母、數字、底線與點，最多 30 字。",
 } as const;
 
 /** blur 即時驗證要處理的欄位（單一來源，避免漏欄位） */
@@ -32,7 +32,7 @@ const FIELD_NAMES: FieldKey[] = [
   "display_name",
   "gender",
   "phone",
-  "id_last4",
+  "instagram",
 ];
 
 const GENDERS = [
@@ -49,7 +49,7 @@ type FieldKey =
   | "display_name"
   | "gender"
   | "phone"
-  | "id_last4";
+  | "instagram";
 type FieldErrors = Partial<Record<FieldKey, string>>;
 
 /** 電話正規化：去掉空白／括號／連字號，只留一個 +853 前綴 */
@@ -58,7 +58,7 @@ function normalizePhone(raw: string): string {
   return digits.replace(/^\+?853(?=\d{8}$)/, "+853");
 }
 
-/** 電郵格式、密碼長度、兩次密碼一致、姓名長度、暱稱長度、性別、電話、身份證後四位 */
+/** 電郵格式、密碼長度、兩次密碼一致、姓名長度、暱稱長度、性別、電話、Instagram（選填） */
 function validateFields(
   values: {
     email: string;
@@ -68,7 +68,7 @@ function validateFields(
     displayName: string;
     gender: string;
     phone: string;
-    idLast4: string;
+    instagram: string;
   },
   labels: SitePageSignup
 ): FieldErrors {
@@ -102,8 +102,10 @@ function validateFields(
     found.phone = MSG.phone;
   }
 
-  if (!ID_LAST4_PATTERN.test(values.idLast4.trim())) {
-    found.id_last4 = MSG.id_last4;
+  // Instagram 選填（2026-12-17 取代原「身份證後四位」）：唔填唔錯，填就要合格式
+  const instagram = values.instagram.trim().replace(/^@+/, "");
+  if (instagram !== "" && !INSTAGRAM_RE.test(instagram)) {
+    found.instagram = MSG.instagram;
   }
 
   return found;
@@ -147,7 +149,7 @@ export function SignupForm({
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   /*
    * M-08（2026-12-11）：私隱政策同意。
-   * 註冊收集姓名、性別、電話、身份證後四位，但原本全頁沒有同意勾選，
+   * 註冊收集姓名、性別、電話（2026-12-17 起以選填 Instagram 取代身份證後四位），但原本全頁沒有同意勾選，
    * 只有一句「註冊即表示同意活動規則」且沒有連到 /privacy。
    * 勾選狀態只在前端把關（後端契約未收這個欄位），但足以避免「未經同意收集」。
    */
@@ -164,7 +166,7 @@ export function SignupForm({
       displayName: String(fd.get("display_name") ?? ""),
       gender: String(fd.get("gender") ?? ""),
       phone: String(fd.get("phone") ?? ""),
-      idLast4: String(fd.get("id_last4") ?? ""),
+      instagram: String(fd.get("instagram") ?? ""),
     };
   }
 
@@ -222,7 +224,7 @@ export function SignupForm({
           full_name: values.fullName.trim(),
           gender: values.gender,
           phone: normalizePhone(values.phone),
-          id_last4: values.idLast4.trim(),
+          instagram: values.instagram.trim().replace(/^@+/, ""),
           privacy_accepted: true,
           next,
         }),
@@ -501,35 +503,33 @@ export function SignupForm({
           )}
         </div>
 
-        {/* 8 身份證後四位 */}
+        {/* 8 Instagram 帳號（選填；2026-12-17 取代原「身份證後四位」） */}
         <div>
-          <label className="label" htmlFor="id_last4">
-            身份證後四位
+          <label className="label" htmlFor="instagram">
+            Instagram 帳號（選填）
           </label>
           <input
-            id="id_last4"
-            name="id_last4"
+            id="instagram"
+            name="instagram"
             type="text"
-            inputMode="numeric"
             autoComplete="off"
-            required
-            maxLength={4}
-            placeholder="1234"
-            aria-invalid={fieldErrors.id_last4 ? true : undefined}
+            maxLength={31}
+            placeholder="@msw_street_workout"
+            aria-invalid={fieldErrors.instagram ? true : undefined}
             aria-describedby={
-              fieldErrors.id_last4
-                ? "id-last4-hint id-last4-error"
-                : "id-last4-hint"
+              fieldErrors.instagram
+                ? "instagram-hint instagram-error"
+                : "instagram-hint"
             }
-            className={`field ${fieldErrors.id_last4 ? "border-red-500/70" : ""}`}
+            className={`field ${fieldErrors.instagram ? "border-red-500/70" : ""}`}
           />
-          {fieldErrors.id_last4 && (
-            <p id="id-last4-error" className="mt-1.5 text-xs text-red-300">
-              {fieldErrors.id_last4}
+          {fieldErrors.instagram && (
+            <p id="instagram-error" className="mt-1.5 text-xs text-red-300">
+              {fieldErrors.instagram}
             </p>
           )}
-          <p id="id-last4-hint" className="mt-1.5 text-xs text-white/55">
-            用於活動報名及保險登記，只會儲存最後四位。
+          <p id="instagram-hint" className="mt-1.5 text-xs text-white/55">
+            選填，方便教練聯絡你；不填不影響報名。
           </p>
         </div>
 

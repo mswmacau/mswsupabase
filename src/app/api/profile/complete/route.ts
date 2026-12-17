@@ -1,18 +1,20 @@
 /**
  * /api/profile/complete — 登入會員補填／更新自己的實名資料
  *
- * POST { full_name, gender, phone, id_last4 } → 200 { ok: true }
+ * POST { full_name, gender, phone, instagram? } → 200 { ok: true }
  *
  * 契約來源：交付需求「付費活動（HYROX）＋會員實名資料」交付 2-3。
- * 資料表：profiles.full_name / gender / id_last4（migration-paid-events-1.sql A 段）
+ * 資料表：profiles.full_name / gender / phone / instagram
+ *   （full_name/gender/phone 見 migration-paid-events-1.sql A 段；instagram 見
+ *    migration-20261217-member-instagram.sql — 2026-12-17 取代 id_last4）
  *
  * 【檢查鏈】
  *   1) isSupabaseConfigured → 400 SUPABASE_NOT_CONFIGURED
  *   2) 客戶端初始化失敗 → 500（不假裝成功）
  *   3) 未登入 → 401 UNAUTHENTICATED（getUser() 走 Supabase Auth，非只讀 cookie）
  *   4) body 畸形 → 400 VALIDATION
- *   5) 四個欄位嚴格驗證（姓名 2–40 字、性別枚舉、澳門電話 8 位可帶 +853、
- *      證件後四位 4 位數字）→ 400 VALIDATION + fields
+ *   5) 欄位嚴格驗證（姓名 2–40 字、性別枚舉、澳門電話 8 位可帶 +853；
+ *      Instagram 選填，填了要合格式）→ 400 VALIDATION + fields
  *   6) 更新 profiles（只更新自己的列：where id = auth.uid()，另有 RLS
  *      profiles_update_own 雙重把關）→ 更新的列數為 0 時回 404
  *
@@ -57,17 +59,29 @@ export async function POST(request: Request) {
     const body = await readJson(request);
     if (!body) return jsonBadJson();
 
-    // 5) 四欄全必填（這支端點的用途就是「補完實名資料」）
+    // 5) 姓名／性別／電話必填（這支端點的用途就是「補完實名資料」）；Instagram 選填
     const parsed = parseRealNameFields(body, "required");
     if (!parsed.ok) return jsonValidation(parsed.fields);
-    const { full_name, gender, phone, id_last4 } = parsed.value;
+    const { full_name, gender, phone, instagram } = parsed.value;
 
     // 6) 只改自己的列；.select("id") 用來確認真的更新到 1 列
-    const { data: updated, error } = await supabase
+    let { data: updated, error } = await supabase
       .from("profiles")
-      .update({ full_name, gender, phone, id_last4 })
+      .update({ full_name, gender, phone, instagram })
       .eq("id", user.id)
       .select("id");
+
+    /*
+     * migration-20261217-member-instagram.sql 未貼時 profiles.instagram 未存在 →
+     * 42703 / PGRST204；退回唔寫 instagram（其餘欄位照更新），唔好 500。
+     */
+    if (error && (error.code === "42703" || error.code === "PGRST204")) {
+      ({ data: updated, error } = await supabase
+        .from("profiles")
+        .update({ full_name, gender, phone })
+        .eq("id", user.id)
+        .select("id"));
+    }
 
     if (error) {
       // 23514 = check 違反（DB 護欄與 API 驗證不一致時才會走到）

@@ -126,14 +126,22 @@ type RawRow = {
     gender: string | null;
     phone: string | null;
     id_last4: string | null;
+    /** 2026-12-17 起改收 Instagram（選填）；migration 未貼時 undefined */
+    instagram?: string | null;
   } | null;
 };
 
-const BASE_COLUMNS =
+/** profiles 嵌入欄位：舊欄位（一定存在）＋ instagram（migration-20261217 後才有） */
+const PROFILE_COLUMNS = "display_name,full_name,gender,phone,id_last4";
+const PROFILE_COLUMNS_WITH_INSTAGRAM = `${PROFILE_COLUMNS},instagram`;
+
+/** 查詢基礎欄位；withInstagram=false 係未跑 migration 的舊口徑 */
+const baseColumns = (withInstagram: boolean) =>
   "id,group_pref,weekly_freq,longest_run,payment_status,payment_amount_cents," +
   "admin_note,disclaimer_accepted_at,created_at," +
   "profile:profiles!event_registrations_user_id_fkey(" +
-  "display_name,full_name,gender,phone,id_last4)";
+  (withInstagram ? PROFILE_COLUMNS_WITH_INSTAGRAM : PROFILE_COLUMNS) +
+  ")";
 
 /** 出席點名欄位（migration-event-attendance.sql §1） */
 const ATTENDANCE_COLUMN = "attended_at";
@@ -392,13 +400,32 @@ export async function GET(request: Request) {
       }
     };
 
-    const [hasTierColumns, hasAttendance] = await Promise.all([
+    /** profiles 新欄位探測（例如 instagram；migration 未貼 → 唔選它） */
+    const profileColumnExists = async (column: string): Promise<boolean> => {
+      try {
+        const { error } = await supabase.from("profiles").select(column).limit(0);
+        if (!error) return true;
+        if (!isMissingColumn(error)) {
+          console.warn(
+            `[admin/hyrox/export] 探測 profiles.${column} 失敗（當作不存在）：`,
+            (error as { message?: unknown }).message
+          );
+        }
+        return false;
+      } catch (err) {
+        console.warn(`[admin/hyrox/export] 探測 profiles.${column} 例外：`, err);
+        return false;
+      }
+    };
+
+    const [hasTierColumns, hasAttendance, hasInstagram] = await Promise.all([
       columnExists("selected_tier_id"),
       columnExists(ATTENDANCE_COLUMN),
+      profileColumnExists("instagram"),
     ]);
 
     const columns =
-      BASE_COLUMNS +
+      baseColumns(hasInstagram) +
       (hasTierColumns ? `,${TIER_COLUMNS}` : "") +
       (hasAttendance ? `,${ATTENDANCE_COLUMN}` : "");
 
@@ -424,10 +451,20 @@ export async function GET(request: Request) {
       label: "HYROX 報名名單匯出",
       maxRows: MAX_ROWS,
       fetchPage: async (from, to) => {
-        const page = await queryPage(columns, from, to);
+        let page = await queryPage(columns, from, to);
         // 探測與查詢之間的競態（站主剛跑完 migration）→ 退回舊欄位，不讓匯出失敗
         if (page.error && isMissingColumn(page.error)) {
-          return queryPage(BASE_COLUMNS, from, to);
+          // profiles.instagram 未存在（migration 未貼）→ 先剝 instagram、保留方案／點名欄
+          page = await queryPage(
+            baseColumns(false) +
+              (hasTierColumns ? `,${TIER_COLUMNS}` : "") +
+              (hasAttendance ? `,${ATTENDANCE_COLUMN}` : ""),
+            from,
+            to
+          );
+        }
+        if (page.error && isMissingColumn(page.error)) {
+          page = await queryPage(baseColumns(false), from, to);
         }
         return page;
       },
@@ -450,6 +487,12 @@ export async function GET(request: Request) {
           csvCell(r.profile?.gender ? (GENDER_LABEL[r.profile.gender] ?? r.profile.gender) : "未填"),
       },
       { header: "電話", cell: (r) => phoneCell(r.profile?.phone) },
+      // 2026-12-17：新收 Instagram 帳號（選填；取代身份證後四位）。舊欄位保留，唔丟舊資料。
+      {
+        header: "Instagram",
+        cell: (r) =>
+          textCell(r.profile?.instagram ? `@${r.profile.instagram}` : ""),
+      },
       { header: "證件後四碼", cell: (r) => textCell(r.profile?.id_last4 ?? "") },
       // 單一價格場次（無方案）或 migration 未貼 → 沒有方案名稱可寫
       { header: "所選方案", cell: (r) => csvCell(r.selected_tier_label ?? "—") },

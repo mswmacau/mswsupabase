@@ -1078,7 +1078,11 @@ function ReviewCard({
           <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-3">
             <Cell k="性別" v={GENDER_LABEL[row.gender ?? ""] ?? "—"} />
             <Cell k="電話" v={row.phone || "—"} mono />
-            <Cell k="身份證後四位" v={row.id_last4 || "—"} mono />
+            <Cell
+              k="Instagram 帳號"
+              v={row.instagram ? `@${row.instagram}` : "—"}
+              mono
+            />
             <Cell k="報名時間" v={formatDateTime(row.created_at)} />
             <Cell
               k="自填金額"

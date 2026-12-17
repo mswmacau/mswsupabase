@@ -5,13 +5,15 @@ import { registrationRef } from "@/lib/ref-code";
 /**
  * src/components/hyrox/RegisterWizard.tsx — 三步報名流程（client）
  *
- * Step 1 確認資料（姓名／性別／電話／身份證後四位）＋ 收費方案單選 ＋ 動態問卷
+ * Step 1 確認資料（姓名／性別／電話／Instagram 選填）＋ 收費方案單選 ＋ 動態問卷
+ *        （2026-12-17 站主：取消「身份證後四位」必填，改收 Instagram 帳號（選填））
  * Step 2 免責聲明（條款全文 ＋ 必勾）
  * Step 3 方案摘要 ＋ 付款（付費→掃碼／上傳截圖；免費→直接確認）→ 提交
  *
  * 設計決定：
  *  - 三步的狀態都放在本元件，切步驟不重設（回到上一步資料還在）
- *  - 姓名等四欄若原本有缺，Step 1 標紅提示並擋下一步；四欄會隨報名一併送出，
+ *  - 姓名／性別／電話若原本有缺，Step 1 標紅提示並擋下一步；Instagram 選填，
+ *    只有填了格式不對才標紅；全部會隨報名一併送出，
  *    由 POST /api/hyrox/register 寫回會員檔（前端不另呼叫 profile API）
  *  - 收費方案與題目全部由 event.registration_config 驅動（後台可改）；
  *    **金額一律由伺服器依 selected_tier_id 決定**，前端只送 selected_tier_id 與
@@ -38,7 +40,11 @@ import {
 } from "lucide-react";
 import type { Gender, PaymentStatus } from "@/lib/types";
 // 驗證規則與後端共用同一份（src/lib/profile-fields.ts），避免前端放行、後端退回
-import { FULL_NAME_MAX, normalizePhone } from "@/lib/profile-fields";
+import {
+  FULL_NAME_MAX,
+  normalizeInstagram,
+  normalizePhone,
+} from "@/lib/profile-fields";
 import {
   validateAndNormalizeSubmission,
   type HyroxFormField,
@@ -75,7 +81,8 @@ export interface RegisterWizardProps {
     full_name: string | null;
     gender: Gender | null;
     phone: string | null;
-    id_last4: string | null;
+    /** Instagram 帳號（選填；2026-12-17 取代 id_last4） */
+    instagram: string | null;
   };
   paidEventBonus?: number;
 }
@@ -105,7 +112,7 @@ export function RegisterWizard({
   const [fullName, setFullName] = useState(profile.full_name ?? "");
   const [gender, setGender] = useState<Gender | "">(profile.gender ?? "");
   const [phone, setPhone] = useState(profile.phone ?? "");
-  const [idLast4, setIdLast4] = useState(profile.id_last4 ?? "");
+  const [instagram, setInstagram] = useState(profile.instagram ?? "");
 
   // Step 1：收費方案（預設不預選——避免手快按下一步就誤送一個方案）
   const [tierId, setTierId] = useState("");
@@ -173,8 +180,9 @@ export function RegisterWizard({
     gender: gender === "",
     // 8 位澳門手機（可帶 +853）；規則直接用後端的 normalizePhone
     phone: normalizePhone(phone.trim()) === null,
-    // 後端只收 4 位數字（/^[0-9]{4}$/），前端先擋，免得送出去才被退回
-    id_last4: !/^[0-9]{4}$/.test(idLast4.trim()),
+    // Instagram 選填（2026-12-17 取代身份證後四位）：可以空，填了就要合格式
+    instagram:
+      instagram.trim() !== "" && normalizeInstagram(instagram) === null,
   };
   const missingKeys = Object.entries(missing)
     .filter(([, v]) => v)
@@ -207,7 +215,7 @@ export function RegisterWizard({
         setError({
           code: "VALIDATION",
           message:
-            "請先補齊標紅的欄位：姓名（2–40 字）、性別、8 位澳門電話、身份證後四位數字。",
+            "請先補齊標紅的欄位：姓名（2–40 字）、性別、8 位澳門電話（Instagram 有填就要格式正確）。",
         });
         return;
       }
@@ -251,7 +259,7 @@ export function RegisterWizard({
         full_name: fullName.trim(),
         gender: gender as Gender,
         phone: phone.trim(),
-        id_last4: idLast4.trim(),
+        instagram: instagram.trim(),
       },
       // 有啟用方案才送 selected_tier_id；沒有方案設定的場次不送（後端沿用 fee_cents）
       ...(hasTiers && selectedTier ? { selected_tier_id: selectedTier.id } : {}),
@@ -487,28 +495,27 @@ export function RegisterWizard({
             </div>
 
             <div className="min-w-0">
-              <label className="label" htmlFor="id_last4">
-                身份證後四位
+              <label className="label" htmlFor="instagram">
+                Instagram 帳號（選填）
               </label>
               <input
-                id="id_last4"
-                name="id_last4"
+                id="instagram"
+                name="instagram"
                 type="text"
-                inputMode="numeric"
-                pattern="[0-9]{4}"
-                maxLength={4}
-                value={idLast4}
-                onChange={(e) => setIdLast4(e.target.value)}
-                aria-invalid={missing.id_last4 || undefined}
-                aria-describedby="id_last4_hint"
-                className={`field ${missing.id_last4 ? "border-red-500/70" : ""}`}
-                placeholder="例如 1234"
+                autoComplete="off"
+                maxLength={31}
+                value={instagram}
+                onChange={(e) => setInstagram(e.target.value)}
+                aria-invalid={missing.instagram || undefined}
+                aria-describedby="instagram_hint"
+                className={`field ${missing.instagram ? "border-red-500/70" : ""}`}
+                placeholder="@msw_street_workout"
               />
               <p
-                id="id_last4_hint"
+                id="instagram_hint"
                 className="mt-1.5 break-words text-[11px] leading-relaxed text-white/50"
               >
-                只會儲存最後四位數字，用於活動報名及保險登記。
+                選填，方便教練聯絡你；不填不影響報名。
               </p>
             </div>
           </div>
@@ -1096,8 +1103,8 @@ function fieldLabel(key: string): string {
       return "性別";
     case "phone":
       return "電話";
-    case "id_last4":
-      return "身份證後四位（4 位數字）";
+    case "instagram":
+      return "Instagram 帳號（選填；格式：英文字母、數字、底線與點）";
     default:
       return key;
   }

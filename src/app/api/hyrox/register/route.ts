@@ -2,7 +2,7 @@
  * POST /api/hyrox/register — 會員報名 HYROX 付費場次（同時上傳付款截圖）
  *
  * 契約（定稿）：
- *   { event_id, profile:{full_name,gender,phone,id_last4},
+ *   { event_id, profile:{full_name,gender,phone,instagram?},
  *     selected_tier_id?,                       // 多方案場次必填
  *     answers:{...題目 id → 答案},              // 題目由場次 registration_config.fields 決定
  *     disclaimer_accepted:true, proof_path:"<uid>/1699999999-abcd.jpg" }
@@ -15,7 +15,7 @@
  *   5) status ≠ 'published' 或 event_date < today → 400 EVENT_CLOSED
  *   6) disclaimer_accepted ≠ true → 400 DISCLAIMER_REQUIRED
  *   7) 方案／問卷（validateAndNormalizeSubmission）→ 400 VALIDATION（fields 逐項）
- *   8) profile 四欄（required 模式）→ 400 VALIDATION
+ *   8) profile 姓名／性別／電話（required 模式）→ 400 VALIDATION（Instagram 選填）
  *   9) proof_path 缺漏／不是自己的目錄／物件不存在 → 400 PROOF_REQUIRED（免費方案略過）
  *   10) 已報名               → 409 ALREADY_REGISTERED（unique 23505 為最終防線）
  *
@@ -232,14 +232,15 @@ export async function POST(request: Request) {
     const effectiveFeeCents =
       submission.amount_cents ?? (Number.isFinite(eventFee) ? Math.max(0, Math.trunc(eventFee)) : 0);
 
-    // 8) 實名四欄（與 /api/profile/complete 共用同一支驗證器，口徑完全一致）
+    // 8) 實名欄位（與 /api/profile/complete 共用同一支驗證器，口徑完全一致；
+    //    2026-12-17：姓名／性別／電話必填，Instagram 選填、不再收 id_last4）
     const profileInput =
       typeof body.profile === "object" && body.profile !== null && !Array.isArray(body.profile)
         ? (body.profile as Record<string, unknown>)
         : {};
     const parsedProfile = parseRealNameFields(profileInput, "required");
     if (!parsedProfile.ok) return jsonValidation(parsedProfile.fields);
-    const { full_name, gender, phone, id_last4 } = parsedProfile.value;
+    const { full_name, gender, phone, instagram } = parsedProfile.value;
 
     /*
      * 9) 付款截圖：
@@ -288,10 +289,21 @@ export async function POST(request: Request) {
     }
 
     // ① 實名資料同步回 profiles（只改自己那一列；RLS profiles_update_own 雙重把關）
-    const { error: profileErr } = await supabase
+    let { error: profileErr } = await supabase
       .from("profiles")
-      .update({ full_name, gender, phone, id_last4 })
+      .update({ full_name, gender, phone, instagram })
       .eq("id", user.id);
+
+    /*
+     * migration-20261217-member-instagram.sql 未貼時 profiles.instagram 未存在 →
+     * 42703 / PGRST204；退回舊欄位照更新，唔好 500。
+     */
+    if (profileErr && (profileErr.code === "42703" || profileErr.code === "PGRST204")) {
+      ({ error: profileErr } = await supabase
+        .from("profiles")
+        .update({ full_name, gender, phone })
+        .eq("id", user.id));
+    }
 
     if (profileErr) {
       // 23514 = check 違反、22001 = 字串過長：DB 護欄與 API 驗證不一致才會走到
