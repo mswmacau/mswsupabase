@@ -56,6 +56,13 @@ export interface Event {
   /** 付款說明 */
   payment_note?: string | null;
   /**
+   * 攝影師雲端相簿網址（外部連結；migration-races.sql 加在 events 的欄位）。
+   * HYROX 詳情頁「相片回顧」有值時，前台會用 iframe 嵌入這個相簿。
+   */
+  album_url?: string | null;
+  /** 相簿連結文字（可空；空值時前台用預設文案） */
+  album_label?: string | null;
+  /**
    * 戶外 HYROX 報名流程與表單設定（migration-20261208-hyrox-form-builder.sql）。
    * null／undefined = 沿用系統預設三步與預設三題；由 resolveRegistrationConfig()
    * 安全合併，舊場次與「migration 未貼」兩種情況都不會壞。

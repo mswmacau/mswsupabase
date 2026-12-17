@@ -594,7 +594,7 @@ export default async function HyroxPage() {
                       </p>
                       <p className="mt-1.5 inline-flex items-center gap-1.5 text-xs text-white/55">
                         <Camera size={13} className="text-vital-bright" />
-                        {photoCountLabel(e.photo_count)}
+                        {e.album_url ? "相片回顧" : photoCountLabel(e.photo_count)}
                       </p>
                     </div>
                     <ArrowRight

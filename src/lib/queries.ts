@@ -1136,13 +1136,26 @@ const HYROX_EVENT_BASE_COLUMNS =
   "id,title,subtitle,body,event_date,end_date,start_time,end_time,location," +
   "capacity,fee_cents,payment_qr_path,payment_phone,payment_note,status,sort_order,cover_path,series";
 
-const HYROX_EVENT_COLUMNS = `${HYROX_EVENT_BASE_COLUMNS},registration_config`;
+/** 相簿欄位（migration-races.sql 加在 events；2026-12-17 HYROX 相片回顧嵌入用） */
+const HYROX_ALBUM_COLUMNS = "album_url,album_label";
 
-/** 本 instance 內實際可用的 events select 字串（migration 未貼 → 不含 registration_config） */
+/**
+ * 本 instance 內實際可用的 events select 字串。
+ *
+ * 兩個選配欄位群各自探測，未貼對應 migration 時自動略過：
+ *   · registration_config → migration-20261208-hyrox-form-builder.sql
+ *   · album_url / album_label → migration-races.sql（2026-12-17 起 HYROX 也用）
+ * 這樣無論客戶貼到哪一支，前台／後台都不會 42703 整支 400。
+ */
 async function hyroxEventColumns(): Promise<string> {
-  return (await hasColumn("events", "registration_config"))
-    ? HYROX_EVENT_COLUMNS
-    : HYROX_EVENT_BASE_COLUMNS;
+  const [hasConfig, hasAlbum] = await Promise.all([
+    hasColumn("events", "registration_config"),
+    hasColumn("events", "album_url"),
+  ]);
+  let cols = HYROX_EVENT_BASE_COLUMNS;
+  if (hasConfig) cols += ",registration_config";
+  if (hasAlbum) cols += `,${HYROX_ALBUM_COLUMNS}`;
+  return cols;
 }
 
 /** 前台：已上架的 HYROX 場次（快取 60 秒；event_date 升冪、null 排前） */
@@ -1447,8 +1460,16 @@ export async function getEventPhotos(eventId: string): Promise<EventPhoto[]> {
 }
 
 /**
- * 往期場次（series='hyrox' 且 status='archived'），event_date 降冪
- * （最近結束的排最前；日期待定的排最後），並帶每場的相片數 photo_count。
+ * 往期場次（series='hyrox'），event_date 降冪（最近結束的排最前；
+ * 日期待定的排最後），並帶每場的相片數 photo_count。
+ *
+ * 【2026-12-17 站主要求「完賽翌日自動轉往期」】
+ * 往期 = 已下架（archived）**或**「已上架（published）但 event_date 已過今日」。
+ * 以前只認 status='archived'，場次完賽後要人手在後台按「下架」才會轉往期，
+ * 12/16 場次 12/17 當日就兩邊都不見（不在下一場、不在往期）。
+ * 現在走日期判斷：event_date < 今日（澳門時區）即自動列入往期，
+ * 後台仍然可以手動「下架」提前歸檔，兩種都收。
+ * 「下一場」由 pickNextEvent() 只挑 event_date >= 今日，不會重複顯示。
  *
  * photo_count 用 PostgREST 的內嵌聚合 event_photos(count) 一次取回，
  * 不需要 N+1 查詢；攤平時對任何異常形狀（缺欄位、null、非陣列）都回 0，
@@ -1459,11 +1480,12 @@ export async function getHyroxPastEvents(): Promise<HyroxPastEvent[]> {
     cache(async (): Promise<HyroxPastEvent[]> => {
       const supabase = anonClient();
       if (!supabase) return [];
+      const today = todayISO();
       const { data, error } = await supabase
         .from("events")
         .select(`${await hyroxEventColumns()},photos:event_photos(count)`)
         .eq("series", "hyrox")
-        .eq("status", "archived")
+        .or(`status.eq.archived,and(status.eq.published,event_date.lt.${today})`)
         .order("event_date", { ascending: false, nullsFirst: false })
         .order("sort_order", { ascending: false })
         .limit(50);

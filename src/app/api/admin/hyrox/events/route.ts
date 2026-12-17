@@ -66,7 +66,9 @@ const EVENT_BASE_COLUMNS =
  * 這條路徑也是 Wave 3 的降級硬要求。
  */
 const CONFIG_COLUMN = "registration_config";
-const EVENT_COLUMNS = `${EVENT_BASE_COLUMNS},${CONFIG_COLUMN}`;
+// album_url / album_label：2026-12-17 起「相片回顧」可嵌入攝影師相簿（拍立享）。
+// 兩欄由 migration-races.sql 加在 events；舊庫沒有時 selectEventColumns 會退回 base。
+const EVENT_COLUMNS = `${EVENT_BASE_COLUMNS},${CONFIG_COLUMN},album_url,album_label`;
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 /** cover_path 的 DB check（schema-r6.sql events.cover_path） */
@@ -183,6 +185,23 @@ function parseEventFields(
 
   const payNote = parseText(body, "payment_note", 300, fields, "付款說明請填 300 字以內。");
   if (payNote.provided) patch.payment_note = payNote.value;
+
+  /*
+   * ---- album_url / album_label（2026-12-17 相片回顧嵌入拍立享相簿）----
+   * 只收 http(s) 網址、最長 500 字；留空 = 清空（前台退回站內上傳相片）。
+   * album_label 是「在新視窗開啟相簿」按鈕文字，留空用前台預設文案。
+   */
+  const albumUrl = parseText(body, "album_url", 500, fields, "相簿網址請填 500 字以內。");
+  if (albumUrl.provided) {
+    if (albumUrl.value && !/^https?:\/\//i.test(albumUrl.value)) {
+      fields.album_url = "相簿網址必須是 http／https 開頭的網址。";
+    } else {
+      patch.album_url = albumUrl.value;
+    }
+  }
+
+  const albumLabel = parseText(body, "album_label", 20, fields, "相簿連結文字請填 20 字以內。");
+  if (albumLabel.provided) patch.album_label = albumLabel.value;
 
   /* ---- capacity（null 或 1–99999）---- */
   if (provided("capacity")) {

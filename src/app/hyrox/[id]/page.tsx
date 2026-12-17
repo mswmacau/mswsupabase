@@ -26,6 +26,7 @@ import { publicAssetUrl } from "@/lib/assets";
 import { getCurrentUser } from "@/lib/supabase/server";
 import { formatDate, isEventStarted, todayISO, weekdayLabel } from "@/lib/utils";
 import { PhotoGallery } from "@/components/hyrox/PhotoGallery";
+import { AlbumEmbed } from "@/components/hyrox/AlbumEmbed";
 import { loadEventPhotos, loadPastEvent } from "@/components/hyrox/data";
 import { RegisterBar, type RegisterBarState } from "./RegisterBar";
 import {
@@ -220,23 +221,36 @@ export default async function HyroxEventDetailPage({ params }: PageProps) {
 
       {/* ===== 相片回顧 =====
           M-04：活動未結束且一張相都未有 → 整段不渲染。
-          原本無條件顯示，12/16 的場次在 12/10 就寫「當日相片正在整理」。 */}
-      {ended || galleryPhotos.length > 0 ? (
+          原本無條件顯示，12/16 的場次在 12/10 就寫「當日相片正在整理」。
+          2026-12-17：後台填了「相簿網址」（album_url）→ 用 iframe 嵌入攝影師相簿
+          （拍立享），相簿本身已含全部相片；標題列副標改成「當日攝影師相片」。
+          沒填相簿網址 → 照舊用站內上傳的 PhotoGallery。 */}
+      {ended || galleryPhotos.length > 0 || event.album_url ? (
         <section className="section-pad container-msw">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <h2 className="flex items-center gap-2 text-2xl font-black tracking-tight md:text-3xl">
               <Camera size={22} className="text-white/45" /> 相片回顧
             </h2>
             <p className="text-xs text-white/50">
-              {galleryPhotos.length > 0
-                ? `共 ${galleryPhotos.length} 張，點相片睇大圖`
-                : "相片陸續補上"}
+              {event.album_url
+                ? "當日攝影師相片"
+                : galleryPhotos.length > 0
+                  ? `共 ${galleryPhotos.length} 張，點相片睇大圖`
+                  : "相片陸續補上"}
             </p>
           </div>
 
-          <div className="mt-6">
-            <PhotoGallery photos={galleryPhotos} />
-          </div>
+          {event.album_url ? (
+            <AlbumEmbed
+              url={event.album_url}
+              title={`${event.title}${date ? ` ${date}` : ""} 攝影師相片回顧`}
+              linkLabel={event.album_label}
+            />
+          ) : (
+            <div className="mt-6">
+              <PhotoGallery photos={galleryPhotos} />
+            </div>
+          )}
         </section>
       ) : null}
 

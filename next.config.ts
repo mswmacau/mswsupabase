@@ -156,6 +156,13 @@ const nextConfig: NextConfig = {
       // ISSUE-61 & B-01：REST / Auth / Realtime 與 Storage 直傳只限本專案；
       // 補上 data: 供自架 Tesseract WASM 內部 fetch base64 payload，消除 console CSP 報錯
       `connect-src 'self' data: https://${SUPABASE_HOST} wss://${SUPABASE_HOST} https://${SUPABASE_STORAGE_HOST}`,
+      /*
+       * frame-src（2026-12-17，HYROX 相片回顧嵌入拍立享相簿）：
+       * 詳情頁 /hyrox/[id] 用 <iframe> 嵌入當日攝影師的拍立享相簿
+       * （https://live.pailixiang.com/album/...）。沒這條會落回 default-src
+       * 'self'，瀏覽器直接以 CSP 擋掉 iframe。只放行這一個來源，不用萬用字元。
+       */
+      "frame-src https://live.pailixiang.com",
       "object-src 'none'",
       "base-uri 'self'",
       "form-action 'self'",

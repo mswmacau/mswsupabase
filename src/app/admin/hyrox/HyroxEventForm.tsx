@@ -83,6 +83,9 @@ export function HyroxEventForm({
   const [qrPath, setQrPath] = useState<string | null>(
     event?.payment_qr_path ?? null
   );
+  // 2026-12-17：相片回顧嵌入相簿（拍立享）
+  const [albumUrl, setAlbumUrl] = useState(event?.album_url ?? "");
+  const [albumLabel, setAlbumLabel] = useState(event?.album_label ?? "");
   const [status, setStatus] = useState<string>(event?.status ?? "draft");
 
   const [pending, setPending] = useState(false);
@@ -163,6 +166,11 @@ export function HyroxEventForm({
     const phoneErr = validateContactPhone(paymentPhone);
     if (phoneErr) localFields.payment_phone = phoneErr;
 
+    // 相簿網址：選填；填了必須是 http(s)
+    if (albumUrl.trim() && !/^https?:\/\//i.test(albumUrl.trim())) {
+      localFields.album_url = "相簿網址必須是 http／https 開頭的網址。";
+    }
+
     const feeNum = Number(feeYuan);
     if (Object.keys(localFields).length > 0) {
       setFieldErrors(localFields);
@@ -193,6 +201,8 @@ export function HyroxEventForm({
       payment_qr_path: qrPath,
       payment_phone: paymentPhone.trim() === "" ? null : paymentPhone.trim(),
       payment_note: paymentNote.trim() === "" ? null : paymentNote.trim(),
+      album_url: albumUrl.trim() === "" ? null : albumUrl.trim(),
+      album_label: albumLabel.trim() === "" ? null : albumLabel.trim(),
       status,
     };
 
@@ -470,6 +480,63 @@ export function HyroxEventForm({
             </Field>
           </div>
         </div>
+
+        {/* ===== 相片回顧相簿（外部連結；2026-12-17） =====
+            填了網址，前台詳情頁「相片回顧」會用 iframe 嵌入相簿（拍立享）；
+            留空則照舊用下面上傳的站內相片。任何狀態都顯示，方便先填網址。 */}
+        {isEdit && (
+          <div className="rounded-xl border border-ink-line bg-black/20 p-4">
+            <p className="text-sm font-semibold text-white/85">
+              相片回顧相簿（外部連結）
+            </p>
+            <p className="mt-1 break-words text-xs leading-relaxed text-white/50">
+              填寫後，前台詳情頁「相片回顧」會嵌入這個相簿（例如拍立享）。留空則用站內上傳的相片。
+            </p>
+            <div className="mt-3 grid gap-4 sm:grid-cols-2">
+              <Field
+                label="相簿網址"
+                htmlFor="hx-album-url"
+                hint="https:// 開頭，最長 500 字"
+                error={fieldErrors.album_url}
+                className="sm:col-span-2"
+              >
+                <input
+                  id="hx-album-url"
+                  type="url"
+                  inputMode="url"
+                  autoComplete="off"
+                  className="field"
+                  value={albumUrl}
+                  maxLength={500}
+                  onChange={(e) => {
+                    setAlbumUrl(e.target.value);
+                    clearFieldError("album_url");
+                  }}
+                  placeholder="https://live.pailixiang.com/album/…"
+                  aria-invalid={fieldErrors.album_url ? true : undefined}
+                />
+              </Field>
+              <Field
+                label="連結文字"
+                htmlFor="hx-album-label"
+                hint="留空 = 在新視窗開啟相簿（最長 20 字）"
+                error={fieldErrors.album_label}
+              >
+                <input
+                  id="hx-album-label"
+                  className="field"
+                  value={albumLabel}
+                  maxLength={20}
+                  onChange={(e) => {
+                    setAlbumLabel(e.target.value);
+                    clearFieldError("album_label");
+                  }}
+                  placeholder="在新視窗開啟相簿"
+                />
+              </Field>
+            </div>
+          </div>
+        )}
 
         {/* ===== 回顧相片（存過一次、且已下架或有日期才顯示） ===== */}
         {showPhotos && event?.id && (
