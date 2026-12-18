@@ -16,9 +16,10 @@
  *
  * 需求 2（20261128）：新增 cropMode。預設 "none" ＝ 行為與改動前**完全一樣**
  *       （6 個既有呼叫端不傳這個 prop，一條程式都不會走到新分支）。
- *       "dual"／"square" 時選檔後先開 ImageCropDialog，確認後才把裁好的
- *       File（桌面上＋手機版）交給既有的 uploadImageFile() 壓縮上傳——
+ *       "dual"／"square"／"coach"（2026-12-18 新增）時選檔後先開 ImageCropDialog，
+ *       確認後才把裁好的 File 交給既有的 uploadImageFile() 壓縮上傳——
  *       壓縮規則（長邊 1600、≤1.2MB）沒有第二套。
+ *       "coach" 的兩張＝教練卡照片（第 1 個參數）＋頭像（第 2 個參數）。
  *       onChange 的第二個參數是 optional：舊呼叫端的 `(p) => …` 不受影響。
  */
 
@@ -37,8 +38,9 @@ export interface AssetUploaderProps {
   kind: "event" | "logo" | "hero" | "coach" | "reward";
   value: string | null;
   /**
-   * 第一個參數是桌面版路徑；第二個參數只有 cropMode 不是 "none" 時才可能出現
-   * （"square" 一律是 null／undefined）。既有呼叫端可以只寫 `(p) => …`。
+   * 第一個參數＝主圖（`dual`＝電腦版、`square`＝1:1、`coach`＝教練卡照片 3:4）；
+   * 第二個參數只在 `cropMode !== "none"` 時可能出現（`dual`＝手機版路徑、
+   * `coach`＝頭像路徑；`square` 一律 null）。既有呼叫端只寫 `(p) => …` 不受影響。
    */
   onChange: (path: string | null, mobilePath?: string | null) => void;
   disabled?: boolean;
@@ -47,7 +49,8 @@ export interface AssetUploaderProps {
   /**
    * "none"（預設）＝維持現況，選檔即上傳；
    * "dual"＝先裁剪，一次輸出 16:9（桌面）＋4:3（手機）；
-   * "square"＝先裁剪，只輸出 1:1 一張。
+   * "square"＝先裁剪，只輸出 1:1 一張；
+   * "coach"＝先裁剪，一次輸出教練卡照片 3:4（900×1200）＋頭像 1:1（512×512）。
    */
   cropMode?: ImageCropMode | "none";
 }
@@ -57,7 +60,7 @@ const KIND_HINTS: Record<AssetUploaderProps["kind"], string> = {
   logo: "建議 512×512 正方形。",
   hero: "建議 1600×900。",
   event: "活動封面；建議 1600×900（16:9），不符比例會被裁切。",
-  coach: "建議 900×1200 直式（3:4）。",
+  coach: "選檔後裁剪：教練卡照片 3:4（輸出 900×1200）＋ 頭像 1:1（輸出 512×512）。",
   reward: "禮品圖；建議 800×800 正方形，不符比例會被裁切。",
 };
 

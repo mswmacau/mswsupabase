@@ -26,7 +26,7 @@ import { registrationRef } from "@/lib/ref-code";
  *  - 錯誤一律顯示可讀中文＋可行動連結（依契約 code 分流），不靜默失敗
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -56,6 +56,7 @@ import { UPLOAD_LIMIT_HINT } from "@/lib/upload";
 import { DisclaimerText } from "./DisclaimerText";
 import { ProofUploader } from "./ProofUploader";
 import { postHyrox, type RegisterResponse } from "./api";
+import { fireConfettiFrom } from "@/components/fx/confetti";
 
 type Step = 1 | 2 | 3;
 
@@ -137,6 +138,12 @@ export function RegisterWizard({
     id: string;
     payment_status: PaymentStatus;
   } | null>(null);
+  /** 成功卡（報名成功彩帶由它標題列爆發，方案書 §5.3-D） */
+  const cardRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (done) fireConfettiFrom(cardRef.current, { origin: "top" });
+  }, [done]);
 
   const tiers: HyroxPricingOption[] = useMemo(
     () => config.pricing_options.filter((o) => o.enabled),
@@ -286,7 +293,7 @@ export function RegisterWizard({
   /* ================= 成功卡 ================= */
   if (done) {
     return (
-      <div className="card-dark p-6 md:p-8">
+      <div ref={cardRef} className="card-dark p-6 md:p-8">
         <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.18em] text-emerald-300">
           <CheckCircle2 size={15} /> 已提交
         </div>

@@ -889,10 +889,12 @@ export default async function HomePage({
             <span className="text-accent-blue block text-[0.4em] font-semibold uppercase tracking-[0.22em]">
               {monthLabel(month)}
             </span>
-            <span className="block">排行榜</span>
+            <span className="block">
+              每月累積<mark className="run-mark">跑步</mark>排行榜
+            </span>
           </h2>
           <p className="mt-4 max-w-sm text-sm leading-relaxed text-white/70">
-            依當月已確認的跑步里程排序。
+            當月經後台確認的跑步里程排序，每月重新起算。
           </p>
           <Link
             href="/leaderboard"

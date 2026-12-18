@@ -1,0 +1,1358 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2026-12-18 UI 修改預覽（非正式頁面）</title>
+<style>
+/* ============================================================
+ * 2026-12-18 UI 修改預覽 — 自包含靜態頁（不引用任何外部資源）
+ * 色彩 / 字體 / 切角 / 動效緩動沿用站內 globals.css 的 token 值：
+ *   --color-ink #0f0f0f、ink-soft #161616、ink-line #262626、
+ *   cobalt #0047ab、cobalt-bright #0057ff、vital #e3001b、
+ *   vital-bright #ff2d2d、gold #d4af37、silver #c0c0c0、bronze #cd7f32
+ *   --ease-msw cubic-bezier(0.22, 1, 0.36, 1)
+ * 此頁只做預覽，未改動 src/ 任何檔案。
+ * ============================================================ */
+:root{
+  --ink:#0f0f0f; --ink-soft:#161616; --ink-line:#262626;
+  --cobalt:#0047ab; --cobalt-bright:#0057ff;
+  --vital:#e3001b; --vital-bright:#ff2d2d;
+  --gold:#d4af37; --silver:#c0c0c0; --bronze:#cd7f32;
+  --white:#ffffff;
+  --muted:rgba(255,255,255,.72);
+  --faint:rgba(255,255,255,.45);
+  --hair:rgba(255,255,255,.10);
+  --hair-strong:rgba(255,255,255,.16);
+  --ease-msw:cubic-bezier(0.22, 1, 0.36, 1);
+  --font:-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "PingFang SC",
+    "Microsoft JhengHei", "Microsoft YaHei", "Noto Sans TC", "Helvetica Neue", Arial, sans-serif;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0; background:var(--ink); color:#fff; font-family:var(--font);
+  -webkit-font-smoothing:antialiased; line-height:1.5;
+}
+/* 全站噪點（同站內 body::after） */
+body::after{
+  content:""; position:fixed; inset:0; z-index:95; pointer-events:none; opacity:.04;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='4' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size:180px 180px;
+}
+h1,h2,h3,p,ul,ol,figure{margin:0}
+ul,ol{padding:0;list-style:none}
+a{color:inherit}
+button{font-family:inherit}
+code{font-family:ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; font-size:.9em; color:rgba(255,255,255,.82); background:rgba(255,255,255,.06); padding:1px 5px; border-radius:4px}
+
+.wrap{max-width:1200px; margin-inline:auto; padding-inline:20px}
+.eyebrow{
+  display:inline-flex; align-items:center; gap:.6rem;
+  font-size:11px; font-weight:600; letter-spacing:.22em; text-transform:uppercase; color:var(--vital-bright);
+}
+.eyebrow::before{content:""; display:block; width:22px; height:1px; flex:none; background:currentColor; opacity:.85}
+.display-xl{font-size:clamp(2.25rem, 6vw, 4.5rem); font-weight:900; line-height:.92; letter-spacing:-.03em}
+
+/* ---------- 頁首（非正式頁面提示） ---------- */
+.top{border-bottom:1px solid var(--ink-line); background:linear-gradient(180deg, #131313, var(--ink)); position:relative; overflow:hidden}
+.top .wrap{padding-block:26px 20px}
+.top-title{font-size:clamp(1.5rem, 3vw, 2rem); font-weight:900; letter-spacing:-.02em; margin-top:10px; line-height:1.15}
+.top-sub{margin-top:8px; font-size:13px; color:var(--muted); max-width:72ch}
+.top-meta{margin-top:8px; font-size:12px; color:var(--faint); line-height:1.7}
+.jump{display:flex; flex-wrap:wrap; gap:8px; margin-top:14px}
+.jump a{
+  display:inline-flex; align-items:center; min-height:34px; padding:4px 12px;
+  border:1px solid var(--hair); background:rgba(255,255,255,.03);
+  font-size:12px; font-weight:600; text-decoration:none; color:rgba(255,255,255,.82);
+  border-radius:4px;
+  clip-path:polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 6px 100%, 0 calc(100% - 6px));
+  transition:border-color .2s, background-color .2s;
+}
+.jump a:hover{border-color:rgba(255,255,255,.35); background:rgba(255,255,255,.08)}
+.jump a b{color:var(--vital-bright); margin-right:6px; font-variant-numeric:tabular-nums}
+
+/* ---------- 區塊標頭 ---------- */
+.demo{padding:34px 0 46px; border-bottom:1px solid rgba(255,255,255,.07)}
+.demo-head{display:flex; flex-wrap:wrap; align-items:center; gap:10px 12px}
+.req{
+  display:inline-flex; align-items:center; min-height:24px; padding:2px 9px;
+  font-size:11px; font-weight:800; letter-spacing:.12em; color:var(--vital-bright);
+  border:1px solid color-mix(in srgb, var(--vital) 55%, transparent);
+  background:color-mix(in srgb, var(--vital) 12%, transparent); border-radius:3px;
+}
+.demo-head h2{font-size:clamp(1.15rem, 2vw, 1.45rem); font-weight:900; letter-spacing:-.01em; line-height:1.25}
+.demo-sub{width:100%; font-size:13px; color:var(--muted); line-height:1.7}
+
+/* ---------- 需求 2：排行榜標題 ---------- */
+.variants{display:grid; gap:16px; margin-top:18px}
+@media (min-width:900px){ .variants{grid-template-columns:1fr 1fr} }
+.variant{
+  position:relative; border:1px solid var(--hair); border-radius:16px; overflow:hidden;
+  background:color-mix(in srgb, var(--ink-soft) 88%, transparent);
+  display:flex; flex-direction:column;
+}
+.v-bar{display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 14px; border-bottom:1px solid var(--hair); background:rgba(255,255,255,.02)}
+.v-badge{display:inline-flex; align-items:center; min-height:22px; padding:2px 8px; font-size:11px; font-weight:800; letter-spacing:.08em; border-radius:3px}
+.v-badge.rec{background:var(--vital); color:#fff; clip-path:polygon(0 0, calc(100% - 5px) 0, 100% 5px, 100% 100%, 5px 100%, 0 calc(100% - 5px))}
+.v-badge.alt{border:1px solid var(--hair-strong); color:rgba(255,255,255,.8); background:rgba(255,255,255,.04)}
+.v-name{font-size:12.5px; font-weight:700; color:rgba(255,255,255,.85)}
+.mini-hero{position:relative; overflow:hidden; padding:22px 24px 26px; flex:1; border-bottom:1px solid var(--hair); background:var(--ink)}
+.mini-hero::before{
+  content:""; position:absolute; inset:0; pointer-events:none; opacity:.9;
+  background-image:
+    linear-gradient(rgba(255,255,255,.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,.045) 1px, transparent 1px);
+  background-size:56px 56px;
+  -webkit-mask-image:linear-gradient(110deg, black, transparent 78%);
+  mask-image:linear-gradient(110deg, black, transparent 78%);
+}
+.mini-glow{
+  position:absolute; right:-22%; top:-55%; width:420px; height:420px; border-radius:9999px;
+  filter:blur(90px); pointer-events:none; opacity:.42;
+  background:radial-gradient(circle, color-mix(in srgb, var(--cobalt) 78%, transparent), transparent 66%);
+}
+.mini-inner{position:relative; z-index:2}
+.hero-h1{margin-top:16px; font-size:clamp(2rem, 4.2vw, 3.375rem); line-height:.94}
+.hero-h1 .block{display:block}
+.hero-h1 .block + .block{margin-top:2px}
+.run-a{
+  color:var(--vital-bright);
+  background-color:transparent;
+  background-image:linear-gradient(180deg,
+    transparent 66%,
+    color-mix(in srgb, var(--vital) 60%, transparent) 66%,
+    color-mix(in srgb, var(--vital) 60%, transparent) 93%,
+    transparent 93%);
+  padding:0 .05em;
+  text-shadow:0 0 34px color-mix(in srgb, var(--vital) 45%, transparent);
+}
+.run-slot{
+  display:inline-block; color:#fff; background:var(--vital);
+  padding:0 .09em; margin:0 .04em; line-height:1.06;
+  clip-path:polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+  box-shadow:0 10px 30px -12px color-mix(in srgb, var(--vital-bright) 70%, transparent);
+}
+.hero-en{
+  display:block; margin-top:14px; font-size:14px; font-weight:900; letter-spacing:.16em;
+  color:transparent; -webkit-text-stroke:1px rgba(255,255,255,.36); white-space:nowrap; overflow:hidden;
+}
+.v-notes{padding:12px 16px 14px; display:grid; gap:6px; font-size:12.5px; line-height:1.65; color:rgba(255,255,255,.72)}
+.v-notes li{display:block; position:relative; padding-left:16px; min-width:0}
+.v-notes li::before{content:"＋"; position:absolute; left:0; top:0; color:var(--vital-bright); font-weight:800; font-size:11px; line-height:1.85}
+.v-notes li.mi::before{content:"△"; color:var(--gold)}
+.v-notes li b{color:#fff; font-weight:700}
+
+.h2mock{margin-top:18px; border:1px solid var(--hair); border-radius:16px; overflow:hidden; background:color-mix(in srgb, var(--ink-soft) 88%, transparent)}
+.h2mock-head{display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; padding:10px 14px; border-bottom:1px solid var(--hair); font-size:12px; color:var(--muted)}
+.h2mock-head b{color:#fff; font-size:12.5px}
+.h2row{display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; padding:14px 16px}
+.h2row + .h2row{border-top:1px dashed rgba(255,255,255,.12)}
+.tag{flex:none; display:inline-flex; align-items:center; min-height:22px; padding:2px 8px; font-size:11px; font-weight:800; letter-spacing:.08em; border-radius:3px}
+.tag.before{border:1px dashed rgba(255,255,255,.28); color:rgba(255,255,255,.55)}
+.tag.after{background:var(--vital); color:#fff}
+.h2line{display:flex; flex:1; flex-wrap:wrap; align-items:flex-end; justify-content:space-between; gap:8px 16px; min-width:0}
+.mock-xl{font-size:clamp(1.35rem, 2.2vw, 1.8rem); font-weight:900; letter-spacing:-.02em; line-height:1.05; color:rgba(255,255,255,.55)}
+.mock-xl2{font-size:clamp(1.5rem, 2.6vw, 2.1rem); font-weight:900; letter-spacing:-.03em; line-height:1.05; color:#fff}
+.month-eye{font-size:11px; font-weight:800; letter-spacing:.2em; text-transform:uppercase; color:rgba(255,255,255,.55); margin-bottom:4px; font-variant-numeric:tabular-nums}
+.goal{flex:none; font-size:11px; font-weight:600; letter-spacing:.22em; text-transform:uppercase; color:rgba(255,255,255,.45); white-space:nowrap}
+.alt-line{padding:11px 16px 14px; border-top:1px solid var(--hair); font-size:12px; color:var(--faint); line-height:1.7}
+.note-inline{font-size:11.5px; color:var(--faint); line-height:1.7}
+
+/* ---------- 需求 3 / 4 / 5：HYROX 篩選控制台 ---------- */
+.seg{display:inline-flex; border:1px solid var(--hair-strong); border-radius:6px; overflow:hidden; background:rgba(255,255,255,.03)}
+.seg button{
+  appearance:none; border:0; background:transparent; color:rgba(255,255,255,.65);
+  min-height:36px; padding:0 14px; font-size:12.5px; font-weight:700; cursor:pointer;
+  transition:background-color .2s, color .2s;
+}
+.seg button + button{border-left:1px solid var(--hair)}
+.seg button[aria-pressed="true"]{background:var(--vital); color:#fff}
+.seg button:focus-visible{outline:2px solid var(--cobalt-bright); outline-offset:-3px}
+
+.console-wrap{margin-top:16px; max-width:1120px}
+.console{
+  position:relative; padding:16px;
+  background-color:color-mix(in srgb, var(--ink-soft) 88%, transparent);
+  border:1px solid var(--hair); border-radius:16px;
+  backdrop-filter:blur(6px);
+  --dv-label:14px; --dv-en:10px; --dv-count:11px;
+  --st-en:12px; --st-zh:11px; --st-idx:10px; --st-count:11px;
+  --grp-title:11px; --hint:11px;
+}
+@media (min-width:640px){ .console{ --st-en:14px; } }
+@media (min-width:768px){ .console{ padding:20px; } }
+
+/* ----- 修改後（需求 3 / 4 / 5）：全部字號 +1px、組間距 36 → 56px、標題更醒目 ----- */
+.console.mode-after{
+  --dv-label:15px; --dv-en:11px; --dv-count:12px;
+  --st-en:13px; --st-zh:12px; --st-idx:11px; --st-count:12px;
+  --grp-title:12px; --hint:12px;
+}
+@media (min-width:640px){ .console.mode-after{ --st-en:15px; } }
+
+.grp-head{display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px; margin-bottom:10px}
+.grp-head-l{display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px; min-width:0}
+.grp-title{
+  display:inline-flex; align-items:center; gap:8px;
+  font-size:var(--grp-title); font-weight:700; letter-spacing:.22em; text-transform:uppercase;
+  color:rgba(255,255,255,.5); line-height:1.4;
+}
+.hint{font-size:var(--hint); color:rgba(255,255,255,.4); line-height:1.5}
+.mode-after .hint{color:rgba(255,255,255,.5)}
+
+.mode-after .grp-title{font-weight:800; letter-spacing:.2em; color:rgba(255,255,255,.82)}
+.mode-after .grp-title::before{
+  content:""; flex:none; width:3px; height:14px; border-radius:1px;
+  background:linear-gradient(180deg, var(--cobalt-bright), var(--vital-bright));
+}
+
+.grp + .grp{position:relative; margin-top:20px; padding-top:16px; border-top:1px solid rgba(255,255,255,.10)}
+.mode-after .grp + .grp{margin-top:30px; padding-top:26px; border-top-color:rgba(255,255,255,.15)}
+.mode-after .grp + .grp::before{
+  content:""; position:absolute; top:-1px; left:0; width:88px; height:2px;
+  background:linear-gradient(90deg, var(--cobalt-bright), var(--vital-bright));
+}
+
+/* 總完賽榜紅色 pill：需求 3 → 修改後整顆移除 */
+.total-pill{
+  display:inline-flex; align-items:center; gap:6px; min-height:32px; padding:4px 12px;
+  border-radius:9999px; border:1px solid color-mix(in srgb, var(--vital) 80%, transparent);
+  background:var(--vital); color:#fff; font-size:12px; font-weight:600; text-decoration:none;
+  box-shadow:0 8px 24px -12px rgba(227,0,27,.75);
+}
+.total-pill svg{flex:none}
+.mode-after .total-pill{display:none}
+
+/* 格線：預覽用 2 欄行動（正式頁手機是 chip-rail 橫滑） */
+.div-grid{display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px}
+.st-grid{display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px}
+@media (min-width:768px){
+  .div-grid{grid-template-columns:repeat(4, minmax(0, 1fr))}
+  .st-grid{grid-template-columns:repeat(4, minmax(0, 1fr))}
+}
+
+.div-chip{
+  display:flex; flex-direction:column; justify-content:space-between; min-width:0; min-height:48px;
+  padding:8px 12px; border-radius:12px; border:1px solid rgba(255,255,255,.12);
+  background:rgba(255,255,255,.03); color:rgba(255,255,255,.85); text-decoration:none;
+  transition:border-color .2s, background-color .2s, color .2s;
+}
+.div-chip:hover{border-color:rgba(255,255,255,.30); background:rgba(255,255,255,.06); color:#fff}
+.div-chip.is-zero{border-color:rgba(255,255,255,.07); background:rgba(255,255,255,.015); color:rgba(255,255,255,.5)}
+.div-chip.is-zero:hover{border-color:rgba(255,255,255,.20); background:rgba(255,255,255,.04); color:rgba(255,255,255,.8)}
+.div-chip.is-active{
+  position:relative; border-color:color-mix(in srgb, var(--vital) 80%, transparent);
+  background:color-mix(in srgb, var(--vital) 15%, transparent); color:#fff;
+  box-shadow:0 8px 24px -12px rgba(227,0,27,.75);
+}
+.div-chip.is-active::after{
+  content:""; position:absolute; left:12px; right:12px; bottom:0; height:2.5px; border-radius:9999px;
+  background:var(--vital-bright);
+}
+.div-chip-top{display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0}
+.div-chip-label{font-size:var(--dv-label); font-weight:700; line-height:1.35; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.div-chip-count{
+  flex:none; font-variant-numeric:tabular-nums; font-size:var(--dv-count); font-weight:700; line-height:1;
+  padding:3px 6px; border-radius:9999px;
+  background:color-mix(in srgb, var(--vital) 15%, transparent); color:var(--vital-bright);
+}
+.div-chip.is-zero .div-chip-count{background:rgba(255,255,255,.06); color:rgba(255,255,255,.3)}
+.div-chip.is-active .div-chip-count{background:var(--vital); color:#fff}
+.div-chip-en{
+  display:block; margin-top:2px; font-size:var(--dv-en); font-weight:500; letter-spacing:.02em;
+  color:rgba(255,255,255,.35); min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.div-chip:hover .div-chip-en{color:rgba(255,255,255,.55)}
+.div-chip.is-active .div-chip-en{color:rgba(255,255,255,.75)}
+
+.st-pill{
+  display:flex; flex-direction:column; justify-content:space-between; min-width:0; min-height:48px;
+  padding:8px 12px; border-radius:12px; border:1px solid rgba(255,255,255,.12);
+  background:rgba(255,255,255,.03); color:rgba(255,255,255,.85); text-decoration:none;
+  transition:border-color .2s, background-color .2s, color .2s;
+}
+.st-pill:hover{border-color:rgba(255,255,255,.30); background:rgba(255,255,255,.06); color:#fff}
+.st-pill.is-zero{border-color:rgba(255,255,255,.07); background:rgba(255,255,255,.015); color:rgba(255,255,255,.5)}
+.st-pill.is-active{
+  border-color:color-mix(in srgb, var(--vital) 80%, transparent);
+  background:color-mix(in srgb, var(--vital) 15%, transparent); color:#fff;
+  box-shadow:0 8px 24px -12px rgba(227,0,27,.75);
+}
+.st-top{display:flex; align-items:baseline; justify-content:space-between; gap:6px; min-width:0}
+.st-name{display:flex; align-items:baseline; gap:6px; min-width:0}
+.st-idx{flex:none; font-variant-numeric:tabular-nums; font-size:var(--st-idx); font-weight:700; color:rgba(255,255,255,.3)}
+.st-pill.is-active .st-idx{color:var(--vital-bright)}
+.st-en{font-size:var(--st-en); font-weight:700; letter-spacing:-.01em; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.st-count{
+  flex:none; font-variant-numeric:tabular-nums; font-size:var(--st-count); font-weight:700; line-height:1;
+  padding:3px 6px; border-radius:9999px;
+  background:color-mix(in srgb, var(--vital) 15%, transparent); color:var(--vital-bright);
+}
+.st-pill.is-zero .st-count{background:rgba(255,255,255,.06); color:rgba(255,255,255,.3)}
+.st-pill.is-active .st-count{background:var(--vital); color:#fff}
+.st-zh{
+  display:block; margin-top:3px; font-size:var(--st-zh); color:rgba(255,255,255,.45);
+  min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.st-pill:hover .st-zh{color:rgba(255,255,255,.65)}
+.st-pill.is-active .st-zh{color:rgba(255,255,255,.8)}
+
+/* 量測說明 */
+.spec{
+  margin-top:16px; max-width:1120px; border:1px solid var(--hair); border-radius:14px;
+  background:rgba(255,255,255,.02); padding:14px 16px;
+}
+.spec-title{font-size:12.5px; font-weight:800; color:#fff; letter-spacing:.02em}
+.spec ul{margin-top:8px; display:grid; gap:6px; font-size:12px; line-height:1.7; color:rgba(255,255,255,.7)}
+.spec li{display:block; position:relative; padding-left:14px; min-width:0}
+.spec li::before{content:""; position:absolute; left:0; top:7px; width:5px; height:5px; border-radius:1px; background:var(--vital-bright)}
+.spec b{color:#fff; font-weight:700}
+.spec .arrow{color:var(--vital-bright); font-weight:800}
+.spec .muted{color:var(--faint)}
+
+/* ---------- 需求 6：報名按鈕彩帶爆發 ---------- */
+.fx-grid{display:grid; gap:18px; margin-top:16px}
+@media (min-width:920px){ .fx-grid{grid-template-columns:minmax(0, 440px) minmax(0, 1fr); align-items:start} }
+.event-card{
+  position:relative; border:1px solid var(--hair); border-radius:16px; overflow:hidden;
+  background:color-mix(in srgb, var(--ink-soft) 88%, transparent); padding:18px;
+}
+.event-top{display:flex; align-items:center; gap:10px; flex-wrap:wrap}
+.event-tag{font-size:10px; font-weight:800; letter-spacing:.16em; text-transform:uppercase; color:var(--vital-bright); border:1px solid color-mix(in srgb, var(--vital) 55%, transparent); background:color-mix(in srgb, var(--vital) 12%, transparent); padding:2px 7px; border-radius:3px}
+.event-title{margin-top:10px; font-size:1.18rem; font-weight:900; letter-spacing:-.01em}
+.event-meta{margin-top:4px; font-size:12px; color:var(--faint); line-height:1.6}
+.event-desc{margin-top:10px; font-size:13px; color:var(--muted); line-height:1.7}
+.event-slot{margin-top:16px; position:relative}
+.reg-btn{
+  appearance:none; border:0; width:100%; height:48px; cursor:pointer;
+  display:inline-flex; align-items:center; justify-content:center; gap:.5rem;
+  padding:0 1.75rem; font-family:inherit; font-weight:600; font-size:.95rem; letter-spacing:.02em;
+  color:#fff; background-color:var(--vital);
+  border-radius:min(6px, 6px);
+  clip-path:polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+  transition:background-color .25s ease, transform .25s ease, box-shadow .25s ease, opacity .2s ease;
+}
+.reg-btn:hover{background-color:var(--vital-bright); transform:translateY(-2px); box-shadow:0 10px 24px -8px color-mix(in srgb, var(--vital-bright) 70%, transparent)}
+.reg-btn:active{transform:translateY(0) scale(.992)}
+.reg-btn:focus-visible{outline:none; box-shadow:inset 0 0 0 2px var(--cobalt-bright)}
+.reg-btn .done{display:none; align-items:center; gap:6px}
+.reg-btn[data-done="1"]{
+  clip-path:none; border-radius:9999px; cursor:default;
+  background-color:rgba(16,185,129,.15); color:#6ee7b7;
+  border:1px solid rgba(16,185,129,.4);
+  transform:none; box-shadow:none;
+}
+.reg-btn[data-done="1"]:hover{background-color:rgba(16,185,129,.15); transform:none; box-shadow:none}
+.reg-btn[data-done="1"] .idle{display:none}
+.reg-btn[data-done="1"] .done{display:inline-flex}
+.event-actions{display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-top:14px}
+.ghost-btn{
+  appearance:none; cursor:pointer; min-height:36px; padding:0 14px; font-size:12.5px; font-weight:700;
+  color:#fff; background:rgba(255,255,255,.04); border:1px solid var(--hair-strong);
+  border-radius:min(var(--radius-btn, 6px), 6px);
+  clip-path:polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px));
+  transition:border-color .2s, background-color .2s, transform .2s;
+}
+.ghost-btn:hover{border-color:#fff; background:rgba(255,255,255,.1); transform:translateY(-2px)}
+.ghost-btn:focus-visible{outline:none; box-shadow:inset 0 0 0 2px var(--cobalt-bright)}
+.fx-status{font-size:12px; color:var(--faint); line-height:1.6}
+.fx-side{display:grid; gap:12px}
+.fx-box{border:1px solid var(--hair); border-radius:14px; background:rgba(255,255,255,.02); padding:14px 16px}
+.fx-box h3{font-size:12.5px; font-weight:800; color:#fff; letter-spacing:.02em}
+.fx-box dl{display:grid; grid-template-columns:auto 1fr; gap:5px 12px; margin-top:8px; font-size:12px; line-height:1.65}
+.fx-box dt{color:var(--faint); white-space:nowrap}
+.fx-box dd{margin:0; color:rgba(255,255,255,.75); min-width:0; word-break:break-word}
+.fx-box p{margin-top:8px; font-size:12px; line-height:1.7; color:var(--muted)}
+.swatches{display:inline-flex; gap:5px; vertical-align:middle; margin-left:2px}
+.swatches i{display:inline-block; width:14px; height:8px; border-radius:2px}
+.toggle-row{display:flex; align-items:center; gap:8px; margin-top:10px; font-size:12px; color:var(--muted); cursor:pointer; user-select:none}
+.toggle-row input{accent-color:var(--vital); width:15px; height:15px}
+#fx{position:fixed; inset:0; width:100%; height:100%; pointer-events:none; z-index:60}
+
+/* ---------- 需求 7：教練頭像群 ---------- */
+.av-hero{position:relative; overflow:hidden; border-bottom:1px solid var(--ink-line); background:var(--ink)}
+.av-hero::before{
+  content:""; position:absolute; inset:0; pointer-events:none;
+  background-image:
+    linear-gradient(rgba(255,255,255,.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,.045) 1px, transparent 1px);
+  background-size:56px 56px;
+  -webkit-mask-image:linear-gradient(110deg, black, transparent 75%);
+  mask-image:linear-gradient(110deg, black, transparent 75%);
+}
+.av-hero .wrap{position:relative; z-index:1; padding-block:34px 30px}
+.av-title{font-size:clamp(2.25rem, 6vw, 4.5rem); font-weight:900; line-height:.95; letter-spacing:-.03em; margin-top:4px}
+.av-lede{margin-top:10px; max-width:60ch; font-size:13px; line-height:1.75; color:var(--muted)}
+.av-stage{position:relative; margin-top:30px; padding-top:20px; min-height:250px}
+.av-group{display:flex; align-items:flex-start; padding-left:4px}
+.av-item{position:relative; flex:none; width:56px; height:56px}
+.av-item + .av-item{margin-left:-14px}
+.av-link{
+  display:block; width:56px; height:56px; border-radius:9999px; text-decoration:none;
+  position:relative; z-index:1;
+}
+.av-circle{
+  display:flex; align-items:center; justify-content:center; width:56px; height:56px; border-radius:9999px;
+  font-size:19px; font-weight:900; color:#fff; letter-spacing:0;
+  border:2px solid var(--ink); overflow:hidden; background:#1c1c1c;
+  box-shadow:0 6px 16px -8px rgba(0,0,0,.9);
+  transition:transform .38s var(--ease-msw), box-shadow .38s var(--ease-msw);
+  will-change:transform;
+  position:relative;
+}
+/* 頭像照片：正式版讀取後台 coaches.avatar_path（1:1）；無頭像時回退姓名首字 */
+.av-circle img{display:block; width:100%; height:100%; object-fit:cover; object-position:50% 28%; border-radius:inherit; pointer-events:none; user-select:none}
+.av-c1{background:linear-gradient(140deg, #0057ff, #0047ab)}
+.av-c2{background:linear-gradient(140deg, #ff2d2d, #e3001b)}
+.av-c3{background:linear-gradient(140deg, #d4af37, #8a6a13)}
+.av-c4{background:linear-gradient(140deg, #ff2d2d, #0047ab)}
+.av-c5{background:linear-gradient(140deg, #d4af37, #e3001b)}
+.av-c6{background:linear-gradient(140deg, #c0c0c0, #0047ab)}
+.av-item.is-prev .av-circle{transform:translate(-8px, -7px) scale(1.08); z-index:2}
+.av-item.is-next .av-circle{transform:translate(8px, -7px) scale(1.08); z-index:2}
+.av-item.is-active{z-index:5}
+.av-item.is-active .av-circle{
+  transform:translateY(-12px) scale(1.22); z-index:4;
+  border-color:var(--ink);
+  box-shadow:
+    0 16px 34px -12px rgba(0,0,0,.95),
+    0 0 0 2px var(--ink),
+    0 0 0 4px var(--vital-bright),
+    0 18px 46px -18px color-mix(in srgb, var(--vital-bright) 65%, transparent);
+}
+.av-link:focus-visible{outline:none}
+.av-link:focus-visible .av-circle{
+  box-shadow:
+    0 16px 34px -12px rgba(0,0,0,.95),
+    0 0 0 2px var(--ink),
+    0 0 0 4px #fff,
+    0 0 0 7px color-mix(in srgb, var(--cobalt-bright) 75%, transparent);
+}
+.av-link:hover .av-circle{filter:saturate(1.08)}
+.av-pop{
+  position:absolute; top:calc(100% + 10px); left:50%; width:264px; max-width:calc(100vw - 32px);
+  z-index:20; padding:12px 14px 12px; border-radius:14px; text-align:left;
+  background:color-mix(in srgb, #1c1c1c 96%, transparent);
+  border:1px solid rgba(255,255,255,.18);
+  box-shadow:0 24px 60px -24px rgba(0,0,0,.95), 0 0 0 1px rgba(0,0,0,.6);
+  opacity:0; visibility:hidden; pointer-events:none;
+  transform:translateX(calc(-50% + var(--shift, 0px))) translateY(8px);
+  transition:opacity .24s var(--ease-msw), transform .3s var(--ease-msw), visibility 0s linear .24s;
+}
+.av-pop::before{content:""; position:absolute; left:0; right:0; top:-14px; height:14px}
+.av-item.is-active .av-pop{
+  opacity:1; visibility:visible; pointer-events:auto;
+  transform:translateX(calc(-50% + var(--shift, 0px))) translateY(0);
+  transition:opacity .24s var(--ease-msw), transform .32s var(--ease-msw), visibility 0s;
+}
+.av-name{font-size:14px; font-weight:800; color:#fff; display:flex; align-items:center; gap:6px; flex-wrap:wrap}
+.av-flag{font-size:9.5px; font-weight:800; letter-spacing:.08em; color:var(--vital-bright); border:1px solid color-mix(in srgb, var(--vital) 55%, transparent); background:color-mix(in srgb, var(--vital) 12%, transparent); padding:1px 5px; border-radius:3px}
+.av-spec{margin-top:3px; font-size:10.5px; font-weight:800; letter-spacing:.16em; text-transform:uppercase; color:var(--vital-bright)}
+.av-bio{margin-top:6px; font-size:12px; line-height:1.65; color:rgba(255,255,255,.78)}
+.av-cta{display:inline-flex; align-items:center; gap:4px; margin-top:8px; font-size:11.5px; font-weight:700; color:var(--cobalt-bright); color:color-mix(in srgb, var(--cobalt-bright) 68%, #fff)}
+.av-note{margin-top:16px; font-size:11.5px; color:var(--faint); line-height:1.7; max-width:78ch}
+.av-note code{font-size:11px}
+.av-live{min-height:18px; margin-top:6px; font-size:12px; color:var(--muted)}
+
+/* 教練卡示例列（點擊頭像後 scroll 到此） */
+.coach-cards{display:grid; gap:12px; grid-template-columns:repeat(2, minmax(0,1fr)); margin-top:20px}
+@media (min-width:860px){ .coach-cards{grid-template-columns:repeat(3, minmax(0,1fr)); gap:16px} }
+.coach-card{
+  scroll-margin-top:20px; border:1px solid var(--ink-line); background:var(--ink-soft);
+  border-radius:12px; overflow:hidden; display:flex; flex-direction:column;
+  transition:border-color .3s, box-shadow .3s;
+}
+.coach-card.flash{border-color:var(--vital-bright); box-shadow:0 0 0 2px color-mix(in srgb, var(--vital-bright) 45%, transparent)}
+.coach-photo{
+  position:relative; aspect-ratio:3 / 4; overflow:hidden; background:var(--color-surface-avatar, #1c1c1c);
+  border-bottom:1px solid var(--ink-line);
+}
+.coach-photo img{display:block; width:100%; height:100%; object-fit:cover; object-position:50% 28%}
+.coach-photo::after{content:""; position:absolute; inset:auto 0 0 0; height:34%; pointer-events:none;
+  background:linear-gradient(180deg, transparent, rgba(15,15,15,.55))}
+.coach-photo-tag{
+  position:absolute; left:8px; bottom:8px; z-index:2; font-size:10px; font-weight:700; letter-spacing:.06em;
+  color:rgba(255,255,255,.88); background:rgba(15,15,15,.66); border:1px solid rgba(255,255,255,.16);
+  padding:2px 6px; border-radius:3px;
+}
+.coach-body{padding:12px 13px 14px; min-width:0}
+.coach-body h3{font-size:15px; font-weight:800}
+.coach-spec{margin-top:2px; font-size:10.5px; font-weight:800; letter-spacing:.16em; text-transform:uppercase; color:var(--vital-bright)}
+.coach-bio{margin-top:6px; font-size:12px; line-height:1.65; color:rgba(255,255,255,.72)}
+
+.foot{padding:22px 0 34px; font-size:11.5px; color:rgba(255,255,255,.38); line-height:1.8}
+
+/* ---------- 需求 7 後台：教練相片上傳 → 裁剪圖片（雙框） ---------- */
+.admin-stage{position:relative; margin-top:12px; height:600px; border:1px solid var(--hair); border-radius:16px; overflow:hidden; background:#101010}
+.admin-page{position:absolute; inset:0; padding:14px 16px; color:rgba(255,255,255,.72); font-size:12px}
+.admin-bar{display:flex; align-items:center; gap:10px; padding-bottom:10px; border-bottom:1px solid var(--ink-line)}
+.admin-bar b{font-size:12.5px; color:#fff; letter-spacing:.06em}
+.admin-bar .admin-me{margin-left:auto; font-size:11px; color:var(--faint)}
+.admin-content{display:grid; gap:12px; margin-top:12px; grid-template-columns:minmax(0,1fr) minmax(0,1.1fr)}
+.admin-panel{border:1px solid var(--ink-line); border-radius:12px; background:#141414; padding:12px; min-width:0}
+.admin-panel h4{font-size:13px; font-weight:800; color:#fff}
+.admin-panel .sub{font-size:11px; color:var(--faint); margin-top:3px; line-height:1.6}
+.admin-row{display:flex; align-items:center; gap:8px; margin-top:10px; padding:9px 10px; border:1px solid var(--ink-line); border-radius:10px; background:#181818; flex-wrap:wrap}
+.admin-row b{color:#fff; font-size:12.5px}
+.admin-row small{display:block; font-size:10.5px; color:var(--faint); margin-top:1px}
+.admin-tag{font-size:10px; padding:2px 6px; border-radius:3px; border:1px solid rgba(255,255,255,.14); color:rgba(255,255,255,.6); white-space:nowrap}
+.admin-tag.warn{color:#ffb86b; border-color:rgba(255,184,107,.35); background:rgba(255,184,107,.08)}
+.admin-row .sp{margin-left:auto}
+.mini-btn{font:inherit; font-size:11px; font-weight:700; color:#fff; background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.18); border-radius:4px; padding:4px 9px}
+.mini-title{font-size:13px; font-weight:800; color:#fff; margin-bottom:10px}
+.mini-grid{display:grid; grid-template-columns:1fr 1fr; gap:8px}
+.mini-field label{display:block; font-size:10.5px; color:var(--faint); margin-bottom:4px}
+.mini-input{min-height:34px; display:flex; align-items:center; padding:0 9px; border:1px solid var(--hair); border-radius:8px; background:rgba(255,255,255,.06); font-size:12px; color:rgba(255,255,255,.82)}
+.mini-upload{margin-top:2px; display:flex; flex-direction:column; align-items:center; gap:3px; padding:12px 10px; border:1px dashed rgba(255,255,255,.25); border-radius:10px; background:rgba(0,0,0,.2); text-align:center}
+.mini-upload b{font-size:12px; color:rgba(255,255,255,.9)}
+.mini-upload span{font-size:10.5px; color:var(--faint); line-height:1.5}
+
+.crop-overlay{position:absolute; inset:0; z-index:4; display:flex; align-items:center; justify-content:center; padding:16px; background:rgba(15,15,15,.82); backdrop-filter:blur(3px)}
+.crop-modal{width:min(640px, 100%); max-height:100%; overflow:auto; background:var(--ink-soft); border:1px solid var(--ink-line); border-radius:12px; padding:18px 22px 0; box-shadow:0 40px 90px -30px rgba(0,0,0,.95)}
+.crop-head{display:flex; align-items:flex-start; justify-content:space-between; gap:12px}
+.crop-head h3{font-size:16px; font-weight:700; color:#fff; line-height:1.3}
+.crop-head p{margin-top:4px; font-size:12px; line-height:1.65; color:rgba(255,255,255,.65)}
+.crop-x{flex:none; width:28px; height:28px; display:grid; place-items:center; color:rgba(255,255,255,.5); font-size:20px; line-height:1}
+.crop-body{display:grid; grid-template-columns:minmax(0,3fr) minmax(0,4fr); gap:14px; margin-top:14px; align-items:start}
+.crop-cap{display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px}
+.crop-cap .cap-txt{min-width:0}
+.crop-cap b{display:block; font-size:12px; font-weight:800; color:#fff}
+.crop-cap span.meta{font-size:11px; color:rgba(255,255,255,.55); font-variant-numeric:tabular-nums; white-space:nowrap}
+.crop-frame{position:relative; width:100%; overflow:hidden; border-radius:8px; border:1px solid var(--ink-line); background:rgba(0,0,0,.6)}
+.crop-frame.crop-34{aspect-ratio:3 / 4}
+.crop-frame.crop-11{aspect-ratio:1 / 1}
+.crop-frame img{display:block; width:100%; height:100%; object-fit:cover; object-position:50% 30%}
+.crop-frame.crop-11 img{transform:scale(1.12); transform-origin:50% 30%}
+.crop-circle-guide{position:absolute; inset:5%; border-radius:9999px; border:2px dashed rgba(255,255,255,.82); box-shadow:0 0 0 999px rgba(0,0,0,.46); pointer-events:none}
+.crop-slider{position:relative; height:18px; margin-top:6px}
+.crop-slider::before{content:""; position:absolute; left:0; right:0; top:8px; height:3px; border-radius:999px; background:rgba(255,255,255,.18)}
+.crop-slider span{position:absolute; top:2px; width:14px; height:14px; margin-left:-7px; border-radius:9999px; background:var(--vital); box-shadow:0 0 0 2px rgba(255,255,255,.18)}
+.crop-round{flex:none; display:flex; align-items:center; gap:6px; font-size:10px; color:rgba(255,255,255,.55); white-space:nowrap}
+.crop-round i{display:block; width:36px; height:36px; border-radius:9999px; overflow:hidden; border:2px solid var(--ink); box-shadow:0 0 0 1.5px var(--vital-bright)}
+.crop-round img{width:100%; height:100%; object-fit:cover; object-position:50% 30%; transform:scale(1.12); transform-origin:50% 30%}
+.crop-foot{display:flex; justify-content:flex-end; gap:8px; margin:14px -22px 0; padding:11px 22px; border-top:1px solid var(--ink-line); background:var(--ink-soft); position:sticky; bottom:0}
+.modal-btn{appearance:none; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; min-height:44px; padding:0 16px; font-family:inherit; font-size:14px; font-weight:600; color:#fff; border-radius:6px; clip-path:polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px))}
+.modal-btn.ghost{background:rgba(255,255,255,.04); border:1px solid var(--hair-strong)}
+.modal-btn.vital{background:var(--vital); border:0}
+.crop-notes{margin-top:12px; border:1px solid var(--hair); border-radius:14px; background:rgba(255,255,255,.02); padding:13px 16px; font-size:12px; line-height:1.75; color:rgba(255,255,255,.7)}
+.crop-notes b{color:#fff}
+.crop-notes code{font-size:11px}
+.crop-notes p + p{margin-top:5px}
+.crop-notes .warn{color:#ffcf8b}
+@media (max-width:767px){
+  .admin-content{grid-template-columns:1fr}
+  .admin-panel.second{display:none}
+  .admin-stage{height:auto; min-height:600px}
+  .crop-overlay{position:relative; padding:12px; background:rgba(15,15,15,.55)}
+  .crop-body{grid-template-columns:1fr 1fr; gap:10px}
+  .crop-modal{padding:16px 16px 0}
+  .crop-foot{margin-inline:-16px; padding-inline:16px}
+}
+
+/* only= 截圖模式：隱藏頁首頁尾與其他區塊，只留目標區塊 */
+body[data-only] .top, body[data-only] .foot{display:none}
+body[data-only] .demo{padding-top:26px; border-bottom:0}
+body[data-only="avatars"] .coach-cards{display:none}
+body[data-only="title"] .demo{padding-top:24px}
+
+@media (prefers-reduced-motion: reduce){
+  html{scroll-behavior:auto}
+  *,*::before,*::after{transition-duration:.01ms !important; animation-duration:.01ms !important}
+}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <p class="eyebrow">Preview · 非正式頁面</p>
+    <h1 class="top-title">2026-12-18 UI 修改預覽</h1>
+    <p class="top-sub">對應站主需求 #2–#7（#1 月度里程榜線上壞了屬後端範圍，不在本頁）。本頁為單一自包含靜態檔，僅供選型與看效果；<b>未改動 src/、未 commit、未部署</b>。</p>
+    <p class="top-meta">
+      截圖參數：<code>?only=title | hyrox | confetti | avatars | admin</code>　·　<code>?hyrox=before | after</code>　·　
+      <code>?state=hover</code>（第 3 個頭像預設懸停）　·　<code>?confetti=burst | fade</code>（定格畫面）
+    </p>
+    <nav class="jump" aria-label="快速跳轉">
+      <a href="#s2"><b>#2</b>排行榜標題</a>
+      <a href="#s345"><b>#3 #4 #5</b>HYROX 篩選控制台</a>
+      <a href="#s6"><b>#6</b>報名彩帶爆發</a>
+      <a href="#s7"><b>#7</b>教練頭像群懸停</a>
+      <a href="#s9"><b>#7 後台</b>頭像裁剪預覽</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <!-- ================= 需求 2：排行榜標題 ================= -->
+  <section class="demo" id="s2" data-demo data-only="title">
+    <div class="wrap">
+      <div class="demo-head">
+        <span class="req">需求 #2</span>
+        <h2>排行榜改為「每月累積跑步排行榜」，突出「跑步」</h2>
+        <p class="demo-sub">hero 標題替換原本的「排行榜 / Rankings」；下方 A／B 兩案共用同一字級（預覽 54px，正式 <code>display-xl</code> 於 1280 為 72px），方便直接比較。另附月度榜區塊 h2 的配套文案。</p>
+      </div>
+
+      <div class="variants">
+        <!-- 方案 A -->
+        <article class="variant">
+          <div class="v-bar">
+            <span class="v-badge rec">方案 A · 推薦</span>
+            <span class="v-name">紅字 ＋ 螢光底線（mark 感）</span>
+          </div>
+          <div class="mini-hero">
+            <div class="mini-glow" aria-hidden="true"></div>
+            <div class="mini-inner">
+              <p class="eyebrow">Leaderboard</p>
+              <h1 class="display-xl hero-h1">
+                <span class="block">每月累積</span>
+                <span class="block"><mark class="run-a">跑步</mark><span>排行榜</span></span>
+                <span class="hero-en" aria-hidden="true">MONTHLY RUNNING RANKINGS</span>
+              </h1>
+            </div>
+          </div>
+          <ul class="v-notes">
+            <li><b>只強調兩隻字：</b>「跑步」用 <code>--color-vital-bright</code>（#ff2d2d 對 #0f0f0f ≈ 5.3:1，大字過 AA）＋ 66%–93% 高度的半透明紅螢光底線，遠看先讀到「跑步」，再讀到「排行榜」。</li>
+            <li><b>字序不動：</b>「每月累積 / 跑步排行榜」照中文閱讀順序，換行點固定，手機 390 不會斷成「跑／步」。</li>
+            <li><b>沿用站內語彙：</b>英文副標保留 <code>text-outline</code> 描邊字傳統（由原本的 Rankings 改為 Monthly Running Rankings）；<code>eyebrow</code> 與右側導言、三聯數字全部不動。</li>
+            <li class="mi"><b>代價：</b>紅色螢光底線在純黑 OLED 上會比白字略「浮」，若站主想收斂，把 <code>--vital 60%</code> 降到 42% 即可。</li>
+          </ul>
+        </article>
+
+        <!-- 方案 B -->
+        <article class="variant">
+          <div class="v-bar">
+            <span class="v-badge alt">方案 B · 備選</span>
+            <span class="v-name">紅底色塊標籤（slab 切角）</span>
+          </div>
+          <div class="mini-hero">
+            <div class="mini-glow" aria-hidden="true"></div>
+            <div class="mini-inner">
+              <p class="eyebrow">Leaderboard</p>
+              <h1 class="display-xl hero-h1">
+                <span class="block">每月累積<span class="run-slot">跑步</span>排行榜</span>
+                <span class="hero-en" aria-hidden="true">MONTHLY RUNNING RANKINGS</span>
+              </h1>
+            </div>
+          </div>
+          <ul class="v-notes">
+            <li><b>最搶眼：</b>「跑步」做成紅底白字斜切色塊（白對 #e3001b ≈ 5.0:1），一眼看到，運動賽事感最強。</li>
+            <li><b>仍是同一句話：</b>單行「每月累積跑步排行榜」，與站主原話逐字一致。</li>
+            <li class="mi"><b>風險：</b>色塊像按鈕，可能被誤認可點；390 寬時整行 8 字必然折兩行（「每月累積跑步」／「排行榜」），色塊左右留白也吃寬度。</li>
+            <li class="mi">整站只有 <code>.btn-vital</code> 用實心紅，標題用紅塊會分薄 CTA 的視覺唯一性。</li>
+          </ul>
+        </article>
+      </div>
+
+      <div class="h2mock">
+        <div class="h2mock-head"><b>月度榜區塊標題</b><code>src/components/fx/LeaderboardSearch.tsx:196</code>　示意（正式維持 <code>display-xl</code>，此處等比縮小）</div>
+        <div class="h2row">
+          <span class="tag before">現況</span>
+          <div class="h2line">
+            <h2 class="mock-xl">2026 年 12 月 里程榜</h2>
+            <span class="goal">目標 200 KM</span>
+          </div>
+        </div>
+        <div class="h2row">
+          <span class="tag after">建議</span>
+          <div class="h2line">
+            <div style="min-width:0">
+              <p class="month-eye">Monthly · 2026 年 12 月</p>
+              <h2 class="mock-xl2">每月累積<mark class="run-a">跑步</mark>排行榜</h2>
+            </div>
+            <span class="goal">目標 200 KM</span>
+          </div>
+        </div>
+        <p class="alt-line">建議把月份升成小字 eyebrow（<code>{monthLabel}</code>、等寬數字），主標固定「每月累積跑步排行榜」——與 hero 同一口徑，「跑步」用同一套 <code>.run-a</code>。單行替代文案：<code>2026 年 12 月 · 每月累積跑步排行榜</code>（不建議：390 寬會折兩行，月份與主標搶字級）。累積總榜 h2「累積總榜」維持不變，形成「月度＝跑步、總榜＝累積」的對比。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 需求 3 / 4 / 5：HYROX 篩選控制台 ================= -->
+  <section class="demo" id="s345" data-demo data-only="hyrox">
+    <div class="wrap">
+      <div class="demo-head">
+        <span class="req">需求 #3 #4 #5</span>
+        <h2>HYROX 完賽榜篩選控制台：移除總完賽榜、字號 +1px、拉開兩組層級</h2>
+        <p class="demo-sub">數據沿用站主截圖（12 組別／8 站、各組筆數、選中「男子雙人 Pro」）。左側切換「修改前 / 修改後」，或用 <code>?hyrox=before|after</code>。手機正式頁維持 chip-rail 橫滑；此預覽為方便檢視改 2 欄。</p>
+      </div>
+
+      <div class="demo-head" style="margin-top:12px">
+        <div class="seg" role="group" aria-label="切換 HYROX 篩選控制台修改前後">
+          <button type="button" id="segBefore" aria-pressed="false">修改前</button>
+          <button type="button" id="segAfter" aria-pressed="true">修改後</button>
+        </div>
+        <span class="note-inline" id="hyroxModeNote">目前顯示：修改後（移除「總完賽榜」、字號 +1px、組間距 36 → 56px）</span>
+      </div>
+
+      <div class="console-wrap">
+        <div class="console mode-after" id="hyroxConsole">
+          <div class="grp grp-divisions">
+            <div class="grp-head">
+              <div class="grp-head-l">
+                <p class="grp-title">比賽類別</p>
+              </div>
+              <span class="hint">共 12 個組別 · 點選篩選</span>
+            </div>
+            <div class="div-grid" role="group" aria-label="比賽類別" id="divGrid"></div>
+          </div>
+
+          <div class="grp grp-stations">
+            <div class="grp-head">
+              <div class="grp-head-l">
+                <p class="grp-title">8 站單項榜</p>
+                <a class="total-pill" href="#" aria-current="true" id="totalPill">
+                  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8"/><path d="M12 17v4"/><path d="M7 4h10v4a5 5 0 0 1-10 0z"/><path d="M7 6H4a2 2 0 0 0 2 3h1"/><path d="M17 6h3a2 2 0 0 1-2 3h-1"/></svg>
+                  總完賽榜
+                </a>
+              </div>
+              <span class="hint" id="stationHint">點任一站點查看單站排名</span>
+            </div>
+            <div class="st-grid" role="group" aria-label="8 站單項榜" id="stGrid"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="spec">
+        <p class="spec-title">修改內容與量測（桌面 ≥768px；手機同口徑，站名另有 12 → 13px）</p>
+        <ul>
+          <li><b>需求 #3 移除總完賽榜：</b>刪除標題列右側「🏆 總完賽榜」紅色 pill（<code>src/app/hyrox/results/page.tsx:310–321</code>）。返回總榜的路徑不變——預設進頁（無 <code>?s=</code>）就是總完賽榜；已選站別時再點同一站 pill 會回總榜（現有 <code>isActive ? totalHref : stationHref(...)</code>，<code>page.tsx:338</code>）。<span class="muted">建議（待站主拍板）：在右側提示補一句「再點已選站別可回總完賽榜」。</span></li>
+          <li><b>需求 #4 字號 +1px — 比賽類別：</b><span class="arrow">11 → 12px</span> 組標題、<span class="arrow">14 → 15px</span> 組別主標、<span class="arrow">10 → 11px</span> 英文副標、<span class="arrow">11 → 12px</span> 筆數圓點、<span class="arrow">11 → 12px</span> 右側提示。</li>
+          <li><b>需求 #4 字號 +1px — 8 站單項榜：</b><span class="arrow">11 → 12px</span> 組標題、<span class="arrow">14 → 15px</span> 站名（手機 <span class="arrow">12 → 13px</span>）、<span class="arrow">11 → 12px</span> 中文小字、<span class="arrow">10 → 11px</span> 序號、<span class="arrow">11 → 12px</span> 筆數、<span class="arrow">11 → 12px</span> 提示。卡片最小高度維持 48px、站 pill 維持 48px 觸控目標不變。</li>
+          <li><b>需求 #5 分隔與醒目度：</b>兩組之間 <span class="arrow">36 → 56px</span>（margin-top 20 → 30、padding-top 16 → 26），分隔線 <span class="arrow">white 10% → 15%</span>，並在分隔線左端加 <span class="arrow">88×2px</span> 鈷藍→活力紅漸層強調線；兩組標題改 <span class="arrow">白 50% → 白 82%、字重 700 → 800</span>，左側加 <span class="arrow">3×14px</span> 品牌漸層色條。卡片底色、邊框、選中態（紅框 + 紅底 15% + 底部紅線）完全不動。</li>
+          <li><b>未動：</b>12 組別順序、8 站順序、筆數口徑、<code>aria-current</code>、<code>hyrox-filter-pill</code> 底線指示、手機 <code>chip-rail</code> 橫滑與邊緣淡出。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 需求 6：報名按鈕彩帶爆發 ================= -->
+  <section class="demo" id="s6" data-demo data-only="confetti">
+    <div class="wrap">
+      <div class="demo-head">
+        <span class="req">需求 #6</span>
+        <h2>全站報名按鈕：報名成功後彩帶由按鈕位置爆出散開（已取消「部分回落停在按鈕上」）</h2>
+        <p class="demo-sub">按「立即報名」看效果（按鈕即時變「已報名 ✓」）。站主 2026-12-18 調整：<b>取消部分彩帶回落停在按鈕上</b>，全部彩帶散開飛走／淡出、按鈕表面零彩帶停留。Canvas 2D 自寫、零第三方庫；尊重 <code>prefers-reduced-motion</code>。</p>
+      </div>
+
+      <div class="fx-grid">
+        <div class="event-card">
+          <div class="event-top">
+            <span class="event-tag">活動示例</span>
+            <span class="fx-status">佔位文案，非正式活動資料</span>
+          </div>
+          <h3 class="event-title">週末街健基礎班（示例）</h3>
+          <p class="event-meta">12/20（六）14:00 · 柴灣公園 · 名額 12 人</p>
+          <p class="event-desc">單槓、雙槓與核心基礎動作入門。此卡片僅為重現 <code>EventRegisterAction</code> 按鈕（<code>btn-base btn-vital btn-slab</code>）的觀感。</p>
+          <div class="event-slot">
+            <button type="button" class="reg-btn" id="regBtn" data-done="0" aria-live="polite">
+              <span class="idle">立即報名</span>
+              <span class="done">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+                已報名 ✓
+              </span>
+            </button>
+          </div>
+          <div class="event-actions">
+            <button type="button" class="ghost-btn" id="replayBtn">重播彩帶</button>
+            <label class="toggle-row" for="simReduce">
+              <input type="checkbox" id="simReduce">
+              模擬 prefers-reduced-motion：reduce
+            </label>
+          </div>
+          <p class="fx-status" id="fxStatus" role="status" style="margin-top:10px">狀態：尚未報名</p>
+        </div>
+
+        <div class="fx-side">
+          <div class="fx-box">
+            <h3>彩帶參數（Canvas 2D，固定覆蓋視窗、pointer-events: none）</h3>
+            <dl>
+              <dt>爆發粒子</dt><dd><b>96 片</b>（全部快速散開，無任何「停留」彩帶）；由按鈕中心 ±33% 寬、±20% 高範圍噴出，上拋扇形 −150°～−30°</dd>
+              <dt>初速 / 重力</dt><dd>380–1020 px/s；重力 1750–2250 px/s²；空氣阻力 k≈1.1–1.6（速度自然衰減）</dd>
+              <dt>形狀</dt><dd>長條紙片 7–15px、細帶、少量圓點；翻轉 flutter 模擬紙片 3D 翻面</dd>
+              <dt>散開 / 淡出</dt><dd>上拋後受重力回落、旋轉散開；1.15–1.9 秒生命末段線性淡出，<b>全部離場，不在按鈕表面停留</b></dd>
+              <dt>顏色</dt><dd>站內品牌色：<span class="swatches"><i style="background:#e3001b"></i><i style="background:#ff2d2d"></i><i style="background:#0057ff"></i><i style="background:#fff"></i><i style="background:#d4af37"></i></span>（vital／vital-bright／cobalt-bright／white／gold）</dd>
+              <dt>效能 / 清理</dt><dd>動畫 2.35 秒後自動 <code>cancelAnimationFrame</code> 並清空畫布；每次重播先取消上一輪 rAF；window resize 重設 DPR 畫布；無 <code>URL.createObjectURL</code>、無事件洩漏</dd>
+              <dt>減少動態</dt><dd><code>prefers-reduced-motion: reduce</code> → 不建立粒子、不跑 rAF，按鈕即時切「已報名 ✓」</dd>
+            </dl>
+            <p>站主 2026-12-18 調整：已完全移除「6 片指定彩帶回落並停留按鈕表面 0.85 秒」的粒子、落點與停留邏輯；按鈕上不會有任何彩帶停留或遮字。</p>
+          </div>
+          <div class="fx-box">
+            <p style="margin-top:0">截圖定格：<code>?only=confetti&amp;confetti=burst</code>（t=0.30s 爆發中）、<code>?only=confetti&amp;confetti=fade</code>（t=0.85s 已散開、下落／淡出途中，按鈕上零停留）。也可直接傳秒數，例如 <code>confetti=0.55</code>。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 需求 7：教練頭像群懸停 ================= -->
+  <section class="demo" id="s7" data-demo data-only="avatars">
+    <div class="wrap">
+      <div class="demo-head">
+        <span class="req">需求 #7</span>
+        <h2>/coaches「教練團隊」下方：頭像群懸停（頭像顯示教練照片 ＋ 名字簡介 ＋ 鄰居讓開）</h2>
+        <p class="demo-sub">頭像改用 <b>6 張示例人像照片</b>（圓形 <code>object-fit: cover</code>，頁內標示「示例照片」）；正式版讀取後台教練相片。文案全部標示「示例」。<code>?state=hover</code> 可令第 3 個頭像預設懸停供截圖。</p>
+      </div>
+    </div>
+
+    <div class="av-hero" style="margin-top:14px">
+      <div class="wrap">
+        <h1 class="av-title">教練團隊</h1>
+        <p class="av-lede">把滑鼠移到頭像上：該頭像放大抬起並顯示教練名字、專長與簡介；左右鄰居會微微升起讓開。鍵盤 Tab 聚焦同樣升起，點擊前往下方教練介紹卡。</p>
+
+        <div class="av-stage" id="avStage">
+          <ul class="av-group" id="avGroup" aria-label="教練頭像群（示例）"></ul>
+        </div>
+
+        <p class="av-note">頭像照片：6 張示例人像下載自 <code>i.pravatar.cc</code>（公開示例頭像，僅供本預覽，檔案在 <code>docs/preview-20261218/avatars/coach-1..6.jpg</code>，不進正式站）。正式版頭像來源＝<code>coaches.avatar_path</code>（後台上傳相片並裁成 1:1 頭像）；<b>無頭像時回退姓名首字</b>——目前線上只有 1 位教練「FLY哥」且無相片，故正式上線首階段會先看到首字回退，待後台上傳相片後才顯示照片。</p>
+        <p class="av-note">尺寸：6 個圓形頭像 56×56px、重疊 −14px（群寬 266px；390 寬沿用同尺寸，可用寬度 350px）。懸停頭像 <code>translateY(-12px) scale(1.22)</code>＋紅色 2px 外圈；左右鄰居 <code>translateY(-7px) translateX(±8px) scale(1.08)</code> 似被推開；緩動 <code>cubic-bezier(.22,1,.36,1)</code> 0.38s。簡介浮層 264px 寬、自動夾在視窗左右 16px 內。<code>prefers-reduced-motion</code> 時只切換顯示、不做位移放大。</p>
+        <p class="av-live" id="avLive" role="status" aria-live="polite"></p>
+
+        <div class="coach-cards" id="coachCards"></div>
+      </div>
+    </div>
+  </section>
+  <!-- ================= 需求 7 後台：教練相片上傳 → 裁剪圖片（雙框） ================= -->
+  <section class="demo" id="s9" data-demo data-only="admin">
+    <div class="wrap">
+      <div class="demo-head">
+        <span class="req">需求 #7 · 後台</span>
+        <h2>後台裁剪對話框預覽（樣式對齊現有 ImageCropDialog 雙框裁剪）：教練卡照片 3:4 ＋ 頭像 1:1</h2>
+        <p class="demo-sub">模擬後台 <code>/admin/coaches</code>「編輯教練」→ 點「上傳相片」→ 開啟「裁剪圖片」彈窗：左框裁<b>教練卡照片（3:4，輸出 900×1200）</b>、右框裁<b>頭像（1:1 圓形裁切範圍，輸出 512×512）</b>。此段為靜態示意，實際拖曳／縮放沿用現有元件（每框各自一份中心點與縮放值，ISSUE-28）。</p>
+      </div>
+
+      <div class="admin-stage">
+        <!-- 背景：後台教練管理頁 + 編輯教練對話框（被遮罩壓暗） -->
+        <div class="admin-page" aria-hidden="true">
+          <div class="admin-bar"><b>MSW 後台</b><span>教練管理</span><span class="admin-me">管理員</span></div>
+          <div class="admin-content">
+            <div class="admin-panel">
+              <h4>教練管理</h4>
+              <p class="sub">上載教練相片並填寫姓名、專長、簡介。勾選「前台顯示」後會出現在教練介紹頁。</p>
+              <div class="admin-row">
+                <div><b>FLY哥</b><small>街健 · 總教練</small></div>
+                <span class="admin-tag warn">無相片</span>
+                <span class="admin-tag">前台顯示</span>
+                <span class="sp"></span>
+                <span class="mini-btn">編輯</span>
+              </div>
+            </div>
+            <div class="admin-panel second">
+              <p class="mini-title">編輯教練</p>
+              <div class="mini-grid">
+                <div class="mini-field"><label>姓名</label><div class="mini-input">FLY哥</div></div>
+                <div class="mini-field"><label>專長</label><div class="mini-input">街健 · 總教練</div></div>
+                <div class="mini-field" style="grid-column:1 / -1">
+                  <label>相片</label>
+                  <div class="mini-upload"><b>上傳相片</b><span>選檔後開啟裁剪：教練卡照片 3:4（900×1200）＋ 頭像 1:1（512×512）</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 裁剪圖片彈窗（對齊 AdminModal + ImageCropDialog） -->
+        <div class="crop-overlay">
+          <div class="crop-modal" role="dialog" aria-modal="true" aria-labelledby="cropTitle" aria-describedby="cropDesc">
+            <div class="crop-head">
+              <div>
+                <h3 id="cropTitle">裁剪圖片</h3>
+                <p id="cropDesc">拖曳選取範圍；系統會同時輸出教練卡照片與頭像兩個尺寸</p>
+              </div>
+              <span class="crop-x" aria-hidden="true">×</span>
+            </div>
+
+            <div class="crop-body">
+              <div class="crop-col">
+                <div class="crop-cap">
+                  <div class="cap-txt"><b>教練卡照片</b><span class="meta">3:4 · 輸出 900×1200</span></div>
+                </div>
+                <div class="crop-frame crop-34">
+                  <img src="avatars/coach-3.jpg" alt="黃梓軒示例照片：教練卡照片 3:4 裁剪範圍">
+                </div>
+                <div class="crop-slider" aria-hidden="true"><span style="left:20%"></span></div>
+              </div>
+
+              <div class="crop-col">
+                <div class="crop-cap">
+                  <div class="cap-txt"><b>頭像</b><span class="meta">1:1 · 輸出 512×512</span></div>
+                  <span class="crop-round"><i><img src="avatars/coach-3.jpg" alt=""></i>圓框預覽</span>
+                </div>
+                <div class="crop-frame crop-11">
+                  <img src="avatars/coach-3.jpg" alt="黃梓軒示例照片：頭像 1:1 裁剪範圍">
+                  <i class="crop-circle-guide" aria-hidden="true"></i>
+                </div>
+                <div class="crop-slider" aria-hidden="true"><span style="left:38%"></span></div>
+              </div>
+            </div>
+
+            <div class="crop-foot">
+              <button type="button" class="modal-btn ghost">取消</button>
+              <button type="button" class="modal-btn vital">完成裁剪</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="crop-notes">
+        <p><b>樣式對齊：</b>深色 <code>AdminModal</code> ＋ <code>ImageCropDialog</code> 雙框：標題「裁剪圖片」、說明一行、兩框各有縮放滑桿、底部右對齊「取消／完成裁剪」。框上小標、虛線圓框、圓框預覽為<b>預覽標註</b>；正式沿用元件 <code>aria-label</code>、不新增可見文案。</p>
+        <p><b>兩個輸出：</b>左＝教練卡照片 3:4・<b>900×1200</b>（前台 <code>/coaches</code> 卡面 3:4）；右＝頭像 1:1・<b>512×512</b>（頭像群 56px 圓形，2× 仍清晰；前台以 <code>border-radius: 50%</code> 呈現）。示例原圖 <code>avatars/coach-3.jpg</code>（900×900，來源 <code>i.pravatar.cc</code>，僅供預覽），同一張圖示範兩種取景。</p>
+        <p class="warn"><b>施工備註（現況發現）：</b><code>CoachManager.tsx:229–237</code> 現用 <code>&lt;AssetUploader kind="coach" aspect="1/1" hint="建議 900×1200 直式構圖（3:4）…" /&gt;</code>——比例與提示不一致且未設 <code>cropMode</code>（預設 none）；正式需改 coach 專用雙框（900×1200＋512×512）並回傳第二條路徑、<code>coaches</code> 加 <code>avatar_path</code>、前台空值回退姓名首字。本輪未改 <code>src/</code>。</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    2026-12-18 UI 修改預覽（非正式頁面）· 前端 方硯製作 · 單一自包含 HTML，無外部字體／CDN／圖片 · 預覽用示例資料與站主截圖數字，未改動 src/、未 commit、未部署。
+  </div>
+</footer>
+
+<canvas id="fx" aria-hidden="true"></canvas>
+
+<script>
+(function () {
+  "use strict";
+  var params = new URLSearchParams(location.search);
+  var only = params.get("only");
+  var reduceQuery = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)");
+
+  /* ---------------- only= 截圖模式 ---------------- */
+  if (only) {
+    document.body.setAttribute("data-only", only);
+    var secs = document.querySelectorAll("[data-demo]");
+    for (var s = 0; s < secs.length; s++) {
+      if (secs[s].getAttribute("data-only") !== only) secs[s].style.display = "none";
+    }
+    window.scrollTo(0, 0);
+  }
+
+  /* ---------------- 需求 3/4/5：HYROX 控制台 ---------------- */
+  var DIVISIONS = [
+    { label: "男子單人", en: "Open Men", count: 2 },
+    { label: "男子單人 Pro", en: "Pro Men", count: 0 },
+    { label: "女子單人", en: "Open Women", count: 1 },
+    { label: "女子單人 Pro", en: "Pro Women", count: 1 },
+    { label: "男子雙人", en: "Doubles Men", count: 1 },
+    { label: "男子雙人 Pro", en: "Pro Doubles Men", count: 4, active: true },
+    { label: "女子雙人", en: "Doubles Women", count: 0 },
+    { label: "女子雙人 Pro", en: "Pro Doubles Women", count: 1 },
+    { label: "混合雙人", en: "Mixed Doubles", count: 1 },
+    { label: "混合四人", en: "Mixed Relay", count: 0 },
+    { label: "男子接力", en: "Relay Men", count: 1 },
+    { label: "女子接力", en: "Relay Women", count: 0 }
+  ];
+  var STATIONS = [
+    { en: "SkiErg", zh: "滑雪機", count: 4 },
+    { en: "Sled Push", zh: "推雪橇", count: 4 },
+    { en: "Sled Pull", zh: "拉雪橇", count: 3 },
+    { en: "Burpee Broad Jumps", zh: "波比跳遠", count: 3 },
+    { en: "Rowing", zh: "划船機", count: 3 },
+    { en: "Farmers Carry", zh: "農夫行走", count: 3 },
+    { en: "Sandbag Lunges", zh: "沙袋弓箭步", count: 3 },
+    { en: "Wall Balls", zh: "藥球投擲", count: 3 }
+  ];
+
+  var divGrid = document.getElementById("divGrid");
+  var stGrid = document.getElementById("stGrid");
+  if (divGrid && stGrid) {
+    divGrid.innerHTML = DIVISIONS.map(function (d) {
+      var cls = "div-chip" + (d.active ? " is-active" : d.count === 0 ? " is-zero" : "");
+      return (
+        '<a class="' + cls + '" href="#"' + (d.active ? ' aria-current="true"' : "") +
+        ' aria-label="' + d.label + "，" + d.count + ' 筆已確認成績">' +
+          '<span class="div-chip-top">' +
+            '<span class="div-chip-label">' + d.label + "</span>" +
+            '<span class="div-chip-count" aria-hidden="true">' + d.count + "</span>" +
+          "</span>" +
+          '<span class="div-chip-en">' + d.en + "</span>" +
+        "</a>"
+      );
+    }).join("");
+
+    stGrid.innerHTML = STATIONS.map(function (st, i) {
+      var idx = String(i + 1).padStart(2, "0");
+      var cls = "st-pill" + (st.count === 0 ? " is-zero" : "");
+      return (
+        '<a class="' + cls + '" href="#" aria-label="' + st.en + " " + st.zh + "，" + st.count + ' 筆成績">' +
+          '<span class="st-top">' +
+            '<span class="st-name">' +
+              '<span class="st-idx" aria-hidden="true">' + idx + "</span>" +
+              '<span class="st-en">' + st.en + "</span>" +
+            "</span>" +
+            '<span class="st-count" aria-hidden="true">' + st.count + "</span>" +
+          "</span>" +
+          '<span class="st-zh">' + st.zh + "</span>" +
+        "</a>"
+      );
+    }).join("");
+
+    /* 預覽用：所有示意連結不跳頁 */
+    var demoLinks = document.querySelectorAll("#hyroxConsole a");
+    for (var l = 0; l < demoLinks.length; l++) {
+      demoLinks[l].addEventListener("click", function (e) { e.preventDefault(); });
+    }
+  }
+
+  var consoleEl = document.getElementById("hyroxConsole");
+  var segBefore = document.getElementById("segBefore");
+  var segAfter = document.getElementById("segAfter");
+  var hyroxNote = document.getElementById("hyroxModeNote");
+  function setHyroxMode(mode) {
+    if (!consoleEl) return;
+    var after = mode !== "before";
+    consoleEl.classList.toggle("mode-after", after);
+    if (segBefore) segBefore.setAttribute("aria-pressed", after ? "false" : "true");
+    if (segAfter) segAfter.setAttribute("aria-pressed", after ? "true" : "false");
+    if (hyroxNote) {
+      hyroxNote.textContent = after
+        ? "目前顯示：修改後（移除「總完賽榜」、字號 +1px、組間距 36 → 56px）"
+        : "目前顯示：修改前（保留紅色「總完賽榜」pill、原字號、組間距 36px）";
+    }
+  }
+  if (segBefore) segBefore.addEventListener("click", function () { setHyroxMode("before"); });
+  if (segAfter) segAfter.addEventListener("click", function () { setHyroxMode("after"); });
+  setHyroxMode(params.get("hyrox") === "before" ? "before" : "after");
+
+  /* ---------------- 需求 6：彩帶爆發 ---------------- */
+  var cvs = document.getElementById("fx");
+  var ctx = cvs.getContext("2d");
+  var regBtn = document.getElementById("regBtn");
+  var replayBtn = document.getElementById("replayBtn");
+  var simReduce = document.getElementById("simReduce");
+  var fxStatus = document.getElementById("fxStatus");
+  var animId = 0;
+  var burst = null;
+  var dpr = 1;
+  var frozen = false;
+
+  function sizeCanvas() {
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    cvs.width = Math.max(1, Math.round(window.innerWidth * dpr));
+    cvs.height = Math.max(1, Math.round(window.innerHeight * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  sizeCanvas();
+
+  function isReduced() {
+    return (simReduce && simReduce.checked) || (reduceQuery && reduceQuery.matches);
+  }
+
+  /* 種子 PRNG：截圖定格與即時播放用同一組粒子，畫面可重現 */
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  var PALETTE = ["#e3001b", "#ff2d2d", "#0057ff", "#ffffff", "#d4af37"];
+
+  function createBurst(rect) {
+    var rand = mulberry32(20261218);
+    var cx = rect.left + rect.width / 2;
+    var cy = rect.top + rect.height / 2;
+    var fast = [];
+    var i;
+    for (i = 0; i < 96; i++) {
+      var ang = (-90 + (rand() * 2 - 1) * 60) * Math.PI / 180;
+      var sp = 380 + rand() * 640;
+      var kind = rand();
+      var circle = kind > 0.93;
+      var w = circle ? 5 + rand() * 3 : kind > 0.76 ? 4 + rand() * 2 : 7 + rand() * 8;
+      var h = circle ? w : kind > 0.76 ? 10 + rand() * 8 : 4 + rand() * 4.5;
+      fast.push({
+        x0: cx + (rand() * 2 - 1) * rect.width * 0.33,
+        y0: cy + (rand() * 2 - 1) * rect.height * 0.2,
+        vx: Math.cos(ang) * sp,
+        vy: Math.sin(ang) * sp,
+        g: 1750 + rand() * 500,
+        k: 1.1 + rand() * 0.5,
+        rot0: rand() * Math.PI * 2,
+        vr: (rand() * 2 - 1) * 11,
+        w: w, h: h,
+        circle: circle,
+        flip: 5 + rand() * 10,
+        phase: rand() * Math.PI * 2,
+        life: 1.15 + rand() * 0.75,
+        color: PALETTE[Math.floor(rand() * PALETTE.length)]
+      });
+    }
+    /* 2026-12-18 站主調整：取消「部分彩帶回落停在按鈕上」——只保留 96 片快速散開粒子 */
+    return { fast: fast };
+  }
+
+  function clamp01(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+
+  function drawFast(p, t) {
+    if (t > p.life) return;
+    var e = Math.exp(-p.k * t);
+    var x = p.x0 + p.vx * (1 - e) / p.k;
+    var y = p.y0 + p.vy * (1 - e) / p.k + 0.5 * p.g * t * t;
+    var fadeStart = p.life * 0.62;
+    var alpha = t < fadeStart ? 1 : clamp01(1 - (t - fadeStart) / (p.life - fadeStart));
+    if (alpha <= 0.01) return;
+    var rot = p.rot0 + p.vr * t;
+    var flutter = 0.32 + 0.68 * Math.abs(Math.cos(t * p.flip + p.phase));
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.scale(1, p.circle ? 1 : flutter);
+    ctx.fillStyle = p.color;
+    if (p.circle) {
+      ctx.beginPath();
+      ctx.arc(0, 0, p.w / 2, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+      ctx.fillStyle = "rgba(255,255,255,0.22)";
+      ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h * 0.4);
+    }
+    ctx.restore();
+  }
+
+  function drawAt(t) {
+    ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    if (!burst) return;
+    for (var i = 0; i < burst.fast.length; i++) drawFast(burst.fast[i], t);
+      }
+
+  function setDone(done) {
+    if (!regBtn) return;
+    regBtn.setAttribute("data-done", done ? "1" : "0");
+    if (fxStatus) {
+      fxStatus.textContent = done
+        ? (isReduced()
+            ? "狀態：已報名（prefers-reduced-motion：不播放彩帶，只即時切換按鈕）"
+            : "狀態：已報名（彩帶由按鈕位置爆出、散開飛走／淡出；按鈕上不留彩帶）")
+        : "狀態：尚未報名";
+    }
+  }
+
+  function stopAnim() {
+    if (animId) { cancelAnimationFrame(animId); animId = 0; }
+  }
+
+  function playBurst() {
+    stopAnim();
+    var start = performance.now();
+    function step(now) {
+      var t = (now - start) / 1000;
+      drawAt(t);
+      if (t < 2.35) {
+        animId = requestAnimationFrame(step);
+      } else {
+        animId = 0;
+        ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+      }
+    }
+    animId = requestAnimationFrame(step);
+  }
+
+  function trigger() {
+    if (!regBtn) return;
+    frozen = false;
+    /* 先量按鈕位置（未變狀態前的紅按鈕 rect；兩態高度同為 48px） */
+    var rect = regBtn.getBoundingClientRect();
+    setDone(true);
+    stopAnim();
+    if (isReduced()) {
+      burst = null;
+      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+      return;
+    }
+    burst = createBurst(rect);
+    playBurst();
+  }
+
+  if (regBtn) {
+    regBtn.addEventListener("click", function () {
+      if (regBtn.getAttribute("data-done") === "1" && replayBtn) return;
+      trigger();
+    });
+  }
+  if (replayBtn) {
+    replayBtn.addEventListener("click", function () {
+      if (!regBtn) return;
+      /* 重播：先回到未報名再跑一次完整流程，讓「立即報名 → 已報名」的狀態切換也可重看 */
+      regBtn.setAttribute("data-done", "0");
+      stopAnim();
+      burst = null;
+      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+      window.setTimeout(trigger, 40);
+    });
+  }
+  if (simReduce) {
+    simReduce.addEventListener("change", function () {
+      if (isReduced()) {
+        stopAnim(); burst = null;
+        ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+        if (regBtn && regBtn.getAttribute("data-done") === "1") setDone(true);
+      } else if (fxStatus && regBtn && regBtn.getAttribute("data-done") === "1") {
+        setDone(true);
+      }
+    });
+  }
+
+  window.addEventListener("resize", function () {
+    sizeCanvas();
+    if (frozen && burst) drawAt(frozenT);
+  });
+
+  /* 定格模式（截圖用）：?confetti=burst | fade | <秒數>（fade = 散開後下落／淡出途中） */
+  var confettiParam = params.get("confetti");
+  if (confettiParam && regBtn) {
+    var frozenT = confettiParam === "burst" ? 0.30
+      : confettiParam === "fade" ? 0.85
+      : (parseFloat(confettiParam) || 0.30);
+    frozen = true;
+    var r0 = regBtn.getBoundingClientRect();
+    regBtn.style.transition = "none";
+    setDone(true);
+    burst = createBurst(r0);
+    drawAt(frozenT);
+    if (fxStatus) fxStatus.textContent = "狀態：已報名（截圖定格 t = " + frozenT.toFixed(2) + " 秒）";
+  }
+
+  /* ---------------- 需求 7：教練頭像群 ---------------- */
+  var COACHES = [
+    { name: "陳子朗", cls: "av-c1", img: "avatars/coach-1.jpg", spec: "街健・力量", bio: "示例簡介：專注單槓與推力訓練，帶你由零開始建立第一下引體上升。" },
+    { name: "林曉彤", cls: "av-c2", img: "avatars/coach-2.jpg", spec: "跑步・耐力", bio: "示例簡介：跑齡 8 年，擅長 5K–半馬配速與跑步姿勢調整。" },
+    { name: "黃梓軒", cls: "av-c3", img: "avatars/coach-3.jpg", spec: "HYROX・體能", bio: "示例簡介：HYROX 完賽教練，負責 8 站動作分解與比賽配速。" },
+    { name: "周樂怡", cls: "av-c4", img: "avatars/coach-4.jpg", spec: "瑜伽・伸展", bio: "示例簡介：以呼吸與活動度訓練，減少訓練後的繃緊與受傷風險。" },
+    { name: "梁卓然", cls: "av-c5", img: "avatars/coach-5.jpg", spec: "爆發力・跳躍", bio: "示例簡介：彈跳與短跑爆發力訓練，適合想提升運動表現的學員。" },
+    { name: "何靜文", cls: "av-c6", img: "avatars/coach-6.jpg", spec: "營養・恢復", bio: "示例簡介：運動營養諮詢與恢復安排，配合訓練週期調整飲食。" }
+  ];
+
+  var avGroup = document.getElementById("avGroup");
+  var avItems = [];
+  if (avGroup) {
+    avGroup.innerHTML = COACHES.map(function (c, i) {
+      var id = "coach-card-" + (i + 1);
+      return (
+        '<li class="av-item" data-idx="' + i + '">' +
+          '<a class="av-link" href="#' + id + '" data-name="' + c.name + '" aria-label="' + c.name + "（示例教練），" + c.spec + '，查看教練介紹" aria-expanded="false" aria-describedby="av-pop-' + i + '">' +
+            '<span class="av-circle ' + c.cls + '" aria-hidden="true"><img src="' + c.img + '" alt="" width="56" height="56" draggable="false" decoding="async"></span>' +
+          "</a>" +
+          '<div class="av-pop" id="av-pop-' + i + '" role="tooltip">' +
+            '<p class="av-name">' + c.name + '<span class="av-flag">示例</span></p>' +
+            '<p class="av-spec">' + c.spec + "</p>" +
+            '<p class="av-bio">' + c.bio + "</p>" +
+            '<span class="av-cta">前往教練介紹 →</span>' +
+          "</div>" +
+        "</li>"
+      );
+    }).join("");
+    avItems = Array.prototype.slice.call(avGroup.querySelectorAll(".av-item"));
+  }
+
+  var coachCards = document.getElementById("coachCards");
+  if (coachCards) {
+    coachCards.innerHTML = COACHES.map(function (c, i) {
+      return (
+        '<article class="coach-card" id="coach-card-' + (i + 1) + '" tabindex="-1">' +
+          '<div class="coach-photo">' +
+            '<img src="' + c.img + '" alt="' + c.name + '（示例教練照片）" loading="lazy" width="400" height="533">' +
+            '<span class="coach-photo-tag">示例照片</span>' +
+          "</div>" +
+          '<div class="coach-body">' +
+            "<h3>" + c.name + "（示例）</h3>" +
+            '<p class="coach-spec">' + c.spec + "</p>" +
+            '<p class="coach-bio">' + c.bio + "</p>" +
+          "</div>" +
+        "</article>"
+      );
+    }).join("");
+  }
+
+  var avLocked = params.get("state") === "hover";
+  var avActive = -1;
+  var avLive = document.getElementById("avLive");
+
+  function positionPop(item) {
+    var pop = item.querySelector(".av-pop");
+    var circle = item.querySelector(".av-circle");
+    if (!pop || !circle) return;
+    var r = circle.getBoundingClientRect();
+    var center = r.left + r.width / 2;
+    var w = pop.offsetWidth || 264;
+    var half = w / 2;
+    var min = 16 + half;
+    var max = Math.max(min, window.innerWidth - 16 - half);
+    var clamped = Math.min(Math.max(center, min), max);
+    pop.style.setProperty("--shift", (clamped - center).toFixed(1) + "px");
+  }
+
+  function setActiveAv(idx) {
+    avActive = idx;
+    var prevIdx = idx >= 0 ? idx - 1 : -2;
+    var nextIdx = idx >= 0 ? idx + 1 : -2;
+    for (var i = 0; i < avItems.length; i++) {
+      var it = avItems[i];
+      it.classList.toggle("is-active", i === idx);
+      it.classList.toggle("is-prev", i === prevIdx);
+      it.classList.toggle("is-next", i === nextIdx);
+      var link = it.querySelector(".av-link");
+      if (link) link.setAttribute("aria-expanded", i === idx ? "true" : "false");
+    }
+    if (idx >= 0) positionPop(avItems[idx]);
+  }
+
+  avItems.forEach(function (it, i) {
+    var link = it.querySelector(".av-link");
+    var timer = 0;
+    it.addEventListener("pointerenter", function () {
+      window.clearTimeout(timer);
+      setActiveAv(i);
+    });
+    it.addEventListener("pointerleave", function () {
+      if (avLocked) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(function () {
+        if (avLocked) return;
+        if (document.activeElement && it.contains(document.activeElement)) return;
+        if (avActive === i) setActiveAv(-1);
+      }, 120);
+    });
+    link.addEventListener("focus", function () {
+      window.clearTimeout(timer);
+      setActiveAv(i);
+    });
+    link.addEventListener("blur", function () {
+      window.setTimeout(function () {
+        if (avActive !== i || avLocked) return;
+        if (it.contains(document.activeElement)) return;
+        setActiveAv(-1);
+      }, 0);
+    });
+    link.addEventListener("click", function () {
+      var idx = Number(it.getAttribute("data-idx"));
+      var data = COACHES[idx];
+      if (avLive) avLive.textContent = "已前往：" + data.name + "（示例教練介紹卡，對應 #coach-card-" + (idx + 1) + "）";
+      var target = document.getElementById("coach-card-" + (idx + 1));
+      if (target) {
+        target.classList.add("flash");
+        window.setTimeout(function () { target.classList.remove("flash"); }, 1500);
+      }
+    });
+  });
+
+  window.addEventListener("resize", function () {
+    if (avActive >= 0) positionPop(avItems[avActive]);
+  });
+  window.addEventListener("scroll", function () {
+    if (avActive >= 0) positionPop(avItems[avActive]);
+  }, { passive: true });
+
+  if (avItems.length) {
+    if (avLocked) {
+      setActiveAv(2);
+    }
+  }
+})();
+</script>
+</body>
+</html>

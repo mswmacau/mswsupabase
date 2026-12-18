@@ -249,17 +249,15 @@ export default async function HyroxResultsPage({
           桌面直接展開為整齊格線（零橫向捲軸），手機則為無捲軸觸控橫滑＋左右漸層提示；
           所有選項皆為純 `<Link>`（無 JS 亦可切換）。 */}
       <section className="container-msw mt-2">
-        <div className="card-dark space-y-5 p-4 md:p-5">
+        <div className="card-dark p-4 md:p-5">
           {/* 1) 比賽類別（12 組別） */}
-          <div className="space-y-2.5">
+          <div className="hyrox-grp space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-white/50">
-                比賽類別
-              </p>
-              <span className="text-[11px] text-white/35 md:hidden">
+              <p className="hyrox-grp-title">比賽類別</p>
+              <span className="text-[12px] text-white/50 md:hidden">
                 左右滑動切換組別
               </span>
-              <span className="hidden text-[11px] text-white/35 md:inline">
+              <span className="hidden text-[12px] text-white/50 md:inline">
                 共 {divisions.length} 個組別 · 點選篩選
               </span>
             </div>
@@ -301,29 +299,22 @@ export default async function HyroxResultsPage({
           </div>
 
           {/* 2) 總完賽榜 / 8 站單項榜 */}
-          <div className="space-y-2.5 border-t border-white/10 pt-4">
+          <div className="hyrox-grp space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-white/50">
-                  8 站單項榜
-                </p>
-                <Link
-                  href={totalHref}
-                  aria-current={!activeStation ? "true" : undefined}
-                  className={`inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
-                    !activeStation
-                      ? "border-vital/80 bg-vital text-white"
-                      : "border-white/15 bg-white/[0.04] text-white/70 hover:border-white/35 hover:text-white"
-                  }`}
-                >
-                  <Trophy size={12} aria-hidden />
-                  總完賽榜
-                </Link>
-              </div>
-              <span className="text-[11px] text-white/40">
-                {activeStation
-                  ? `目前查看：${activeStation.en} ${activeStation.zh}`
-                  : "點任一站點查看單站排名"}
+              <p className="hyrox-grp-title">8 站單項榜</p>
+              <span className="text-[12px] leading-relaxed text-white/50">
+                {activeStation ? (
+                  <>
+                    <span className="block">
+                      目前查看：{activeStation.en} {activeStation.zh}
+                    </span>
+                    <span className="block text-white/40">
+                      再點一次同一站別，返回完賽榜
+                    </span>
+                  </>
+                ) : (
+                  "點任一站點查看單站排名"
+                )}
               </span>
             </div>
 
@@ -350,19 +341,19 @@ export default async function HyroxResultsPage({
                       <span className="flex min-w-0 items-baseline gap-1.5">
                         <span
                           aria-hidden
-                          className={`tnum text-[10px] font-bold ${
+                          className={`tnum text-[11px] font-bold ${
                             isActive ? "text-vital-bright" : "text-white/30"
                           }`}
                         >
                           {idxLabel}
                         </span>
-                        <span className="truncate text-xs font-bold tracking-tight sm:text-sm">
+                        <span className="truncate text-[13px] font-bold tracking-tight sm:text-[15px]">
                           {station.en}
                         </span>
                       </span>
                       <span
                         aria-hidden
-                        className={`tnum shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-bold leading-none ${
+                        className={`tnum shrink-0 rounded-full px-1.5 py-0.5 text-[12px] font-bold leading-none ${
                           isActive
                             ? "bg-vital text-white"
                             : count > 0
@@ -374,7 +365,7 @@ export default async function HyroxResultsPage({
                       </span>
                     </div>
                     <span
-                      className={`mt-0.5 truncate text-[11px] ${
+                      className={`mt-0.5 truncate text-[12px] ${
                         isActive ? "text-white/80" : "text-white/45 group-hover:text-white/65"
                       }`}
                     >
@@ -551,10 +542,10 @@ function DivisionChip({
       }`}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-sm font-bold leading-snug">{label}</span>
+        <span className="truncate text-[15px] font-bold leading-snug">{label}</span>
         <span
           aria-hidden
-          className={`tnum shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-bold leading-none ${
+          className={`tnum shrink-0 rounded-full px-1.5 py-0.5 text-[12px] font-bold leading-none ${
             isActive
               ? "bg-vital text-white"
               : count > 0
@@ -567,7 +558,7 @@ function DivisionChip({
       </div>
       {en && (
         <span
-          className={`mt-0.5 truncate text-[10px] font-medium tracking-wide ${
+          className={`mt-0.5 truncate text-[11px] font-medium tracking-wide ${
             isActive ? "text-white/75" : "text-white/35 group-hover:text-white/55"
           }`}
         >

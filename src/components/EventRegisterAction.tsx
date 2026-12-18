@@ -17,10 +17,11 @@
  * 第二個入口，兩者互不影響。
  */
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Check, Loader2 } from "lucide-react";
+import { fireConfettiFrom } from "@/components/fx/confetti";
 
 /** 活動的站內報名按鈕（取消只限個人頁／管理員） */
 export function EventRegisterAction({
@@ -35,6 +36,7 @@ export function EventRegisterAction({
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
 
   async function join() {
     setPending(true);
@@ -50,6 +52,8 @@ export function EventRegisterAction({
         setError(data.error ?? "操作失敗。");
         return;
       }
+      // 報名成功彩帶（方案書 §5.3-A）：先量按鈕位置，再 refresh 換成「已報名」徽章
+      fireConfettiFrom(btnRef.current);
       router.refresh();
     } catch {
       setError("網路錯誤，請稍後再試。");
@@ -80,6 +84,7 @@ export function EventRegisterAction({
   return (
     <div className="space-y-2">
       <button
+        ref={btnRef}
         type="button"
         disabled={pending}
         onClick={() => void join()}

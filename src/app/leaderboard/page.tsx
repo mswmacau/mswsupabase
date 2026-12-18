@@ -12,6 +12,18 @@ import { LeaderboardSearch } from "@/components/fx/LeaderboardSearch";
 
 export const dynamic = "force-dynamic";
 
+/**
+ * 「每月累積跑步排行榜」→ { lead: "每月累積", keyword: "跑步", tail: "排行榜" }；
+ * 標題無「跑步」二字回 null（後台可自由改文案，無「跑步」時整句一行顯示，不破版）。
+ */
+function splitTitle(
+  title: string
+): { lead: string; keyword: string; tail: string } | null {
+  const i = title.indexOf("跑步");
+  if (i < 0) return null;
+  return { lead: title.slice(0, i), keyword: "跑步", tail: title.slice(i + 2) };
+}
+
 export async function generateMetadata(): Promise<Metadata> {
   const pages = await getSitePages();
   return { title: pages.leaderboard.page_title };
@@ -38,6 +50,7 @@ export default async function LeaderboardPage({
     getPointRules(),
   ]);
   const t = pages.leaderboard;
+  const titleParts = splitTitle(t.page_title);
 
   /** public_code → 上月名次（1 起）；public_code 是 md5 前 8 碼，不是會員 UUID */
   const prevRanks: Record<string, number> = {};
@@ -76,21 +89,26 @@ export default async function LeaderboardPage({
                   文字未改。 */}
               <div className="mt-6 grid gap-6 md:gap-10 lg:grid-cols-12 lg:items-end lg:gap-8">
                 <h1 className="display-xl lg:col-span-7 lg:-ml-[3vw] lg:w-[112%]">
-                  <span className="block text-white">{t.page_title}</span>
-                  <span className="relative mt-1 block">
-                    <span
-                      aria-hidden
-                      data-dup="Rankings"
-                      className="text-outline text-outline-vital absolute left-[0.04em] top-[0.04em] block before:content-[attr(data-dup)]"
-                    />
-                    <span className="relative block text-vital-bright">
-                      Rankings
-                    </span>
+                  {titleParts ? (
+                    <>
+                      {titleParts.lead && (
+                        <span className="block text-white">{titleParts.lead}</span>
+                      )}
+                      <span className="block text-white">
+                        <mark className="run-mark">{titleParts.keyword}</mark>
+                        {titleParts.tail}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="block text-white">{t.page_title}</span>
+                  )}
+                  <span aria-hidden="true" className="hero-en">
+                    MONTHLY RUNNING RANKINGS
                   </span>
                 </h1>
 
                 <p className="text-base leading-relaxed text-white/70 lg:col-span-5">
-                  月度榜以當月經後台確認的跑步里程排序；總榜則是會員累積的總里程與積分。
+                  每月重新起算：只計當月經後台確認的跑步里程。累積總榜則是會員歷來累積的總里程與積分，兩張榜分開排名。
                 </p>
               </div>
             </div>

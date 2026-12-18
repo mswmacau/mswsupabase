@@ -489,7 +489,7 @@ export const DEFAULT_PAGES: SitePages = {
     pending_label: "上傳中…",
   },
   leaderboard: {
-    page_title: "排行榜",
+    page_title: "每月累積跑步排行榜",
     empty_month: "本月尚無已確認紀錄，成為第一位上榜者。",
   },
   // 關於我們頁已下架（/about → 永久轉址）：此 key 為後台相容而保留，前台不顯示。

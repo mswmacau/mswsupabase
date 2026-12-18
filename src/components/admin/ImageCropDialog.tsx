@@ -6,11 +6,16 @@
  * Owner：方砚（需求 2 前端）。對齊主理人 20261128 工單：
  *  - 文案凍結：本檔只出現「裁剪圖片」「拖曳選取範圍；系統會同時輸出電腦與手機兩個尺寸」
  *    「完成裁剪」「取消」四條；另加 aria-label（不算可見文案）。
+ *    （2026-12-18 新增 "coach" 模式：dual／square 凍結不變；coach 新增描述 1 句
+ *     「拖曳選取範圍；系統會同時輸出教練卡照片與頭像兩個尺寸」＋框標題 2 句。）
  *  - 操作模型：**每個框各自一份中心點與縮放值**（2026-12-03 ISSUE-28 改）。
  *    21:9 與 4:3 需要的取景本來就不同，共用一組 view 會讓其中一個框永遠取不到想要的範圍，
  *    而且當某軸「已填滿」時拖曳沒有反應、使用者會以為壞掉。現在各拖各的、各縮各的。
- *  - 輸出：dual → 1680×720 ＋ 1200×900；square → 1200×1200；jpeg q0.9
+ *  - 輸出：dual → 1680×720 ＋ 1200×900；square → 1200×1200；
+ *    coach → 900×1200（教練卡 3:4）＋ 512×512（頭像 1:1）；jpeg q0.9
  *    （原圖有透明通道改 png）。
+ *  - `CropOutput` 形狀不變（不加新欄位）：coach 模式下 `desktop`＝教練卡照片、
+ *    `mobile` 槽裝頭像（語意隨 mode 而定，見下方 CropOutput 註解）。
  *
  * 【為什麼預覽不用 object-fit: cover + transform，而用「絕對定位＋百分比尺寸」】
  * 工單允許「模擬即可」，但真正的硬要求是「預覽與 canvas 輸出必須對得上」。
@@ -42,10 +47,19 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { AdminModal } from "@/components/admin/ui";
 
-/** "dual"：21:9＋4:3 兩張；"square"：1:1 一張（Logo 用） */
-export type ImageCropMode = "dual" | "square";
+/**
+ * "dual"：21:9＋4:3 兩張；"square"：1:1 一張（Logo 用）；
+ * "coach"：教練卡照片 3:4（900×1200）＋頭像 1:1（512×512）兩張（2026-12-18）
+ */
+export type ImageCropMode = "dual" | "square" | "coach";
 
-/** 裁剪結果；desktop 一律有值，mobile 只有 dual 才有 */
+/**
+ * 裁剪結果；desktop 一律有值。
+ * mobile 的語意隨 mode：
+ *   dual   → 手機版 4:3（1200×900）
+ *   square → 一律 null
+ *   coach  → 頭像 1:1（512×512）
+ */
 export interface CropOutput {
   desktop: File;
   mobile: File | null;
@@ -60,6 +74,10 @@ interface FrameSpec {
   label: string;
   /** 讀屏用短名（滑桿 aria-label）；不是可見文案 */
   short: string;
+  /** 可見框標題（只在 coach 模式填；dual／square 唔填 → 唔渲染，維持原凍結文案） */
+  caption?: string;
+  /** 圓形參考線（只有頭像框 true） */
+  round?: boolean;
 }
 
 const DUAL_FRAMES: readonly FrameSpec[] = [
@@ -74,6 +92,28 @@ const DUAL_FRAMES: readonly FrameSpec[] = [
 
 const SQUARE_FRAMES: readonly FrameSpec[] = [
   { key: "square", w: 1200, h: 1200, label: "1:1 選取範圍", short: "1:1" },
+];
+
+const COACH_FRAMES: readonly FrameSpec[] = [
+  // 教練卡照片：對應 /coaches 卡片 aspect-[3/4]，輸出 900×1200
+  {
+    key: "photo",
+    w: 900,
+    h: 1200,
+    label: "教練卡照片 3:4 選取範圍",
+    short: "教練卡照片",
+    caption: "教練卡照片 3:4 · 輸出 900×1200",
+  },
+  // 頭像：前台頭像群 56px 圓形，輸出 512×512（≈9× 餘裕，2× 屏都清晰）
+  {
+    key: "avatar",
+    w: 512,
+    h: 512,
+    label: "頭像 1:1 選取範圍",
+    short: "頭像",
+    caption: "頭像 1:1 · 輸出 512×512",
+    round: true,
+  },
 ];
 
 /** 縮放範圍：1×（剛好填滿）～3× */
@@ -229,7 +269,12 @@ export function ImageCropDialog({
   onCancel,
   onConfirm,
 }: ImageCropDialogProps) {
-  const frames = mode === "square" ? SQUARE_FRAMES : DUAL_FRAMES;
+  const frames =
+    mode === "square"
+      ? SQUARE_FRAMES
+      : mode === "coach"
+        ? COACH_FRAMES
+        : DUAL_FRAMES;
 
   /**
    * objectURL：在第一次渲染時建立，卸載時 revoke（避免記憶體持續增長）。
@@ -496,6 +541,12 @@ export function ImageCropDialog({
 
     return (
       <div key={frame.key} className="min-w-0">
+        {/* 框標題（只在 coach 模式；dual／square 唔填 caption → 唔渲染，維持原凍結文案） */}
+        {frame.caption && (
+          <p className="mb-1 text-[11px] font-bold leading-snug text-white/85">
+            {frame.caption}
+          </p>
+        )}
         <div
           role="group"
           tabIndex={0}
@@ -531,6 +582,8 @@ export function ImageCropDialog({
               />
             </div>
           )}
+          {/* 圓形參考線：只喺頭像框（round: true）。框外圍（圓以外）壓暗，突顯圓形裁切範圍 */}
+          {frame.round && <i aria-hidden="true" className="crop-circle-guide" />}
         </div>
 
         {/* 該軸已填滿時的說明：拖了沒反應不是壞掉，是這個比例沒有空間 */}
@@ -567,7 +620,11 @@ export function ImageCropDialog({
   return (
     <AdminModal
       title="裁剪圖片"
-      description="拖曳選取範圍；系統會同時輸出電腦與手機兩個尺寸"
+      description={
+        mode === "coach"
+          ? "拖曳選取範圍；系統會同時輸出教練卡照片與頭像兩個尺寸"
+          : "拖曳選取範圍；系統會同時輸出電腦與手機兩個尺寸"
+      }
       onClose={() => {
         if (!busy) onCancel();
       }}
@@ -601,7 +658,9 @@ export function ImageCropDialog({
           className={
             mode === "square"
               ? "mx-auto w-full max-w-[240px]"
-              : "grid grid-cols-1 gap-3 sm:grid-cols-[3fr_2fr]"
+              : mode === "coach"
+                ? "grid grid-cols-1 gap-3 sm:grid-cols-[3fr_4fr]"
+                : "grid grid-cols-1 gap-3 sm:grid-cols-[3fr_2fr]"
           }
         >
           {frames.map(renderBox)}

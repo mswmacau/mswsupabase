@@ -452,3 +452,41 @@
   border-radius: 9999px;
   pointer-events: none;
 }
+
+/* HYROX 篩選控制台：兩組的分隔與標題層級（2026-12-18） */
+.hyrox-grp + .hyrox-grp {
+  position: relative;
+  margin-top: 30px; /* 原 space-y-5 = 20px */
+  padding-top: 26px; /* 原 pt-4 = 16px */
+  border-top: 1px solid color-mix(in srgb, var(--color-white) 15%, transparent);
+}
+.hyrox-grp + .hyrox-grp::before {
+  /* 88×2px 鈷藍→活力紅強調線 */
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: 0;
+  width: 88px;
+  height: 2px;
+  background: linear-gradient(90deg, var(--color-cobalt-bright), var(--color-vital-bright));
+}
+.hyrox-grp-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--color-white) 82%, transparent);
+  line-height: 1.4;
+}
+.hyrox-grp-title::before {
+  /* 3×14px 品牌漸層色條 */
+  content: "";
+  flex: none;
+  width: 3px;
+  height: 14px;
+  border-radius: 1px;
+  background: linear-gradient(180deg, var(--color-cobalt-bright), var(--color-vital-bright));
+}

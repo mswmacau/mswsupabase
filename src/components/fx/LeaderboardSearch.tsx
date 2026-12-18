@@ -192,8 +192,13 @@ export function LeaderboardSearch({
       {/* ============ 月度里程榜：前三名 podium + ledger ============ */}
       <section className="container-msw section-pad">
         <div className="flex flex-wrap items-end justify-between gap-6 border-b border-white/10 pb-8">
-          <div>
-            <h2 className="display-xl mt-5">{monthLabel} 里程榜</h2>
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-white/55 tnum">
+              Monthly · {monthLabel}
+            </p>
+            <h2 className="display-xl mt-1.5">
+              每月累積<mark className="run-mark">跑步</mark>排行榜
+            </h2>
           </div>
           <span className="text-[11px] font-semibold uppercase tracking-[0.22em] text-white/45">
             目標 {goalKm} km

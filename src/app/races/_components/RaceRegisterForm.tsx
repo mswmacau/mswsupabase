@@ -39,6 +39,7 @@ import {
   Upload,
 } from "lucide-react";
 import { useSmartNav } from "@/components/fx/useSmartNav";
+import { fireConfettiFrom } from "@/components/fx/confetti";
 
 /* =====================================================================
  * 型別（由 page.tsx 傳入）
@@ -590,12 +591,20 @@ export function RaceRegisterForm({
    * 成功畫面（不是 alert）
    * ------------------------------------------------------------------ */
 
+  /** 報名成功彩帶（方案書 §5.3-E）：只在 created 播；updated 不播 */
+  const cardRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (success === "created") {
+      fireConfettiFrom(cardRef.current, { origin: "top" });
+    }
+  }, [success]);
+
   if (success) {
     const entryNames = selectedIds
       .map((id) => categoryById.get(id)?.name)
       .filter((n): n is string => Boolean(n));
     return (
-      <div className="card-dark mt-5 p-5 md:p-7">
+      <div ref={cardRef} className="card-dark mt-5 p-5 md:p-7">
         <div className="flex items-center gap-2">
           <CheckCircle2 size={20} aria-hidden className="flex-shrink-0 text-emerald-300" />
           <h2 className="text-lg font-black tracking-tight text-white">

@@ -206,3 +206,17 @@ rollback;
 | `migration-20261218-registration-fields.sql` | 只重寫 `handle_new_user()`：註冊電話改存後 4 位數字（4 位照收；完整 8 位澳門號碼連 `+853／853` 自動取後 4 位；其他 → null），其餘（`full_name` 2–40 字中英均可、`gender`、`instagram` 選填、`is_test`、`display_name` 由姓名／電郵前綴補上）不變；不改任何現有資料 | 前置：`migration-20261217-purge-id-last4.sql`（函式已唔含 `id_last4`）；**先跑本 SQL，再部署前端／API**（API 新舊電話格式都接受）；單一交易、可重跑；檔尾附 4 個 true 的驗證查詢 |
 
 > 註：已在註冊時填過完整 8 位電話的舊會員，其 `profiles.phone` 維持原值不變（本次只調整「註冊時收集」的口徑）。
+
+---
+
+## 九、2026-12-18 追加 migration（排行榜修復／排行榜文案／教練頭像欄位）
+
+方案書：`docs/plan-20261218-leaderboard-hyrox-ui.md`（§1、§2.3(d)、§6.3(e)）。三支**互不相干、可獨立執行、可獨立回滾**，都是可重跑（idempotent）的。
+
+| 次序 | 檔案 | 性質 | 前置／次序 | 驗證結果預期 |
+|---|---|---|---|---|
+| ①（緊急、先跑） | `migration-20261218-leaderboard-view-fix.sql` | **修月榜空白**：只 `drop view if exists public.monthly_leaderboard` ＋重建同一張 view（`with (security_invoker = false)`，直接由 `run_submissions` join `profiles` 聚合；欄位順序／型別不變：`public_code, period_month, total_km, runs, display_name, avatar_url, points`）；`owner to postgres`、comment、`grant select to anon, authenticated`、交易內自檢、`commit`、`notify pgrst, 'reload schema'`。**不動** `monthly_running_stats`、`public_leaderboard`、任何 RLS、任何資料列 | 前置：`migration-profile-test-flag.sql` 等（檔頭 §A 執行前檢查先跑，確認 `profiles.is_test` 存在、抄下現行 view 定義作回滾、確認無相依物件）。**不需等前端部署**——修復 100% 在 DB 層；前台最多等 60 秒 `unstable_cache`。**站主執行** | SQL Editor 出現 NOTICE「B3 OK — monthly_leaderboard 目前 N 列、總里程 X km（與來源聚合一致）」、無 exception；`select period_month, count(*) from public.monthly_leaderboard group by 1 order by 1 desc;` 至少一個月 `count > 0`（當月 2026-12 可能是 0，屬資料事實）；匿名 REST `GET /rest/v1/monthly_leaderboard?select=period_month,total_km&limit=1` → 200、`Content-Range` 不再是 `*/0`；匿名 `GET /rest/v1/monthly_running_stats?select=user_id` 仍 42501（沒被打穿）；`/leaderboard` 月度榜出現資料、首頁「本月排行榜」不再顯示「排行榜準備中。」 |
+| ②（可與①並行） | `migration-20261218-leaderboard-copy.sql` | **文案**：守衛式更新 `app_settings.site_pages.leaderboard.page_title`，只在現值仍是 `'排行榜'` 時改成 `'每月累積跑步排行榜'`；站主改過就 `raise notice` 不覆寫；不改其他鍵；`notify pgrst, 'reload schema'` | 前置：`migration-site-content.sql`（`site_pages` 已 seed）。**建議先部署含 T5（hero 拆字 fallback）的前端，再跑本 SQL**；反過來（先 SQL 後前端）亦不會壞——舊前端只繼續顯示舊字。**站主執行** | 第二次執行只見 NOTICE「非原值，未覆寫」、無 ERROR；`select value #>> '{leaderboard,page_title}' from public.app_settings where key='site_pages';` → `每月累積跑步排行榜`；後台「內容管理 → 排行榜 → 頁面標題」欄位值同步；`/leaderboard` 分頁標題＝新字（部署前端後） |
+| ③（可與①並行；建議先於首次頭像上傳） | `migration-20261218-coach-avatar.sql` | **純新增欄位**：`alter table public.coaches add column if not exists avatar_path text;` ＋ comment；不改任何舊欄（`photo_path`／`photo_mobile_path` 原封不動）、不回填、不改 RLS／GRANT（表層政策自動涵蓋新欄）；`notify pgrst, 'reload schema'` | 前置：`migration-coaches.sql`（`coaches` 表存在；表不存在時檔內 `raise notice` 略過、不報錯）。**可先跑 SQL 也可先部署前端**：前端三處（`getVisibleCoaches`、後台 `admin/coaches/page.tsx`、`POST /api/admin/coaches`）都自帶 `hasColumn` 降級，未跑 SQL 時前台首字圓、後台照樣儲存（只是頭像未存並在成功訊息提示）。**站主執行** | V1 欄位存在（`avatar_path | text | YES`）；V2 `select count(*) as total, count(avatar_path) as with_avatar from public.coaches;` → total = 1、with_avatar = 0（線上 12-18 實況：`FLY哥` 一列）；V3 舊欄不變（`photo_path`／`photo_mobile_path` 皆 null）；V4 重複執行只見 NOTICE「OK: public.coaches.avatar_path 已就緒」；V5 匿名 REST `GET /rest/v1/coaches?select=id,name,avatar_path&limit=1` → 200（未跑前同請求 400／42703）；貼完最多 120 秒（`hasColumn` 負面快取 60s ＋ 查詢快取 60s）前台／後台自動見到 `avatar_path`，唔使重啟／重新部署 |
+
+> 部署次序建議（T19）：① 月榜 view（緊急）→ ③ `avatar_path` → 部署前端（排行榜文案、HYROX 控制台、彩帶、頭像群、後台裁剪）→ ② 文案 SQL → 硬刷新一次。三支都**只由站主在 Supabase SQL Editor 執行**，本 repo 不會自動跑任何 SQL。

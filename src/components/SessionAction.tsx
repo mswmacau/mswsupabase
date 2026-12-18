@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Check, Loader2 } from "lucide-react";
 import { RULES } from "@/lib/config";
+import { fireConfettiFrom } from "@/components/fx/confetti";
 
 /**
  * 訓練場次的報名按鈕
@@ -31,6 +32,7 @@ export function SessionAction({
   const [error, setError] = useState<string | null>(null);
   // 班表報名遇到「收費活動」時，API 會回 register_url，直接給一個可點連結（2026-12-02）
   const [registerUrl, setRegisterUrl] = useState<string | null>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
 
   async function join() {
     setPending(true);
@@ -52,6 +54,8 @@ export function SessionAction({
         setRegisterUrl(data.register_url ?? null);
         return;
       }
+      // 報名成功彩帶（方案書 §5.3-B）：先量按鈕位置，再 refresh 換成狀態徽章
+      fireConfettiFrom(btnRef.current);
       router.refresh();
     } catch {
       setError("網路錯誤，請稍後再試。");
@@ -135,6 +139,7 @@ export function SessionAction({
   return (
     <div className="space-y-2">
       <button
+        ref={btnRef}
         type="button"
         disabled={pending}
         onClick={() => void join()}

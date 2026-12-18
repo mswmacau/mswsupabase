@@ -21,6 +21,7 @@ import {
   colorHex,
 } from "@/components/schedule/schedule-utils";
 import { feeLabel } from "@/components/hyrox/shared";
+import { fireConfettiFrom } from "@/components/fx/confetti";
 
 /**
  * 日期頁的當日場次清單 + 報名（取消只限個人頁申請）。
@@ -198,7 +199,7 @@ export function DateSessionList({
   }, [classIds, hasClassSessions, attempt]);
 
   const join = useCallback(
-    async (sessionId: string) => {
+    async (sessionId: string, anchor: HTMLElement | null) => {
       setBusy(sessionId);
       setActionError(null);
       setRegisterUrl(null);
@@ -220,6 +221,9 @@ export function DateSessionList({
           }
           return;
         }
+        // 報名成功彩帶（方案書 §5.3-C）：先量按鈕位置，再 setMine——
+        // setMine 會令該按鈕即時換成徽章（unmount），順序不可倒。
+        fireConfettiFrom(anchor);
         setMine((prev) => ({ ...prev, [sessionId]: "pending" }));
       } catch {
         setActionError("網路錯誤，請稍後再試。");
@@ -393,7 +397,7 @@ export function DateSessionList({
                     busy={isBusy}
                     busyAny={busyAny}
                     loginHref={loginHref}
-                    onJoin={() => void join(session.id)}
+                    onJoin={(el) => void join(session.id, el)}
                   />
                 ) : (
                   // HYROX／賽事的 CTA：顏色同詳情面板（付費＝btn-vital、賽事＝btn-cobalt）
@@ -438,7 +442,7 @@ function SessionActionArea({
   busy: boolean;
   busyAny: boolean;
   loginHref: string;
-  onJoin: () => void;
+  onJoin: (anchor: HTMLButtonElement) => void;
 }) {
   // 已過的日期：先講清楚，不給按鈕
   if (isPast) {
@@ -554,7 +558,7 @@ function SessionActionArea({
     <button
       type="button"
       disabled={busyAny}
-      onClick={onJoin}
+      onClick={(e) => onJoin(e.currentTarget)}
       aria-busy={busy}
       className="btn-base btn-vital min-h-11 w-full text-sm sm:w-auto"
     >

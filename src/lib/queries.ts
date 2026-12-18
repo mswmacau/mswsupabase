@@ -2245,6 +2245,12 @@ export interface Coach {
   specialty: string | null;
   bio: string | null;
   photo_path: string | null;
+  /**
+   * 教練頭像（1:1，前台 /coaches 頭像群以圓形顯示）。
+   * migration-20261218-coach-avatar.sql 新增；未跑 migration 時一律 null（前台回退姓氏首字圓）。
+   * 教練卡照片（3:4）仍用 photo_path，兩者獨立。
+   */
+  avatar_path: string | null;
   sort_order: number;
   is_visible: boolean;
 }
@@ -2253,26 +2259,39 @@ export interface Coach {
  * 前台用：只取 is_visible = true 的教練，依 sort_order 排序。
  * 用 anonClient（RLS 的 coaches_select_public 政策保證只讀得到已顯示的）。
  * 若表尚未建立或查詢失敗，回傳空陣列（頁面會顯示「待補充」而不會壞掉）。
+ *
+ * avatar_path 由 migration-20261218-coach-avatar.sql 新增：PostgREST 只要 select
+ * 碰到不存在的欄位就整支 400（42703），所以先用 hasColumn 探測，未跑 migration 時
+ * 退回不含該欄的舊 select、avatar_path 一律 null（前台自動顯示姓氏首字圓）。
+ * coaches 以 anonClient 讀（coaches_select_public 准 anon 讀已顯示列），
+ * 而欄位存在性在 PostgREST 解析階段就判斷，故 anon 探測有效。
+ * 負面答案快取 60 秒 ＋ 本查詢 unstable_cache 60 秒：站主貼完 SQL 最多 120 秒自動生效。
  */
 export function getVisibleCoaches(limit = 50): Promise<Coach[]> {
   return unstable_cache(
     cache(async (): Promise<Coach[]> => {
       const supabase = anonClient();
       if (!supabase) return [];
+      const hasAvatar = await hasColumn("coaches", "avatar_path");
+      const cols = hasAvatar
+        ? "id, name, specialty, bio, photo_path, avatar_path, sort_order, is_visible"
+        : "id, name, specialty, bio, photo_path, sort_order, is_visible";
       const { data, error } = await supabase
         .from("coaches")
-        .select("id, name, specialty, bio, photo_path, sort_order, is_visible")
+        .select(cols)
         .eq("is_visible", true)
         .order("sort_order", { ascending: true })
         .order("created_at", { ascending: true })
         .limit(limit);
       if (error || !data?.length) return [];
-      return (data as Coach[]).map((c) => ({
+      // select 字串是變數（依 hasAvatar 二選一），型別推導不到欄位形狀 → 同本站既有慣例經 unknown 轉型
+      return (data as unknown as Coach[]).map((c) => ({
         id: c.id,
         name: c.name,
         specialty: c.specialty ?? null,
         bio: c.bio ?? null,
         photo_path: c.photo_path ?? null,
+        avatar_path: hasAvatar ? (c.avatar_path ?? null) : null,
         sort_order: Number(c.sort_order ?? 0),
         is_visible: true,
       }));

@@ -1,6 +1,7 @@
 import { revalidatePath } from "next/cache";
 import { authorizeModule } from "@/lib/admin-guard";
 import { writeAuditLog } from "@/lib/audit";
+import { hasColumn } from "@/lib/schema-probe";
 import {
   jsonBadJson,
   jsonDbError,
@@ -92,14 +93,49 @@ export async function POST(request: Request) {
       photoPath = rawPhoto;
     }
 
+    /*
+     * 教練頭像（2026-12-18，migration-20261218-coach-avatar.sql 新增 coaches.avatar_path）：
+     * 驗證口徑與 photo_path 完全一致——只接受上傳器產生的
+     * coaches/<檔名>.<jpg|jpeg|png|webp>，禁止 .. 與外部 URL。
+     */
+    const rawAvatar = text(body.avatar_path);
+    let avatarPath: string | null = null;
+    if (rawAvatar) {
+      if (
+        rawAvatar.length > 200 ||
+        rawAvatar.includes("..") ||
+        !/^coaches\/[\w.-]+\.(jpg|jpeg|png|webp)$/i.test(rawAvatar)
+      ) {
+        return jsonValidation(
+          { avatar_path: "頭像路徑格式不正確，請重新上傳。" },
+          "頭像路徑格式不正確，請重新上傳。"
+        );
+      }
+      avatarPath = rawAvatar;
+    }
+
+    /*
+     * 先問後寫（同 api/admin/slides/route.ts 的做法）：未跑 migration-20261218-coach-avatar.sql
+     * 時 coaches 沒有 avatar_path 欄，硬寫會讓整支 update／insert 42703 → 400
+     * （管理員連姓名都改不了）。缺欄就把 avatar_path 從 payload 剝走；
+     * 有上傳頭像但未啟用時，成功訊息會明確說明（見下方 avatarPending）。
+     */
+    const withAvatar = await hasColumn("coaches", "avatar_path");
+
     const payload = {
       name,
       specialty: text(body.specialty).slice(0, 120) || null,
       bio: text(body.bio).slice(0, 2000) || null,
       photo_path: photoPath,
+      ...(withAvatar ? { avatar_path: avatarPath } : {}),
       sort_order: clampInt(body.sort_order, 0, -99999, 99999),
       is_visible: body.is_visible !== false,
     };
+
+    const avatarPending =
+      !withAvatar && avatarPath
+        ? "（頭像欄位尚未啟用，今次未儲存頭像；請先執行 supabase/migration-20261218-coach-avatar.sql）"
+        : "";
 
     const id = text(body.id);
 
@@ -119,7 +155,7 @@ export async function POST(request: Request) {
       }
       revalidateCoachPages();
       await writeAuditLog(supabase, actorId, "coaches", "update", `更新教練「${name}」`);
-      return jsonOk({ message: "教練資料已更新。", id });
+      return jsonOk({ message: `教練資料已更新。${avatarPending}`, id });
     }
 
     // 新增
@@ -131,7 +167,7 @@ export async function POST(request: Request) {
     if (error) return jsonDbError("POST /api/admin/coaches insert", error);
     revalidateCoachPages();
     await writeAuditLog(supabase, actorId, "coaches", "create", `新增教練「${name}」`);
-    return jsonOk({ message: "教練已新增。", id: data?.id ?? null });
+    return jsonOk({ message: `教練已新增。${avatarPending}`, id: data?.id ?? null });
   } catch {
     return jsonErr("伺服器錯誤，請稍後再試。", "INTERNAL", 500);
   }

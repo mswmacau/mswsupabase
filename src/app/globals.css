@@ -332,6 +332,35 @@ main:focus-visible {
     font-weight: 900;
     letter-spacing: -0.02em;
   }
+
+  /* 「跑步」二字：紅字 + 66%–93% 高度的半透明紅螢光底線（mark 感） */
+  .run-mark {
+    color: var(--color-vital-bright);
+    background-color: transparent; /* 蓋掉 UA 預設黃底，不可省 */
+    background-image: linear-gradient(
+      180deg,
+      transparent 66%,
+      color-mix(in srgb, var(--color-vital) 60%, transparent) 66%,
+      color-mix(in srgb, var(--color-vital) 60%, transparent) 93%,
+      transparent 93%
+    );
+    padding: 0 0.05em;
+    text-shadow: 0 0 34px color-mix(in srgb, var(--color-vital) 45%, transparent);
+  }
+
+  /* hero 第 3 行：只描邊的英文副標（取代原本「ghost + 實心紅」兩層） */
+  .hero-en {
+    display: block;
+    margin-top: 0.875rem;
+    font-size: 0.875rem;
+    font-weight: 900;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: transparent;
+    -webkit-text-stroke: 1px color-mix(in srgb, var(--color-white) 36%, transparent);
+    white-space: nowrap;
+    overflow: hidden;
+  }
 }
 
 /* =====================================================================
@@ -1048,4 +1077,17 @@ body:has(> main > [data-msw-verify]) > [data-setup-banner] {
     transform: none !important;
     box-shadow: none !important;
   }
+}
+
+/* =====================================================================
+ * 後台裁剪對話框：頭像框的圓形參考線（2026-12-18，ImageCropDialog mode="coach"）
+ * 只出現在 round: true 的頭像框；框外圍（圓以外）壓暗，突顯真正會被圓形裁到的範圍。
+ * ===================================================================== */
+.crop-circle-guide {
+  position: absolute;
+  inset: 5%;
+  border-radius: 9999px;
+  pointer-events: none;
+  border: 2px dashed color-mix(in srgb, var(--color-white) 82%, transparent);
+  box-shadow: 0 0 0 999px rgb(0 0 0 / 0.46);
 }

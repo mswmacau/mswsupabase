@@ -6,8 +6,11 @@ import {
 } from "@/lib/queries";
 import { publicAssetUrl } from "@/lib/assets";
 import { BrandIntro } from "@/components/BrandIntro";
+import { CoachAvatarGroup } from "@/components/coaches/CoachAvatarGroup";
 /* 公開頁視覺層級語彙（色帶 / 抬頭節奏 / 觸控 44 / 白圈 focus） */
 import "../public-ui.css";
+/* 頭像群（CoachAvatarGroup）樣式：懸停／鄰居讓開／浮層／:target 閃示 */
+import "./coach-avatars.css";
 
 export const dynamic = "force-dynamic";
 
@@ -49,6 +52,21 @@ export default async function CoachesPage() {
             否則頁面標題會被導覽列蓋住（實測 390：pt-48 時 h1 被切掉一半）。 */}
         <div className="container-msw relative pb-12 pt-20 md:pb-20 md:pt-24">
           <h1 className="display-xl">{t.page_title}</h1>
+          {/* 2026-12-18 站主要求：標題下放頭像群（懸停放大＋浮層；點擊＝錨點跳下方卡片）。
+              頭像照片只讀 coaches.avatar_path（NULL → 回退姓氏首字圓）。 */}
+          {coaches.length > 0 && (
+            <div className="mt-7">
+              <CoachAvatarGroup
+                coaches={coaches.slice(0, 6).map((c, i) => ({
+                  id: i + 1,
+                  name: c.name,
+                  specialty: c.specialty,
+                  bio: c.bio,
+                  avatarUrl: publicAssetUrl(c.avatar_path),
+                }))}
+              />
+            </div>
+          )}
           {/*
             引言段落：站主表示將向教練及活動負責人確認後再提供，
             因此在提供前不填入任何文字（避免編造文案）。
@@ -64,12 +82,14 @@ export default async function CoachesPage() {
           </div>
         ) : (
           <ul className="grid gap-4 sm:grid-cols-2 md:gap-8 lg:grid-cols-3">
-            {coaches.map((c) => {
+            {coaches.map((c, idx) => {
               const img = publicAssetUrl(c.photo_path);
               return (
                 <li
                   key={c.id}
-                  className="fx-weight-card flex flex-col overflow-hidden border border-ink-line bg-ink-soft"
+                  id={`coach-${idx + 1}`}
+                  tabIndex={-1}
+                  className="coach-card fx-weight-card flex flex-col overflow-hidden border border-ink-line bg-ink-soft scroll-mt-24 md:scroll-mt-28"
                 >
                   {img ? (
                     // eslint-disable-next-line @next/next/no-img-element

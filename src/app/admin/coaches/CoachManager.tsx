@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, CheckCircle2, Loader2, Plus, Save, Trash2, X } from "lucide-react";
 import { AssetUploader } from "@/components/AssetUploader";
+import { publicAssetUrl } from "@/lib/assets";
 import type { Coach } from "@/lib/queries";
 import { parseStrictInteger } from "@/lib/admin-form-validation";
 
@@ -12,7 +13,11 @@ import { parseStrictInteger } from "@/lib/admin-form-validation";
  *
  * 設計：
  *  - 列表與表單同一頁，點「編輯」把資料帶進表單，點「取消」清空
- *  - 相片沿用既有 AssetUploader（kind="coach"，走 site-assets bucket）
+ *  - 相片沿用既有 AssetUploader（kind="coach"，走 site-assets bucket）；
+ *    2026-12-18：cropMode="coach" → 選檔後一次裁剪出兩張：
+ *      第 1 張（onChange 第 1 參數）＝教練卡照片 3:4 → photo_path
+ *      第 2 張（onChange 第 2 參數）＝頭像 1:1 → avatar_path
+ *    「移除」一次清空兩個路徑（AssetUploader 既有行為，onChange(null)）。
  *  - 所有動作打 /api/admin/coaches（後端會再驗一次管理員身分）
  *  - 失敗時顯示錯誤訊息，不靜默失敗
  */
@@ -23,6 +28,8 @@ const EMPTY = {
   specialty: "",
   bio: "",
   photo_path: "",
+  /** 頭像 1:1（前台 /coaches 頭像群圓形顯示）；空字串＝無頭像（回退姓氏首字） */
+  avatar_path: "",
   /*
    * 排序用字串存：`type="number"` 會把單獨一個「-」吞成空字串再被轉成 0，
    * 負數永遠打唔到。存原字串，送出前才轉整數驗 -99999–99999。
@@ -50,6 +57,7 @@ export function CoachManager({ coaches }: { coaches: Coach[] }) {
       specialty: c.specialty ?? "",
       bio: c.bio ?? "",
       photo_path: c.photo_path ?? "",
+      avatar_path: c.avatar_path ?? "",
       sort_order: String(c.sort_order ?? 0),
       is_visible: c.is_visible,
     });
@@ -94,6 +102,7 @@ export function CoachManager({ coaches }: { coaches: Coach[] }) {
           specialty: form.specialty.trim(),
           bio: form.bio.trim(),
           photo_path: form.photo_path || null,
+          avatar_path: form.avatar_path || null,
           sort_order: sortOrder,
           is_visible: form.is_visible,
         }),
@@ -232,10 +241,27 @@ export function CoachManager({ coaches }: { coaches: Coach[] }) {
             <AssetUploader
               kind="coach"
               aspect="1/1"
+              cropMode="coach"
               value={form.photo_path || null}
-              onChange={(path) => set("photo_path", path ?? "")}
-              hint="建議 900×1200 直式構圖（3:4），系統會自動壓縮。"
+              onChange={(path, avatar) => {
+                set("photo_path", path ?? "");
+                set("avatar_path", avatar ?? "");
+              }}
             />
+            {/* 頭像預覽：前台頭像群以 56px 圓形顯示 */}
+            {form.avatar_path && publicAssetUrl(form.avatar_path) && (
+              <div className="mt-2 flex items-center gap-2.5">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={publicAssetUrl(form.avatar_path) ?? undefined}
+                  alt="頭像預覽"
+                  className="h-11 w-11 shrink-0 rounded-full border border-ink-line object-cover"
+                />
+                <span className="text-xs text-white/55">
+                  頭像預覽（前台頭像群以 56px 圓形顯示）
+                </span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -294,6 +320,7 @@ export function CoachManager({ coaches }: { coaches: Coach[] }) {
                     {c.specialty ? `${c.specialty} · ` : ""}
                     排序 {c.sort_order}
                     {c.photo_path ? " · 有相片" : " · 無相片"}
+                    {c.avatar_path ? " · 有頭像" : " · 無頭像"}
                   </div>
                 </div>
                 <div className="flex gap-2">
