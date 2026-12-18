@@ -44,9 +44,17 @@ export default async function CoachesPage() {
 
   return (
     <>
-      <section className="pub-shell pub-band-0 relative overflow-hidden border-b border-ink-line">
-        <div className="grid-lines absolute inset-0" />
-        <div className="noise-overlay" />
+      <section className="pub-shell pub-band-0 relative border-b border-ink-line">
+        {/* 裝飾層（網格底紋＋噪點）自己收在一個 overflow-hidden 的絕對定位容器內：
+            hero 本身不能 overflow-hidden，否則頭像群的浮層（.coach-pop）伸出 hero
+            底部時會被裁掉（2026-12-18 QA P1-1：CTA 被裁 28.8px）。 */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 overflow-hidden"
+        >
+          <div className="grid-lines absolute inset-0" />
+          <div className="noise-overlay" />
+        </div>
 
         {/* 上內距必須大於 fixed Nav 的高度（手機 64px／桌面 80px），
             否則頁面標題會被導覽列蓋住（實測 390：pt-48 時 h1 被切掉一半）。 */}

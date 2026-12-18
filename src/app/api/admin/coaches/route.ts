@@ -227,5 +227,10 @@ export async function GET() {
 }
 
 export async function PUT() {
+  // 先鑑權再回 405（與上方 GET 同一理由：匿名請求應該得到 401「未登入」，
+  // 而不是 405「不支援此方法」——405 會洩漏「這個端點存在但方法不對」，
+  // 順序反了亦會讓權限測試誤判；已登入管理員仍回 405，行為不變）。
+  const guard = await requireAdmin();
+  if ("error" in guard) return guard.error;
   return jsonMethodNotAllowed();
 }
