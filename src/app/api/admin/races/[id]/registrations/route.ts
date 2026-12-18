@@ -82,6 +82,10 @@ type RawRegistration = {
   admin_note: string | null;
   created_at: string;
   updated_at: string;
+  /** 證明圖片已過保留期清除的時間（migration-20261219；未貼時 undefined） */
+  proof_purged_at?: string | null;
+  /** 付款審核決定時間（migration-20261219；未貼時 undefined） */
+  payment_reviewed_at?: string | null;
 };
 
 type RawEntry = {
@@ -100,7 +104,27 @@ type RawCategory = {
 const REGISTRATION_COLUMNS =
   "id,event_id,user_id,full_name,phone,gender,needs_bus,bus_seats," +
   "needs_lodging,lodging_people,lodging_nights,payment_proof_path," +
+  "payment_status,status,member_note,admin_note,created_at,updated_at," +
+  "proof_purged_at,payment_reviewed_at";
+
+/** 舊欄位清單：migration-20261219-storage-retention.sql 未跑（42703）時降級用 */
+const REGISTRATION_COLUMNS_LEGACY =
+  "id,event_id,user_id,full_name,phone,gender,needs_bus,bus_seats," +
+  "needs_lodging,lodging_people,lodging_nights,payment_proof_path," +
   "payment_status,status,member_note,admin_note,created_at,updated_at";
+
+/**
+ * 欄位不存在（migration 未跑）：42703 / PGRST204（或訊息講明 column 不存在）。
+ * 命中時退回不含新欄位的查詢，名單照常回（該兩欄一律 null），不是 500。
+ */
+function isMissingColumn(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const code = "code" in error ? String((error as { code?: unknown }).code ?? "") : "";
+  if (code === "42703" || code === "PGRST204") return true;
+  const message =
+    "message" in error ? String((error as { message?: unknown }).message ?? "") : "";
+  return /column .* does not exist|could not find the .*column/i.test(message);
+}
 
 /** 明細一次最多抓幾筆人次（200 人 × 每人最多 8 組 = 1600，留餘裕） */
 const ENTRY_LIMIT = 2000;
@@ -156,16 +180,21 @@ export async function GET(request: Request, ctx: Ctx) {
     const from = (page - 1) * size;
     const to = from + size - 1;
 
-    let listQuery = supabase
-      .from("race_registrations")
-      .select(REGISTRATION_COLUMNS, { count: "exact" })
-      .eq("event_id", eventId);
+    const runListQuery = (cols: string) => {
+      let q = supabase
+        .from("race_registrations")
+        .select(cols, { count: "exact" as const })
+        .eq("event_id", eventId);
+      if (statusFilter !== "") q = q.eq("status", statusFilter);
+      return q.order("created_at", { ascending: true }).range(from, to);
+    };
 
-    if (statusFilter !== "") listQuery = listQuery.eq("status", statusFilter);
-
-    const { data: listData, error: listErr, count } = await listQuery
-      .order("created_at", { ascending: true })
-      .range(from, to);
+    let listRes = await runListQuery(REGISTRATION_COLUMNS);
+    if (listRes.error && isMissingColumn(listRes.error)) {
+      // migration-20261219 未跑 → 退回舊欄位清單（proof_purged_at／payment_reviewed_at 回 null）
+      listRes = await runListQuery(REGISTRATION_COLUMNS_LEGACY);
+    }
+    const { data: listData, error: listErr, count } = listRes;
 
     if (listErr) return dbFail("GET /api/admin/races/[id]/registrations list", listErr);
 
@@ -264,6 +293,9 @@ export async function GET(request: Request, ctx: Ctx) {
         admin_note: r.admin_note ?? null,
         created_at: r.created_at,
         updated_at: r.updated_at,
+        // migration-20261219 未跑 → 一律 null（唔會 undefined）
+        proof_purged_at: r.proof_purged_at ?? null,
+        payment_reviewed_at: r.payment_reviewed_at ?? null,
         proof_url: r.payment_proof_path ? (proofUrlMap.get(r.payment_proof_path) ?? null) : null,
         entries: entries
           .filter((e) => e.registration_id === r.id)

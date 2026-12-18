@@ -83,8 +83,8 @@ export function RunReviewCard({
               </span>
             </>
           ) : (
-            <div className="flex h-full items-center justify-center text-xs text-white/70">
-              圖片無法載入
+            <div className="flex h-full items-center justify-center px-3 text-center text-xs leading-relaxed text-white/70">
+              {s.proof_purged_at ? "已過保留期，圖片已自動清除" : "圖片無法載入"}
             </div>
           )}
         </a>

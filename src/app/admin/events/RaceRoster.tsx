@@ -64,6 +64,11 @@ interface RosterRegistration {
   updated_at: string;
   /** 私有桶簽名連結（1 小時）；null = 沒有截圖或簽名失敗 */
   proof_url: string | null;
+  /**
+   * 2026-12-19 保留期清理：證明圖片已由 Storage 移除的時間（ISO）。
+   * 有值而 proof_url 為 null ＝ 圖片已過保留期自動清除（不是未上載）。
+   */
+  proof_purged_at?: string | null;
   entries: RosterEntry[];
 }
 
@@ -652,6 +657,10 @@ function RegistrationCard({
           </a>
         ) : row.payment_status === "not_required" ? (
           <span className="text-xs text-white/40">免付款</span>
+        ) : row.proof_purged_at ? (
+          <span className="text-xs text-white/45">
+            付款截圖：已過保留期，圖片已自動清除
+          </span>
         ) : (
           <span className="text-xs text-white/45">付款截圖：未上載或連結失效</span>
         )}

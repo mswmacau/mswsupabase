@@ -73,6 +73,11 @@ import { formatDate, formatDateTime } from "@/lib/utils";
 type RowWithAttendance = HyroxAdminRegistrationRow & {
   /** 已點名時間（ISO）；null = 未點名／功能未啟用 */
   attended_at: string | null;
+  /**
+   * 2026-12-19 保留期清理：證明圖片已由 Storage 移除的時間（ISO）。
+   * 有值而 proof_url 為 null ＝ 圖片已過保留期自動清除（不是未上傳）。
+   */
+  proof_purged_at?: string | null;
 };
 
 /**
@@ -1502,7 +1507,9 @@ function ReviewCard({
             <div className="flex h-24 w-full items-center justify-center border border-dashed border-white/20 bg-black/30 px-2 text-center text-[11px] leading-relaxed text-white/45 sm:h-28">
               {row.proof_url
                 ? "截圖載入失敗，請重新整理"
-                : "未上傳截圖"}
+                : row.proof_purged_at
+                  ? "已過保留期，圖片已自動清除"
+                  : "未上傳截圖"}
             </div>
           )}
         </div>

@@ -56,6 +56,14 @@ export function RunSubmissionList({
             </div>
             <div className="mt-0.5 text-xs text-white/60">
               {s.period_month} · {formatDate(s.created_at)}
+              {s.proof_purged_at ? (
+                <>
+                  {" · "}
+                  <span className="text-[11px] text-white/45">
+                    圖片已過保留期清除
+                  </span>
+                </>
+              ) : null}
             </div>
             {s.note && (
               <div className="mt-1 truncate text-xs text-white/75">{s.note}</div>

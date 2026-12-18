@@ -296,6 +296,11 @@ export function hasHyroxSplitImage(supabase: SupabaseClient): Promise<boolean> {
   return hasHyroxResultColumn(supabase, "split_image_path");
 }
 
+/** 證明圖片已過保留期清除的時間（migration-20261219-storage-retention.sql） */
+export function hasHyroxProofPurgedAt(supabase: SupabaseClient): Promise<boolean> {
+  return hasHyroxResultColumn(supabase, "proof_purged_at");
+}
+
 /** 年齡組別（migration-20261201-age-group.sql） */
 export function hasHyroxAgeGroup(supabase: SupabaseClient): Promise<boolean> {
   return hasHyroxResultColumn(supabase, "age_group");

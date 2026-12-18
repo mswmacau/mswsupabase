@@ -194,6 +194,11 @@ export interface HyroxRegistration extends HyroxAnswers {
   event?: HyroxEvent | null;
   /** 付款截圖的 signed URL（後台名單用；會員端不回） */
   proof_url?: string | null;
+  /**
+   * 證明圖片已過保留期、被 Storage API 清除的時間（migration-20261219-storage-retention.sql）。
+   * NULL／undefined＝未清除。路徑欄仍在，但檔案已唔存在（signed URL 會係 null）。
+   */
+  proof_purged_at?: string | null;
   /** 取消申請（migration-20261214-member-requests.sql；未貼時 undefined） */
   status_before_cancel?: string | null;
   cancel_requested_at?: string | null;
@@ -226,6 +231,11 @@ export interface HyroxAdminRegistrationRow {
   created_at: string;
   /** 付款截圖 signed URL（1 小時）；無截圖為 null */
   proof_url: string | null;
+  /**
+   * 證明圖片已過保留期被清除的時間（migration-20261219-storage-retention.sql）；
+   * null／undefined＝未清除。有值而 proof_url 為 null → 顯示「已過保留期，圖片已自動清除」。
+   */
+  proof_purged_at?: string | null;
 }
 
 export interface Profile {
@@ -457,6 +467,11 @@ export interface RunSubmission {
   created_at: string;
   profile?: Pick<Profile, "id" | "display_name" | "avatar_url"> | null;
   image_url?: string | null;
+  /**
+   * 截圖已過保留期被清除的時間（migration-20261219-storage-retention.sql）；
+   * null／undefined＝未清除。有值而 image_url 為 null → 圖片已自動清除。
+   */
+  proof_purged_at?: string | null;
 }
 
 export interface Coupon {
@@ -622,6 +637,13 @@ export interface RaceRegistration {
   admin_note: string | null;
   created_at: string;
   updated_at: string;
+  /**
+   * 付款截圖已過保留期被清除的時間（migration-20261219-storage-retention.sql）；
+   * null／undefined＝未清除。
+   */
+  proof_purged_at?: string | null;
+  /** 管理員審核付款決定的時間（approved／rejected 寫入；改回 pending／not_required 清 null） */
+  payment_reviewed_at?: string | null;
 }
 
 /** 人次層報名（race_entries）— 這個人跑哪一日哪一組，可多筆 */
@@ -832,6 +854,8 @@ export interface MyHyroxResultRow {
   pending_edit?: HyroxResultEditPayload | null;
   edit_requested_at?: string | null;
   edit_admin_note?: string | null;
+  /** 截圖已過保留期被清除的時間（migration-20261219-storage-retention.sql；未貼時 undefined） */
+  proof_purged_at?: string | null;
 }
 
 /**
@@ -856,4 +880,9 @@ export interface HyroxAdminResultRow {
   created_at: string;
   /** 完賽截圖的 signed URL（私有桶，1 小時；後台專用） */
   proof_url: string | null;
+  /**
+   * 證明圖片（image_path／split_image_path）已過保留期被清除的時間
+   * （migration-20261219-storage-retention.sql）；null／undefined＝未清除。
+   */
+  proof_purged_at?: string | null;
 }

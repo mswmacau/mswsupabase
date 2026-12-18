@@ -432,6 +432,10 @@ export type RegistrationView = {
   admin_note: string | null;
   created_at: string;
   updated_at: string;
+  /** 付款截圖已過保留期清除的時間（migration-20261219；未貼時 undefined） */
+  proof_purged_at?: string | null;
+  /** 管理員審核付款決定的時間（migration-20261219；未貼時 undefined） */
+  payment_reviewed_at?: string | null;
 };
 
 export type EntryView = {
@@ -463,6 +467,19 @@ type RawRegistration = RegistrationView & {
 };
 
 /**
+ * 欄位不存在（migration 未跑）：42703 / PGRST204，或訊息講明 column 不存在。
+ * 只給 readMyRegistration 的降級重試用。
+ */
+function isMissingColumnError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const code = "code" in error ? String((error as { code?: unknown }).code ?? "") : "";
+  if (code === "42703" || code === "PGRST204") return true;
+  const message =
+    "message" in error ? String((error as { message?: unknown }).message ?? "") : "";
+  return /column .* does not exist|could not find the .*column/i.test(message);
+}
+
+/**
  * 取「本人在這場賽事的」報名。
  *
  * 兩個條件同時下（event_id + user_id）：RLS 已經只放行 user_id = auth.uid()，
@@ -473,18 +490,30 @@ export async function readMyRegistration(
   eventId: string,
   userId: string
 ): Promise<{ registration: RegistrationView | null; entries: EntryView[]; error: unknown }> {
-  const { data, error } = await supabase
-    .from("race_registrations")
-    .select(
-      "id,event_id,user_id,full_name,phone,gender,needs_bus,bus_seats," +
-        "needs_lodging,lodging_people,lodging_nights,payment_proof_path," +
-        "payment_status,status,member_note,admin_note,created_at,updated_at," +
-        "race_entries(id,category_id,teammate_names," +
-        "race_categories(id,name,day,team_size,fee_cents))"
-    )
-    .eq("event_id", eventId)
-    .eq("user_id", userId)
-    .maybeSingle();
+  /** 證明圖片保留期新欄（migration-20261219-storage-retention.sql） */
+  const REG_NEW_COLUMNS = "proof_purged_at,payment_reviewed_at,";
+  const runRead = (cols: string) =>
+    supabase
+      .from("race_registrations")
+      .select(cols)
+      .eq("event_id", eventId)
+      .eq("user_id", userId)
+      .maybeSingle();
+
+  const baseCols =
+    "id,event_id,user_id,full_name,phone,gender,needs_bus,bus_seats," +
+    "needs_lodging,lodging_people,lodging_nights,payment_proof_path," +
+    "payment_status,status,member_note,admin_note,created_at,updated_at,";
+  const entryCols =
+    "race_entries(id,category_id,teammate_names," +
+    "race_categories(id,name,day,team_size,fee_cents))";
+
+  let readRes = await runRead(baseCols + REG_NEW_COLUMNS + entryCols);
+  if (readRes.error && isMissingColumnError(readRes.error)) {
+    // migration 未跑（42703／PGRST204）→ 退回舊欄位清單，報名資料照常回
+    readRes = await runRead(baseCols + entryCols);
+  }
+  const { data, error } = readRes;
 
   if (error) return { registration: null, entries: [], error };
 
@@ -535,6 +564,9 @@ export async function readMyRegistration(
     admin_note: row.admin_note ?? null,
     created_at: row.created_at,
     updated_at: row.updated_at,
+    // migration-20261219 未跑 → 一律 null（唔會 undefined）
+    proof_purged_at: row.proof_purged_at ?? null,
+    payment_reviewed_at: row.payment_reviewed_at ?? null,
   };
 
   return { registration, entries, error: null };

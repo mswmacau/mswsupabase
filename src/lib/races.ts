@@ -458,6 +458,33 @@ export async function getRaceLogistics(eventId: string): Promise<RaceLogisticsRo
  * 會員自己的報名（含姓名電話 → 走帶 cookie 的 client、不快取）
  * ============================================================= */
 
+/** 會員自己的賽事報名：新欄位清單（migration-20261219-storage-retention.sql） */
+const MY_RACE_REG_COLUMNS =
+  "id,event_id,user_id,full_name,phone,gender,needs_bus,bus_seats," +
+  "needs_lodging,lodging_people,lodging_nights,payment_proof_path," +
+  "payment_status,status,member_note,admin_note,created_at,updated_at," +
+  "proof_purged_at,payment_reviewed_at," +
+  "race_entries(id,category_id,teammate_names," +
+  "race_categories(id,name,day,team_size,fee_cents))";
+
+/** 舊欄位清單（migration 未跑時的降級用） */
+const MY_RACE_REG_COLUMNS_LEGACY =
+  "id,event_id,user_id,full_name,phone,gender,needs_bus,bus_seats," +
+  "needs_lodging,lodging_people,lodging_nights,payment_proof_path," +
+  "payment_status,status,member_note,admin_note,created_at,updated_at," +
+  "race_entries(id,category_id,teammate_names," +
+  "race_categories(id,name,day,team_size,fee_cents))";
+
+/** 只認「欄位不存在」（42703／PGRST204）；表／檢視不存在唔算（唔需要重試） */
+function isMissingColumnOnly(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const code = (error as { code?: unknown }).code;
+  if (code === "42703" || code === "PGRST204") return true;
+  const message =
+    "message" in error ? String((error as { message?: unknown }).message ?? "") : "";
+  return /column .* does not exist|could not find the .*column/i.test(message);
+}
+
 /**
  * 目前登入者自己的賽事報名（含人次與組別）。
  *
@@ -473,18 +500,24 @@ export async function getMyRaceRegistrations(userId: string): Promise<MyRaceRegi
   const supabase = await createClient();
   if (!supabase) return [];
 
-  const { data, error } = await supabase
-    .from("race_registrations")
-    .select(
-      "id,event_id,user_id,full_name,phone,gender,needs_bus,bus_seats," +
-        "needs_lodging,lodging_people,lodging_nights,payment_proof_path," +
-        "payment_status,status,member_note,admin_note,created_at,updated_at," +
-        "race_entries(id,category_id,teammate_names," +
-        "race_categories(id,name,day,team_size,fee_cents))"
-    )
-    .eq("user_id", uid)
-    .order("created_at", { ascending: false })
-    .limit(50);
+  /*
+   * migration-20261219-storage-retention.sql 的兩個新欄（proof_purged_at／
+   * payment_reviewed_at）：未貼時 select 會整支 42703 → 退回 LEGACY 清單再讀一次，
+   * 會員報名頁照常運作（該兩欄 undefined，前端當未清除）。
+   */
+  const runRead = (cols: string) =>
+    supabase
+      .from("race_registrations")
+      .select(cols)
+      .eq("user_id", uid)
+      .order("created_at", { ascending: false })
+      .limit(50);
+
+  let readRes = await runRead(MY_RACE_REG_COLUMNS);
+  if (readRes.error && isMissingColumnOnly(readRes.error)) {
+    readRes = await runRead(MY_RACE_REG_COLUMNS_LEGACY);
+  }
+  const { data, error } = readRes;
 
   if (error) {
     if (isSchemaMissing(error)) {
@@ -536,6 +569,9 @@ export async function getMyRaceRegistrations(userId: string): Promise<MyRaceRegi
       admin_note: row.admin_note ?? null,
       created_at: row.created_at,
       updated_at: row.updated_at,
+      // migration-20261219 未跑（LEGACY 路徑）→ 一律 null（唔會 undefined）
+      proof_purged_at: row.proof_purged_at ?? null,
+      payment_reviewed_at: row.payment_reviewed_at ?? null,
       entries,
     };
   });

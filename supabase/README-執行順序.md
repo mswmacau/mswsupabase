@@ -231,3 +231,29 @@ rollback;
 | ② `migration-20261218-leaderboard-copy.sql` | Success. No rows returned（已改文案） | 匿名 REST `app_settings?select=value->leaderboard&key=eq.site_pages` → `page_title` =「每月累積跑步排行榜」；`/leaderboard` 分頁標題同步 |
 
 > 四支全部只由站主於 SQL Editor 手動執行，本 repo／CI 不自動跑任何 SQL。線上版本對應：`8b8a864`（功能上線）→ `b7bad33`（QA 後修復：頭像浮層裁切、768 站別 pill 截字、`PUT /api/admin/coaches` 先鑑權再 405）。驗收報告見 `docs/qa-20261218-leaderboard-hyrox-ui.md`，方案書見 `docs/plan-20261218-leaderboard-hyrox-ui.md`。
+
+---
+
+## 十、2026-12-19 追加 migration（證明截圖保留 7 天自動清除）
+
+方案書：`docs/plan-20261219-storage-retention.md`。
+
+| 檔案 | 性質 | 前置／次序 | 驗證結果預期 |
+|---|---|---|---|
+| `migration-20261219-storage-retention.sql` | **純新增欄位 ＋ 修正守衛**：① `alter table … add column if not exists proof_purged_at timestamptz` 加在 `run_submissions`、`hyrox_results`、`event_registrations`、`race_registrations` 四表，另加 `race_registrations.payment_reviewed_at timestamptz`；② `create or replace function public.race_registrations_guard()`，開頭加 `if coalesce(auth.role(), '') = 'service_role' then return new; end if;`（原本連 service_role 都被守衛攔住）；③ 暫 drop `race_registrations_guard` 觸發器 → 若存在 `race_registrations_touch_updated_at` 則回填 `payment_reviewed_at = updated_at where payment_status in ('approved','rejected') and payment_reviewed_at is null` → 重掛觸發器；④ `notify pgrst, 'reload schema'`。**不動任何既有欄位資料、不改 RLS／GRANT、不動 Storage 物件** | 前置：`migration-20261129-races.sql`（賽事表與守衛已存在）。**先跑 SQL，再部署前端／API**（未跑時後端有 `42703／PGRST204` 降級回舊欄位）；單一交易、可重跑。**站主在 Supabase SQL Editor 執行** | 5 個新欄位出現（`run_submissions.proof_purged_at`、`hyrox_results.proof_purged_at`、`event_registrations.proof_purged_at`、`race_registrations.proof_purged_at`、`race_registrations.payment_reviewed_at`）；`race_registrations_guard` 函式 body 含 `service_role`；兩個觸發器 `tgenabled = 'O'`；已審（approved／rejected）賽事報名全部有 `payment_reviewed_at` |
+
+### 十之一、執行記錄（2026-12-19，主理人代站主於 Chrome Supabase SQL Editor 實跑）
+
+- 貼入 `supabase/migration-20261219-storage-retention.sql`（7237 字元、174 行）→ 按 Run → 出現「Potential issue detected … Run query」確認框 → 確認後結果區顯示 **`Success. No rows returned`**（migration 已套用至 project `yaacbsdltqfdzwmawzes`）。
+- 即場只讀驗證（同一 SQL Editor，`information_schema.columns` ＋ `pg_proc` ＋ `pg_trigger` ＋ `storage.objects` 聚合）：
+
+| 檢查項 | 結果 |
+|---|---|
+| 新欄位 | 5 個全部存在：`event_registrations.proof_purged_at`、`hyrox_results.proof_purged_at`、`race_registrations.payment_reviewed_at`、`race_registrations.proof_purged_at`、`run_submissions.proof_purged_at` |
+| `race_registrations_guard` 已放行 service_role | `guard_has_service_role = true` |
+| 觸發器 | `race_registrations_guard enabled=O`、`race_registrations_touch_updated_at enabled=O` |
+| 賽事報名回填 | `race_registrations` 目前 0 列（無資料可回填，符合預期） |
+| Storage 用量 | 私有 bucket `run-screenshots`：134 個物件、36.5 MB（＝會員證明截圖，保留期清理對象）；公開 bucket `site-assets`：17 個物件、6.9 MB（＝輪播／教練／活動封面等永久素材，**不清**） |
+| 匿名 REST 探測 | `run_submissions?select=proof_purged_at` → 200；`event_registrations?select=proof_purged_at` → 200（空表）；`hyrox_results`／`race_registrations` 匿名無 SELECT 權限（42501，正常） |
+
+> 尚需站主在 Vercel Production 環境變數設定 `SUPABASE_SERVICE_ROLE_KEY`（Supabase → Project Settings → API → `service_role`）與 `CRON_SECRET`（可用 `openssl rand -hex 32` 產生），否則 `GET /api/cron/purge-proofs` 會 fail-closed 回 503（`CRON_NOT_CONFIGURED`／`SUPABASE_NOT_CONFIGURED`），不會誤刪任何東西。Cron 由 `vercel.json` 定義：每日 `0 20 * * *` UTC（澳門時間翌日 04:00–04:59）執行一次。

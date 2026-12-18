@@ -6,6 +6,7 @@ import { anonClient } from "./supabase/anon";
 // 站榜檢視是否存在（migration-20261129-station-splits.sql 未貼時回空榜，不 500）
 import {
   hasColumn,
+  hasHyroxProofPurgedAt,
   hasHyroxPublicExtraMetrics,
   hasHyroxStationLeaderboard,
 } from "./schema-probe";
@@ -1922,6 +1923,8 @@ const MY_HYROX_REG_LEADING_COLUMNS =
   "payment_amount_cents,group_pref,weekly_freq,longest_run,";
 const MY_HYROX_REG_TIER_COLUMNS =
   "selected_tier_id,selected_tier_label,custom_answers,";
+/** 證明圖片已過保留期清除的時間（migration-20261219-storage-retention.sql） */
+const MY_HYROX_REG_PURGED_COLUMNS = "proof_purged_at,";
 const MY_HYROX_REG_TRAILING_COLUMNS =
   "disclaimer_accepted_at,reviewed_by,reviewed_at,admin_note,created_at," +
   "event:events(id,title,series,event_date,end_date,start_time,location," +
@@ -1947,7 +1950,7 @@ const authedColumnCache = new Map<
 function hasColumnForServer(
   supabase: ServerSupabase,
   table: "event_registrations",
-  column: "selected_tier_id"
+  column: "selected_tier_id" | "proof_purged_at"
 ): Promise<boolean> {
   const key = `${table}.${column}.authed`;
   const hit = authedColumnCache.get(key);
@@ -1991,14 +1994,15 @@ export async function getMyHyroxRegistrations(
   const supabase = await createClient();
   if (!supabase) return [];
 
-  const hasTierColumns = await hasColumnForServer(
-    supabase,
-    "event_registrations",
-    "selected_tier_id"
-  );
+  const [hasTierColumns, hasPurged] = await Promise.all([
+    hasColumnForServer(supabase, "event_registrations", "selected_tier_id"),
+    // migration-20261219-storage-retention.sql 未貼 → 不選 proof_purged_at（唔好 42703）
+    hasColumnForServer(supabase, "event_registrations", "proof_purged_at"),
+  ]);
   const columns =
     MY_HYROX_REG_LEADING_COLUMNS +
     (hasTierColumns ? MY_HYROX_REG_TIER_COLUMNS : "") +
+    (hasPurged ? MY_HYROX_REG_PURGED_COLUMNS : "") +
     MY_HYROX_REG_TRAILING_COLUMNS;
 
   const { data, error } = await supabase
@@ -3073,11 +3077,15 @@ export async function getMyHyroxResults(userId: string): Promise<MyHyroxResultRo
     const supabase = await createClient();
     if (!supabase) return [];
 
+    // migration-20261219-storage-retention.sql 未貼 → 不選 proof_purged_at（唔好 42703）
+    const supportsPurged = await hasHyroxProofPurgedAt(supabase);
+
     const { data } = await supabase
       .from("hyrox_results")
       .select(
         "id,division_code,race_name,race_date,finish_seconds,team_name," +
           "teammates,note,status,admin_note,created_at," +
+          (supportsPurged ? "proof_purged_at," : "") +
           "division:hyrox_divisions(label)"
       )
       .eq("user_id", userId)
@@ -3098,6 +3106,8 @@ export async function getMyHyroxResults(userId: string): Promise<MyHyroxResultRo
         status: row.status,
         admin_note: row.admin_note ?? null,
         created_at: row.created_at,
+        // migration 未跑 → null（唔會 undefined）
+        proof_purged_at: supportsPurged ? ((row as { proof_purged_at?: string | null }).proof_purged_at ?? null) : null,
       }));
   } catch {
     return [];

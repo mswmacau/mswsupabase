@@ -21,6 +21,7 @@ export type ApiErrorCode =
   | "STORAGE"
   | "SCHEMA_OUTDATED"
   | "EVENT_PAYMENT_REQUIRED"
+  | "CRON_NOT_CONFIGURED"
   | "INTERNAL";
 
 /** 成功：一律帶 ok:true，其餘攤平在同一層 */

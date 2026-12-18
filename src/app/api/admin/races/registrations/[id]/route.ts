@@ -54,7 +54,27 @@ type Ctx = { params: Promise<{ id: string }> };
 const REGISTRATION_COLUMNS =
   "id,event_id,user_id,full_name,phone,gender,needs_bus,bus_seats," +
   "needs_lodging,lodging_people,lodging_nights,payment_proof_path," +
+  "payment_status,status,member_note,admin_note,created_at,updated_at," +
+  "proof_purged_at,payment_reviewed_at";
+
+/** 舊欄位清單：migration-20261219-storage-retention.sql 未跑（42703）時降級用 */
+const REGISTRATION_COLUMNS_LEGACY =
+  "id,event_id,user_id,full_name,phone,gender,needs_bus,bus_seats," +
+  "needs_lodging,lodging_people,lodging_nights,payment_proof_path," +
   "payment_status,status,member_note,admin_note,created_at,updated_at";
+
+/**
+ * 欄位不存在（migration-20261219 未跑）：42703 / PGRST204。
+ * 命中時退回不含新欄位的 update／select，審核照常成功（唔會 500）。
+ */
+function isMissingColumn(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const code = "code" in error ? String((error as { code?: unknown }).code ?? "") : "";
+  if (code === "42703" || code === "PGRST204") return true;
+  const message =
+    "message" in error ? String((error as { message?: unknown }).message ?? "") : "";
+  return /column .* does not exist|could not find the .*column/i.test(message);
+}
 
 function cpLength(s: string): number {
   return Array.from(s).length;
@@ -104,6 +124,10 @@ export async function PATCH(request: Request, ctx: Ctx) {
         fields.payment_status = `付款狀態只接受 ${PAYMENT_STATUSES.join("／")}。`;
       } else {
         values.payment_status = raw;
+        // 2026-12-19（migration-20261219-storage-retention.sql）：保留期由「審核決定時間」起算
+        //   approved／rejected → 寫入決定時間；pending／not_required → 清 null（未決定永不清）
+        values.payment_reviewed_at =
+          raw === "approved" || raw === "rejected" ? new Date().toISOString() : null;
       }
     }
 
@@ -143,13 +167,23 @@ export async function PATCH(request: Request, ctx: Ctx) {
     if (guardErr) return dbFail("PATCH /api/admin/races/registrations/[id] guard", guardErr);
     if (!event) return jsonNotFound(RACE_NOT_FOUND_MSG);
 
-    const { data, error } = await supabase
-      .from("race_registrations")
-      .update(values)
-      .eq("id", registrationId)
-      .eq("event_id", currentRow.event_id)
-      .select(REGISTRATION_COLUMNS)
-      .maybeSingle();
+    const runUpdate = (cols: string, vals: Record<string, unknown>) =>
+      supabase
+        .from("race_registrations")
+        .update(vals)
+        .eq("id", registrationId)
+        .eq("event_id", currentRow.event_id)
+        .select(cols)
+        .maybeSingle();
+
+    let updateRes = await runUpdate(REGISTRATION_COLUMNS, values);
+    if (updateRes.error && isMissingColumn(updateRes.error)) {
+      // migration-20261219 未跑 → 剝走 payment_reviewed_at、退回舊欄位清單再試一次
+      const legacyValues: Record<string, unknown> = { ...values };
+      delete legacyValues.payment_reviewed_at;
+      updateRes = await runUpdate(REGISTRATION_COLUMNS_LEGACY, legacyValues);
+    }
+    const { data, error } = updateRes;
 
     if (error) return dbFail("PATCH /api/admin/races/registrations/[id] update", error);
     if (!data) return jsonNotFound(REGISTRATION_NOT_FOUND_MSG);

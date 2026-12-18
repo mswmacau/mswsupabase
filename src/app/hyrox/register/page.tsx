@@ -382,7 +382,9 @@ export default async function HyroxRegisterPage({
 
                 {myReg.payment_proof_path && (
                   <p className="mt-4 break-words text-xs text-white/50">
-                    已收到轉帳證明（管理員可查看原圖）。
+                    {myReg.proof_purged_at
+                      ? "付款證明圖片已過保留期自動清除（付款紀錄仍保留）"
+                      : "已收到轉帳證明（管理員可查看原圖）。"}
                   </p>
                 )}
 

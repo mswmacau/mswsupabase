@@ -87,6 +87,8 @@ const MODULE_LABELS: Record<string, string> = {
   coaches: "教練",
   slides: "首頁輪播",
   audit: "操作紀錄",
+  /* 2026-12-19 保留期自動清理（cron）：admin_audit_log.module */
+  cron: "自動清理",
 };
 
 /** 動作 → 中文（對照 src/lib/audit.ts 已接線的 action 值） */
@@ -135,6 +137,8 @@ const ACTION_LABELS: Record<string, string> = {
   "slides-create": "新增輪播",
   pin_fail: "PIN 驗證失敗",
   redeem: "兌換核銷",
+  /* 2026-12-19 保留期自動清理（cron）：admin_audit_log.action */
+  "purge-proofs": "清除過期證明",
 };
 
 /**

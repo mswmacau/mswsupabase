@@ -64,6 +64,8 @@ type RawRow = {
   selected_tier_label?: string | null;
   /** 自訂問卷答案快照；migration 未貼或舊報名紀錄時為 undefined */
   custom_answers?: HyroxStoredAnswersMap | null;
+  /** 證明圖片已過保留期被清除的時間（migration-20261219-storage-retention.sql）；未貼時 undefined */
+  proof_purged_at?: string | null;
   profile: {
     display_name: string | null;
     full_name: string | null;
@@ -88,6 +90,8 @@ type RegistrationWithAttendance = HyroxAdminRegistrationRow & {
   selected_tier_label: string | null;
   /** 自訂問卷答案快照；migration 未跑或舊紀錄時為 null */
   custom_answers: HyroxStoredAnswersMap | null;
+  /** 證明圖片已過保留期被清除的時間；null = 未清除（migration 未跑時一律 null） */
+  proof_purged_at: string | null;
 };
 
 /** 每個方案的報名人數／已確認人數（後台方案統計列用） */
@@ -116,6 +120,8 @@ const baseColumns = (withInstagram: boolean) =>
 const ATTENDANCE_COLUMN = "attended_at";
 /** 多方案／自訂問卷三欄（migration-20261208-hyrox-form-builder.sql §2） */
 const TIER_COLUMNS = "selected_tier_id,selected_tier_label,custom_answers";
+/** 證明圖片已清除時間（migration-20261219-storage-retention.sql） */
+const PURGED_COLUMN = "proof_purged_at";
 
 /**
  * 欄位不存在（migration 未跑）：42703 / PGRST204。
@@ -224,10 +230,11 @@ export async function GET(request: Request) {
       }
     };
 
-    const [hasTierColumns, hasAttendance, hasInstagram] = await Promise.all([
+    const [hasTierColumns, hasAttendance, hasInstagram, hasPurged] = await Promise.all([
       columnExists("selected_tier_id"),
       columnExists(ATTENDANCE_COLUMN),
       profileColumnExists("instagram"),
+      columnExists(PURGED_COLUMN),
     ]);
 
     /**
@@ -241,11 +248,13 @@ export async function GET(request: Request) {
     const buildColumns = (
       withTier: boolean,
       withAttendanceCol: boolean,
-      withInstagram: boolean
+      withInstagram: boolean,
+      withPurgedCol: boolean
     ) =>
       baseColumns(withInstagram) +
       (withTier ? `,${TIER_COLUMNS}` : "") +
-      (withAttendanceCol ? `,${ATTENDANCE_COLUMN}` : "");
+      (withAttendanceCol ? `,${ATTENDANCE_COLUMN}` : "") +
+      (withPurgedCol ? `,${PURGED_COLUMN}` : "");
 
     const queryRows = (cols: string) =>
       supabase
@@ -260,12 +269,12 @@ export async function GET(request: Request) {
     // 先試完整欄位；若仍因缺欄失敗（探測與查詢之間站主剛跑 migration 等邊界情況）
     // 就退回只有既有欄位的版本，名單本身照常回。
     let result = await queryRows(
-      buildColumns(hasTierColumns, hasAttendance, hasInstagram)
+      buildColumns(hasTierColumns, hasAttendance, hasInstagram, hasPurged)
     );
     if (result.error && isMissingColumn(result.error)) {
-      // profiles.instagram 未存在（migration 未貼）→ 先剝 instagram
+      // profiles.instagram 或 proof_purged_at 未存在（migration 未貼）→ 兩者一齊剝
       result = await queryRows(
-        buildColumns(hasTierColumns, hasAttendance, false)
+        buildColumns(hasTierColumns, hasAttendance, false, false)
       );
     }
     if (result.error && isMissingColumn(result.error)) {
@@ -321,6 +330,8 @@ export async function GET(request: Request) {
       proof_url: r.payment_proof_path ? (urlMap.get(r.payment_proof_path) ?? null) : null,
       // 未跑 migration 時這個鍵不存在 → 一律回 null
       attended_at: r.attended_at ?? null,
+      // 已過保留期清除的時間（migration 未跑 → null）
+      proof_purged_at: r.proof_purged_at ?? null,
     }));
 
     /*

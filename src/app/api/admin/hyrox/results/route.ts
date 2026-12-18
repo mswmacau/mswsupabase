@@ -31,6 +31,7 @@ import {
   hasHyroxAgeGroup,
   hasHyroxAthleteName,
   hasHyroxExtraMetrics,
+  hasHyroxProofPurgedAt,
   hasHyroxRaces,
   hasHyroxRunSplits,
   hasHyroxSplitImage,
@@ -115,6 +116,8 @@ type RawRow = {
   age_group?: string | null;
   /** 第二張截圖（migration-20261201-split-image.sql 未貼時不存在 → undefined） */
   split_image_path?: string | null;
+  /** 證明圖片已過保留期清除的時間（migration-20261219-storage-retention.sql 未貼時不存在 → undefined） */
+  proof_purged_at?: string | null;
   /** 跑步分段（migration-20261130-run-splits.sql 未貼時不存在 → undefined） */
   run_splits?: unknown;
   avg_run_seconds?: number | null;
@@ -433,6 +436,8 @@ export async function GET(request: Request) {
     const supportsAthleteName = await hasHyroxAthleteName(supabase);
     // 完賽數據（migration-20261202-extra-metrics.sql）
     const supportsExtraMetrics = await hasHyroxExtraMetrics(supabase);
+    // 證明圖片已過保留期清除的時間（migration-20261219-storage-retention.sql）
+    const supportsPurged = await hasHyroxProofPurgedAt(supabase);
 
     let columns =
       "id,division_code,race_name,race_date,finish_seconds,team_name," +
@@ -446,6 +451,7 @@ export async function GET(request: Request) {
     if (supportsAgeGroup) columns += ",age_group";
     if (supportsAthleteName) columns += ",athlete_name";
     if (supportsExtraMetrics) columns += ",extra_metrics";
+    if (supportsPurged) columns += ",proof_purged_at";
 
     let query = supabase
       .from("hyrox_results")
@@ -536,6 +542,11 @@ export async function GET(request: Request) {
         typeof r.split_image_path === "string" && r.split_image_path
           ? (urlMap.get(r.split_image_path) ?? null)
           : null,
+      // 原本有沒有第二張截圖（清除後仍可判斷是否顯示「第二張已清除」）
+      has_split_proof:
+        typeof r.split_image_path === "string" && r.split_image_path.length > 0,
+      // 已過保留期清除的時間（migration 未跑 → null）
+      proof_purged_at: supportsPurged ? (r.proof_purged_at ?? null) : null,
     }));
 
     return jsonOk({ results });

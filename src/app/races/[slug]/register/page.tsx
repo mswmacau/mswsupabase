@@ -251,6 +251,8 @@ export default async function RaceRegisterPage({ params }: PageProps) {
       teammate_names: e.teammate_names,
     })),
     hasProof: Boolean(registration?.payment_proof_path),
+    /* 2026-12-19 保留期清理：圖片已過保留期自動清除（付款紀錄／路徑仍保留） */
+    proofPurged: Boolean(registration?.proof_purged_at),
   };
 
   return (

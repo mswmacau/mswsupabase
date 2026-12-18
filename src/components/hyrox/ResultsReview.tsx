@@ -127,6 +127,13 @@ export interface AdminResultRow {
   proof_url: string;
   /** 第二張圖（項目時間證明）的 signed URL；DB 未貼欄位時為 undefined */
   split_proof_url?: string | null;
+  /** 該列原本有沒有第二張截圖（split_image_path 非空）；清除後仍可判斷是否顯示「第二張已清除」 */
+  has_split_proof?: boolean;
+  /**
+   * 2026-12-19 保留期清理：完賽證明（主圖＋第二張）已由 Storage 移除的時間（ISO）。
+   * 有值而 proof_url／split_proof_url 為 null ＝ 圖片已過保留期自動清除（不是漏交）。
+   */
+  proof_purged_at?: string | null;
   /** 8 站分段（選填）：{ code: seconds }；未填或 migration 未貼時為 null */
   station_splits?: Record<string, number> | null;
   /** 8 段跑步（選填）：{ run1…run8: 秒 }；未填或欄位未建時為 null */
@@ -173,6 +180,7 @@ function ProofThumb({
   alt,
   ariaLabel,
   caption,
+  purged = false,
   onOpen,
 }: {
   url: string | null | undefined;
@@ -180,10 +188,22 @@ function ProofThumb({
   alt: string;
   ariaLabel: string;
   caption?: string;
+  /**
+   * 2026-12-19 保留期清理：該張圖已過保留期被自動清除（url 為 null）。
+   * 有值時改用細灰框講明「已清除」，不要再靜默消失令管理員誤會會員漏交。
+   */
+  purged?: boolean;
   onOpen: (v: { url: string; label: string }) => void;
 }) {
   const [state, setState] = useState<"loading" | "ok" | "failed">("loading");
-  if (!url) return null;
+  if (!url) {
+    if (!purged) return null;
+    return (
+      <div className="slab flex aspect-[16/9] w-full flex-none items-center justify-center rounded-xl border border-dashed border-white/15 bg-white/[0.03] px-2 text-center text-[11px] leading-snug text-white/45 md:w-32">
+        證明圖片已過保留期清除
+      </div>
+    );
+  }
 
   return (
     <button
@@ -1278,19 +1298,22 @@ export function ResultsReview({
                       <span className="sr-only">選取 {rowWho}</span>
                     </label>
                   )}
-                  {/* 證明截圖（signed URL，1 小時） */}
+                  {/* 證明截圖（signed URL，1 小時）；已過保留期清除 → 灰框說明 */}
                   <ProofThumb
                     url={row.proof_url}
+                    purged={Boolean(row.proof_purged_at)}
                     label={`${row.display_name ?? "會員"} 的完賽證明`}
                     alt={`${row.display_name ?? "會員"}的完賽證明截圖`}
                     ariaLabel="查看完賽證明截圖大圖"
                     onOpen={openLightbox}
                   />
 
-                  {/* 第二張圖：項目時間證明（有才顯示，不放假圖） */}
-                  {row.split_proof_url && (
+                  {/* 第二張圖：項目時間證明（有才顯示，不放假圖）；
+                      已過保留期清除 → 保留灰框說明，不靜默消失 */}
+                  {(row.split_proof_url || (Boolean(row.proof_purged_at) && row.has_split_proof === true)) && (
                     <ProofThumb
                       url={row.split_proof_url}
+                      purged={Boolean(row.proof_purged_at)}
                       label={`${row.display_name ?? "會員"} 的項目時間截圖`}
                       alt={`${row.display_name ?? "會員"}的項目時間截圖`}
                       ariaLabel="查看項目時間截圖大圖"

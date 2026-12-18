@@ -72,6 +72,8 @@ export type RegisterInitial = {
   entries: RegisterEntry[];
   /** 已有付款截圖（編輯模式顯示「已上載」） */
   hasProof: boolean;
+  /** 付款截圖已過保留期被自動清除（registration.proof_purged_at 有值） */
+  proofPurged?: boolean;
 };
 
 type Props = {
@@ -288,6 +290,8 @@ export function RaceRegisterForm({
   const [proofFile, setProofFile] = useState<File | null>(null);
   const [proofBusy, setProofBusy] = useState(false);
   const [proofDone, setProofDone] = useState(initial.hasProof);
+  /* 圖片已過保留期自動清除：只影響文案，proofDone 仍為 true（曾上載） */
+  const [proofPurged, setProofPurged] = useState(Boolean(initial.proofPurged));
   const [proofError, setProofError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -432,6 +436,7 @@ export function RaceRegisterForm({
           return false;
         }
         setProofDone(true);
+        setProofPurged(false);
         return true;
       } catch (err) {
         if ((err as { name?: string })?.name === "AbortError") return false;
@@ -643,7 +648,11 @@ export function RaceRegisterForm({
             <div className="flex gap-3">
               <dt className="w-16 flex-shrink-0 text-white/50">付款截圖</dt>
               <dd className="min-w-0 break-words text-white/85">
-                {proofDone ? "已上載，待管理員確認" : "未上載"}
+                {proofDone
+                  ? proofPurged
+                    ? "已上載（圖片已過保留期清除）"
+                    : "已上載，待管理員確認"
+                  : "未上載"}
               </dd>
             </div>
           )}
@@ -1121,9 +1130,13 @@ export function RaceRegisterForm({
             </p>
 
             {proofDone ? (
-              <p className="mt-3 flex items-center gap-1.5 text-sm font-semibold text-emerald-300">
-                <CheckCircle2 size={15} aria-hidden className="flex-shrink-0" />
-                已上載，待管理員確認
+              <p className="mt-3 flex items-start gap-1.5 text-sm font-semibold text-emerald-300">
+                <CheckCircle2 size={15} aria-hidden className="mt-0.5 flex-shrink-0" />
+                <span className="min-w-0 break-words">
+                  {proofPurged
+                    ? "已上載（圖片已過保留期清除）"
+                    : "已上載，待管理員確認"}
+                </span>
               </p>
             ) : (
               <div className="mt-3">
