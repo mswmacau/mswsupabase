@@ -41,6 +41,8 @@
 
 **一句話結論**：7 項需求＋2 項調整的主體都已上線且可實測通過（月榜資料恢復、標題文案、HYROX 控制台改版、教練頭像群與錨點、API 鑑權），但 `/coaches` 的懸停浮層有 1 個 P1 視覺缺陷，需修復後回歸。
 
+> **更新（`b7bad33` 複驗後）**：上表「失敗 1」即 P1-1；該項與 P2-1、P3-1 已於 `b7bad33` 修復並回歸通過，最終結論改為**可以交付**（見第八節 8.2 與第九節附錄）。以下第三至八節為 `8b8a864` 首驗原始記錄。
+
 ---
 
 ## 三、逐項結果表（1–12）
@@ -251,13 +253,15 @@ curl -s -o /dev/null -w "%{http_code}" "$SB_URL/rest/v1/monthly_running_stats?se
 
 ## 四、缺陷清單
 
+> **狀態更新（2026-12-18 10:50，複驗 commit `b7bad33`）**：**P1-1 已修復、P2-1 已修復、P3-1 已修復**，三項均已回歸實測通過，詳見第九節「附錄：b7bad33 回歸複驗」。以下 P0–P3 各條為 `8b8a864` 首驗時的原始記錄，保留原文以便追溯，另在每條末尾加「修復複驗」一行。
+
 ### P0
 
 **P0 = 0**（無阻斷上線、無資料錯誤、無越權）
 
 ### P1
 
-#### P1-1　`/coaches` 頭像懸停浮層被 hero 區塊裁切，「前往教練介紹 →」整段不可見
+#### P1-1　`/coaches` 頭像懸停浮層被 hero 區塊裁切，「前往教練介紹 →」整段不可見　→　✅ 已修復（b7bad33）
 
 - **描述**：滑鼠懸停頭像後，浮層（`.coach-pop`）下半部被所在 `<section>` 的 `overflow: hidden` 裁掉，浮層底部圓角、陰影與「前往教練介紹 →」CTA 全部看不到；把指標移向 CTA 位置時浮層會直接關閉。
 - **復現步驟**：
@@ -299,10 +303,11 @@ curl -s -o /dev/null -w "%{http_code}" "$SB_URL/rest/v1/monthly_running_stats?se
   2. 若因其他原因必須保留裁切：把 `overflow-hidden` 移到只包住兩個裝飾層的內層 `<div class="pointer-events-none absolute inset-0 overflow-hidden">`，section 本身不裁；
   3. 或把 `.coach-pop` 改為 `position: fixed` / portal 到 `body`（改動較大，需重算 `--shift`）。
 - **回歸驗收（修復後必測）**：1280／1024／768／390（滑鼠模式）四檔，hover 後 `pop.bottom > cta.bottom` 且 `elementFromPoint(CTA 中心)` 命中 `.coach-pop-cta`；由頭像移入 CTA 後 `data-active` 保持 true。
+- **修復複驗（b7bad33，2026-12-18 10:55）**：**通過**。`src/app/coaches/page.tsx` hero `<section>` 已改 `pub-shell pub-band-0 relative border-b border-ink-line`（computed `overflow: visible`），裝飾層改包在 `<div aria-hidden="true" class="pointer-events-none absolute inset-0 overflow-hidden">` 內。四檔實測 `clippers = []`、`elementFromPoint(CTA 中心) = SPAN.coach-pop-cta`、`hitAtPopBottom = DIV.coach-pop`、由頭像移入 CTA 後 `data-active = true / visibility: visible / opacity: 1`、移離後關閉、`scrollWidth === clientWidth`、console error 0。截圖 `docs/qa-20261218-shots/shot-coaches-pop-clip-regress-{1280,1024,768,390}.png`、`shot-coaches-hover-on-cta-regress-*.png`。詳見第九節 §9.2。
 
 ### P2
 
-#### P2-1　768–1023px 站別 pill 英文標籤被截字（既有現象，本輪 +1px 後稍惡化）
+#### P2-1　768–1023px 站別 pill 英文標籤被截字（既有現象，本輪 +1px 後稍惡化）　→　✅ 已修復（b7bad33）
 
 - **描述**：`/hyrox/results` 的「8 站單項榜」在 768px 寬為 4 欄格線，每欄可用寬不足，`Burpee Broad Jumps` 等英文名稱被 `truncate` 截斷。
 - **復現步驟**：視窗設 768×900 → 開 `https://www.mswmacau.com/hyrox/results` → 看「8 站單項榜」第二行。
@@ -312,10 +317,11 @@ curl -s -o /dev/null -w "%{http_code}" "$SB_URL/rest/v1/monthly_running_stats?se
 - **證據**：`node t_chip_trunc.mjs` 輸出 `vw=768 {"cols":3, ..., "pillsTrunc":["Burpee Broad Jumps:50","Farmers Carry:4","Sandbag Lunges:22"]}`；截圖 `shot-hyrox-768.png`。
 - **定位**：`src/components/hyrox/ChipScroller.tsx:63`（`variant === "stations"` 用 `md:grid-cols-4`）＋`src/app/hyrox/results/page.tsx:350`（本輪把英文由 `text-xs sm:text-sm` 改為 `text-[13px] sm:text-[15px]`，768 時 14→15px，截字加劇約 1 個字元）。方案 §4.3 末段已記述此為既有現象、列為可選。
 - **修復建議**：把 stations 的格線改成 `md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-4`（與 divisions T12 同招，一行），768 每欄由 ~166px 升到 ~222px，即可容納；若不想改欄數，可只把 `sm:text-[15px]` 改回 `sm:text-sm`（但違反 §4.2 第 9 項，不建議）。
+- **修復複驗（b7bad33）**：**通過**。`ChipScroller.tsx` stations 改 `md:grid md:grid-cols-3 lg:grid-cols-4 md:gap-2.5 md:overflow-visible`；768 實測 `stations cols=3, rows=[3,3,2], stationsTrunc=[]`、`divisions cols=3, rows=[3,3,3,3]`；1024 `stations cols=4, rows=[4,4]`、`divisions cols=4, rows=[4,4,4]`；1280 `divisions cols=6, rows=[6,6]`、`stations cols=4`；四檔皆 `scrollWidth === clientWidth`。截圖 `shot-hyrox-console-regress-768-full.png`、`shot-hyrox-console-regress-1024.png`。詳見第九節 §9.3。
 
 ### P3
 
-#### P3-1　`PUT /api/admin/coaches` 未鑑權即回 405（既有行為，非本輪引入）
+#### P3-1　`PUT /api/admin/coaches` 未鑑權即回 405（既有行為，非本輪引入）　→　✅ 已修復（b7bad33）
 
 - **描述**：同檔的 `GET` 已特意改成「先鑑權再回 405」（`route.ts:219-227` 註解說明是為了避免未登入者探知端點），但 `PUT` 仍是無條件 `jsonMethodNotAllowed()`。
 - **實際結果**：`curl -X PUT https://www.mswmacau.com/api/admin/coaches` → `HTTP 405 {"ok":false,"error":"不支援此方法。","code":"VALIDATION"}`（無 401）。
@@ -323,6 +329,7 @@ curl -s -o /dev/null -w "%{http_code}" "$SB_URL/rest/v1/monthly_running_stats?se
 - **影響範圍**：僅信息洩漏（可探知該路徑存在且不支援 PUT），無資料風險；`git show 314dc27:src/app/api/admin/coaches/route.ts` 顯示上一版已如此，非本輪引入。
 - **定位**：`src/app/api/admin/coaches/route.ts:229-231`
 - **修復建議**：`PUT` 內先 `const guard = await requireAdmin(); if (guard.error) return guard.error;` 再回 405（3 行，與 `GET` 對稱）。
+- **修復複驗（b7bad33）**：**通過**。`curl -X PUT https://www.mswmacau.com/api/admin/coaches` → `HTTP 401 {"ok":false,"error":"登入逾期，請重新登入。","code":"UNAUTHENTICATED"}`；偽造 Bearer 的 PUT 亦 401；`GET`／`POST`／`DELETE` 未登入仍全部 401（未被弄壞）。詳見第九節 §9.4。
 
 ---
 
@@ -347,7 +354,7 @@ curl -s -o /dev/null -w "%{http_code}" "$SB_URL/rest/v1/monthly_running_stats?se
 | §5.5.12（零停留 grep） | 通過 | `grep -nE "land\|settle\|hold\|rest"` 零命中 |
 | §6.4.1（6 個頭像／重疊 14px／整排 266px） | 部分（資料現況只有 1 位） | 單個 56×56、`mt-7` = 28px 命中；`-14px` 重疊與 266px 群寬在碼與 CSS 中（`.coach-item + .coach-item { margin-left: -14px }`），線上無第 2 位可驗 |
 | §6.4.2 鄰居讓開 | 未測 | 同上（碼審：`CoachAvatarGroup.tsx:140-141`＋CSS `.is-prev/.is-next`） |
-| §6.4.3–6.4.5 浮層內容／夾邊／hover 橋 | **不符預期 → P1-1** | 名字／簡介顯示、夾邊 x=16 正常；CTA 被裁、移入 CTA 即關閉 |
+| §6.4.3–6.4.5 浮層內容／夾邊／hover 橋 | 首驗 **不符預期 → P1-1**；**b7bad33 複驗通過** | 首驗：名字／簡介顯示、夾邊 x=16 正常；CTA 被裁、移入 CTA 即關閉。複驗：浮層完整（含 CTA）、四檔 `elementFromPoint(CTA 中心) = SPAN.coach-pop-cta`、移入 CTA 後浮層保持、移離關閉（第九節 §9.2） |
 | §6.4.6–6.4.8 錨點／鍵盤／aria | 通過 | hash、閃示、`scroll-mt`、focus 雙圈、`aria-expanded` 切換、Tab 聚焦 |
 | §6.4.9–6.4.11 reduced-motion／觸控／390 | 通過 | CSS `@media (prefers-reduced-motion: reduce)` 與 `(hover:none) and (pointer:coarse)` 規則在線上 CSS 內；390 實測 |
 | §6.4.12–6.4.13（2 位／0 位教練） | 未測 | 需後台改資料 |
@@ -384,9 +391,121 @@ curl -s -o /dev/null -w "%{http_code}" "$SB_URL/rest/v1/monthly_running_stats?se
 
 ## 八、測試結論
 
+### 8.1 首驗結論（`8b8a864`，2026-12-18 09:40）
+
 **有條件交付（需修復 P1-1 後回歸）**
 
 - 7 項需求＋2 項調整的**主體**已上線且實測通過：月榜資料恢復（13 列，2026-12）、`monthly_running_stats` 隔離未破、新標題（hero／月榜 h2／首頁 h2／`<title>`／DB 值）、HYROX 紅 pill 已移除且回程提示與 8 站回程正常、字級 11 處與分組間距 56px／分隔線／標題樣式全部命中、教練頭像群（首字圓、懸停抬起、鍵盤、錨點、手機點擊）正常、`/api/admin/coaches` 未登入 401。
 - **P0 = 0**，但 **P1-1** 令需求 7 的懸停浮層在桌面端顯示不完整（CTA 完全看不到、浮層底部被切），屬方案 §6.4.3／§6.4.5 明確要求的行為未達成，建議本輪一併修（一行：移除 `src/app/coaches/page.tsx:47` 的 `overflow-hidden`）。
 - P2-1（768 站別 pill 截字）、P3-1（PUT 405）可排後續，不阻斷上線。
 - 需登入／需後台操作的 7 項（U1–U7）本輪無法實機覆蓋，已在第六節列明；建議上線後由站主或具備測試帳號的 QA 補做（特別是 U2 後台裁剪與 U1 彩帶實機）。
+
+### 8.2 複驗後最終結論（`b7bad33`，2026-12-18 10:55）
+
+**可以交付（可上線）**
+
+- P1-1、P2-1、P3-1 **三項全部修復並回歸實測通過**（證據見第九節）；P0 = 0、P1 = 0、P2 = 0、P3 = 0，**目前無任何未結缺陷**。
+- 修復未引入回歸：`/`、`/leaderboard`、`/coaches`、`/hyrox/results` 於 1280 與 390 六項 smoke（HTTP 200／console error 0／無 ≥400 響應／無橫向滾動／`mark.run-mark` 仍在／舊「總完賽榜」仍為 0）全綠；`/coaches` 的 hover 抬起、focus 雙圈、click `#coach-1`、reload 保持、390 觸控浮層 `display:none` 與 tap 跳卡重跑仍全部通過；hero 高度、h1 位置、頭像與 h1 的 28px 間距、裝飾層（`grid-lines`／`noise-overlay`）渲染皆與首驗一致。
+- 第六節列出的 U1–U7（需登入會員／管理員／實際教練資料才能實測）**仍然未測**，不在本次「可交付」判斷的覆蓋範圍內，建議上線後補做。
+
+---
+
+## 九、附錄：`b7bad33` 回歸複驗（2026-12-18 10:50–11:00）
+
+- **被測版本**：`GET https://www.mswmacau.com/api/health` → `{"ok":true,"db":"ok","time":"2026-12-18T02:52:42.755Z","version":"b7bad33","db_ms":489,"mode":"deep"}`（與 `git log -1` 的 `b7bad33` 一致）
+- **b7bad33 改動範圍**（`git show --stat b7bad33 -- src/ supabase/`）：只改 3 個檔案、+20／−6 行，無 SQL、無新增路由、無改資料
+  - `src/app/coaches/page.tsx`（+14／−3）
+  - `src/components/hyrox/ChipScroller.tsx`（+7／−3）
+  - `src/app/api/admin/coaches/route.ts`（+5）
+- **本輪同樣零寫入**：全部為 GET／頁面操作，未登入的 POST／DELETE 均 401；未改 `src/`、`supabase/`、未 commit／push
+
+### 9.1 複驗摘要
+
+| 修復項 | 驗法 | 結論 |
+| :--- | :--- | :-: |
+| P1-1 浮層裁切 | Playwright 四檔實測（1280／1024／768／390 滑鼠模式）＋截圖 | **通過** |
+| P2-1 768 站別 pill 截字 | Playwright 768／1024／1280 格線與 `scrollWidth` 實測＋截圖 | **通過** |
+| P3-1 PUT 未鑑權 405 | `curl` 未登入／偽造 Bearer | **通過** |
+| 不被弄壞 | `/coaches` 互動重跑（hover／focus／click／reload／390 觸控）＋四頁 smoke ×2 寬度＋API 四方法 | **通過** |
+
+### 9.2 P1-1 複驗（`/coaches` 浮層）
+
+DOM／樣式（四檔一致）：
+
+```
+hero section class : pub-shell pub-band-0 relative border-b border-ink-line   → overflow: visible / visible
+裝飾層容器         : DIV.pointer-events-none absolute inset-0 overflow-hidden（aria-hidden="true"）
+  .grid-lines      : 存在，display block，background-image 仍為 repeating-linear-gradient(...)，rect = 0..hero 底−1px（邊框）
+  .noise-overlay   : 存在，position absolute，opacity 0.045，rect 同上
+浮層祖先中 overflow ≠ visible 者 : []
+#about（BrandIntro）overflow : hidden（未改，正常）
+```
+
+hover 後（`.coach-pop` vs `.coach-pop-cta`）：
+
+| 視窗寬 | hero 底 | 浮層 bottom | 浮層底超出 hero | CTA bottom 超出 hero | `elementFromPoint(CTA 中心)` | `elementFromPoint(浮層底−6)` |
+| :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| 1280 | 327.2 | 356.0 | +28.8 | +14.0 | `SPAN.coach-pop-cta`（在 `.coach-pop` 內） | `DIV.coach-pop`（在 `.coach-pop` 內） |
+| 1024 | 317.5 | 346.3 | +28.8 | +14.0 | 同上 | 同上 |
+| 768 | 303.4 | 332.2 | +28.8 | +14.0 | 同上 | 同上 |
+| 390（滑鼠） | 246.1 | 306.9 | +60.8 | +46.0 | 同上 | 同上 |
+
+hover 橋／離開（四檔一致）：
+
+```
+由頭像移到 CTA 中心（steps:10，等 450ms）→ ON_CTA  {"dataActive":true,"popVis":"visible","popOpacity":"1"}
+再移到 (5,400)（等 500ms）              → AFTER_LEAVE {"dataActive":false,"popVis":"hidden"}
+```
+
+版面無回歸（與 `8b8a864` 首驗逐項對比）：
+
+| 項目 | 首驗（8b8a864） | 複驗（b7bad33） |
+| :--- | :--- | :--- |
+| h1 rect（1280） | top 96、h 66.2、w 1160 | top 96、h 66.2、w 1160（相同） |
+| `.coach-stack`（1280） | top 190.2、h 56 | top 190.2、h 56（相同） |
+| h1 → 頭像群間距 | 28px | 28px（相同） |
+| hero 高度 | 1280: 327.2／1024: 317.5／768: 303.4／390: 246.1 | 完全相同 |
+| `scrollWidth === clientWidth` | 四檔成立 | 四檔仍成立 |
+
+截圖（`docs/qa-20261218-shots/`）：`shot-coaches-pop-clip-regress-1280.png`（浮層完整含藍色「前往教練介紹 →」與底部圓角）、`-1024`、`-768`、`-390`；`shot-coaches-hover-on-cta-regress-{1280,1024,768,390}.png`（鼠標停在 CTA 上浮層仍開）；`shot-coaches-hover-regress-1280.png`（整頁，hero 網格底紋仍在）。
+
+### 9.3 P2-1 複驗（`/hyrox/results` 格線與截字）
+
+| 視窗寬 | 比賽類別（divisions） | 8 站單項榜（stations） | stations 截字 | divisions 截字 | scrollW / clientW |
+| :-: | :--- | :--- | :---: | :---: | :---: |
+| 768 | cols 3，rows `[3,3,3,3]` | **cols 3，rows `[3,3,2]`** | **`[]`** | `[]` | 768 / 768 |
+| 1024 | cols 4，rows `[4,4,4]` | **cols 4，rows `[4,4]`** | `[]` | `[]` | 1024 / 1024 |
+| 1280 | cols 6，rows `[6,6]` | cols 4，rows `[4,4]` | `[]` | `[]` | 1280 / 1280 |
+
+- 768 首驗時被截的三個（`Burpee Broad Jumps` 50px、`Sandbag Lunges` 22px、`Farmers Carry` 4px）複驗全部 `clip = 0`；截圖 `shot-hyrox-console-regress-768-full.png` 可見三個英文全名。
+- 768 站別視圖 `?s=skierg`：HTTP 200、rows `[3,3,2]`、`aria-current` 落在 `SkiErg 滑雪機，4 筆成績`、無橫向滾動（`shot-hyrox-station-regress-768.png`）。
+- 未被弄壞：無「總完賽榜」文字、預設視圖提示仍為「點任一站點查看單站排名」、分組間距／分隔線／標題樣式（首驗已核對的 CSS 未改動，本次 768 截圖可見 88px 漸層分隔條與 `.hyrox-grp-title` 色條仍在）、console error 0。
+
+### 9.4 P3-1 複驗（`/api/admin/coaches` 鑑權）
+
+| 請求 | 首驗（8b8a864） | 複驗（b7bad33） |
+| :--- | :--- | :--- |
+| `GET`（未登入） | 401 `UNAUTHENTICATED` | 401 `UNAUTHENTICATED`（不變） |
+| `PUT`（未登入） | **405** `VALIDATION` | **401** `UNAUTHENTICATED`（已修） |
+| `POST`（未登入，body 帶 `avatar_path:"https://evil.example/x.jpg"`） | 401 | 401 `UNAUTHENTICATED`（不變） |
+| `DELETE`（未登入） | 401 | 401 `UNAUTHENTICATED`（不變） |
+| `PUT`（偽造 Bearer） | — | 401 |
+
+對照：`/api/admin/events`、`/api/admin/slides` 未登入 GET 亦為 401（同批端點行為一致）。已登入管理員的 PUT 仍會回 405（碼審：`requireAdmin()` 通過後 `return jsonMethodNotAllowed()`），本輪無法以管理員實測，屬碼審覆蓋。
+
+### 9.5 四頁 smoke 回歸（1280 與 390）
+
+| 頁面 | HTTP | console error | ≥400 響應 | scrollW / clientW | 關鍵內容 |
+| :--- | :-: | :-: | :-: | :-: | :--- |
+| `/` | 200／200 | 0／0 | 無 | 1280=1280／390=390 | `mark.run-mark` 存在、h2 5 個 |
+| `/leaderboard` | 200／200 | 0／0 | 無 | 1280=1280／390=390 | `<title>` 每月累積跑步排行榜、h1 含 `MONTHLY RUNNING RANKINGS`、`mark.run-mark` 存在、h2 3 個 |
+| `/coaches` | 200／200 | 0／0 | 無 | 1280=1280／390=390 | h1 教練團隊、h2 3 個 |
+| `/hyrox/results` | 200／200 | 0／0 | 無 | 1280=1280／390=390 | 無「總完賽榜」 |
+
+`/coaches` 互動重跑（`t_coaches.mjs`／`t_coaches_touch.mjs`）：hover `transform: matrix(1.22, 0, 0, 1.22, 0, -12)`、紅圈 `0 0 0 4px rgb(255,45,45)`、`aria-expanded=true`；移開 `visibility: hidden`；focus `data-active`＋浮層可見；click → `#coach-1`、`animName: coach-target-flash`、`cardTop 119.2`、`scrollY 295`；reload 後仍在 `#coach-1`；390 `scrollW 390`、浮層 `display:none`；tap → `#coach-1`、`cardTop 96.1`（Nav 65）；console error 0。
+
+### 9.6 本節新增／備註
+
+- 新增截圖 15 張（檔名含 `-regress-`，與首驗證據分開）：`shot-coaches-pop-clip-regress-{1280,1024,768,390}.png`、`shot-coaches-hover-on-cta-regress-{1280,1024,768,390}.png`、`shot-coaches-hover-regress-1280.png`、`shot-hyrox-regress-{768,1024,1280}.png`、`shot-hyrox-console-regress-{768-full,1024}.png`、`shot-hyrox-station-regress-768.png`。
+- 複驗腳本（暫存目錄，不進 repo）：`t_regress_coaches.mjs`、`t_regress_hyrox.mjs`、`t_regress_hyrox_shot*.mjs`、`t_regress_smoke.mjs`。
+- 觀察（非本輪缺陷、非我改動）：工作區有一個未提交的追蹤檔改動 `M supabase/README-執行順序.md`，非本次驗收產生，提交前請確認歸屬。

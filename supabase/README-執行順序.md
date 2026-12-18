@@ -220,3 +220,14 @@ rollback;
 | ③（可與①並行；建議先於首次頭像上傳） | `migration-20261218-coach-avatar.sql` | **純新增欄位**：`alter table public.coaches add column if not exists avatar_path text;` ＋ comment；不改任何舊欄（`photo_path`／`photo_mobile_path` 原封不動）、不回填、不改 RLS／GRANT（表層政策自動涵蓋新欄）；`notify pgrst, 'reload schema'` | 前置：`migration-coaches.sql`（`coaches` 表存在；表不存在時檔內 `raise notice` 略過、不報錯）。**可先跑 SQL 也可先部署前端**：前端三處（`getVisibleCoaches`、後台 `admin/coaches/page.tsx`、`POST /api/admin/coaches`）都自帶 `hasColumn` 降級，未跑 SQL 時前台首字圓、後台照樣儲存（只是頭像未存並在成功訊息提示）。**站主執行** | V1 欄位存在（`avatar_path | text | YES`）；V2 `select count(*) as total, count(avatar_path) as with_avatar from public.coaches;` → total = 1、with_avatar = 0（線上 12-18 實況：`FLY哥` 一列）；V3 舊欄不變（`photo_path`／`photo_mobile_path` 皆 null）；V4 重複執行只見 NOTICE「OK: public.coaches.avatar_path 已就緒」；V5 匿名 REST `GET /rest/v1/coaches?select=id,name,avatar_path&limit=1` → 200（未跑前同請求 400／42703）；貼完最多 120 秒（`hasColumn` 負面快取 60s ＋ 查詢快取 60s）前台／後台自動見到 `avatar_path`，唔使重啟／重新部署 |
 
 > 部署次序建議（T19）：① 月榜 view（緊急）→ ③ `avatar_path` → 部署前端（排行榜文案、HYROX 控制台、彩帶、頭像群、後台裁剪）→ ② 文案 SQL → 硬刷新一次。三支都**只由站主在 Supabase SQL Editor 執行**，本 repo 不會自動跑任何 SQL。
+
+### 九之一、執行記錄（2026-12-18，站主 Supabase SQL Editor 實跑）
+
+| 檔案 | SQL Editor 結果（貼用當刻） | 貼後即場驗證 |
+|---|---|---|
+| 第八節 `migration-20261218-registration-fields.sql` | Success；尾段驗證 4 欄全 `true`（`phone_rule_last4`、`keeps_instagram`、`no_id_last4`、`keeps_display_fallback`） | 註冊電話只收後 4 位（前端／API `phoneRule:"last4"` ＋ trigger 同步）；已部署 commit `314dc27` |
+| ① `migration-20261218-leaderboard-view-fix.sql` | Success. No rows returned（view 已重建） | 匿名 REST `monthly_leaderboard` → 200（2026-12 有 13 列，例：`7cfb2e31 · 126.41 km · 2 runs · Nikolai Chow`）；匿名 `monthly_running_stats` 仍 401／42501；`/leaderboard` 月榜資料恢復（`unstable_cache` 最多 60 秒後） |
+| ③ `migration-20261218-coach-avatar.sql` | Success. No rows returned（欄位已加） | 匿名 REST `coaches?select=id,name,avatar_path,photo_path,is_visible` → 200；`FLY哥` `avatar_path = null`、`photo_path = null`（未回填，合乎預期） |
+| ② `migration-20261218-leaderboard-copy.sql` | Success. No rows returned（已改文案） | 匿名 REST `app_settings?select=value->leaderboard&key=eq.site_pages` → `page_title` =「每月累積跑步排行榜」；`/leaderboard` 分頁標題同步 |
+
+> 四支全部只由站主於 SQL Editor 手動執行，本 repo／CI 不自動跑任何 SQL。線上版本對應：`8b8a864`（功能上線）→ `b7bad33`（QA 後修復：頭像浮層裁切、768 站別 pill 截字、`PUT /api/admin/coaches` 先鑑權再 405）。驗收報告見 `docs/qa-20261218-leaderboard-hyrox-ui.md`，方案書見 `docs/plan-20261218-leaderboard-hyrox-ui.md`。
