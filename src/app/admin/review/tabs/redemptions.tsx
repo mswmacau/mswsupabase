@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { getAdminAccess } from "@/app/admin/_components/adminAccess";
 import { RedemptionsView } from "../../redemptions/RedemptionsView";
 import { loadRedemptions } from "../../redemptions/query";
 
@@ -16,10 +17,14 @@ import { loadRedemptions } from "../../redemptions/query";
  *    按了也沒意義，所以隱藏；完整篩選請走 /admin/redemptions。
  */
 export default async function RedemptionsTab() {
-  const { rows, counts, loadError, notConfigured } = await loadRedemptions({
-    status: "pending_approval",
-    q: "",
-  });
+  // 批量審批（2026-12-18）：寫入 gate 與單筆 API 一致＝commerce 的 full
+  // （頁面本身可見性仍由 page.tsx 的 review 權限決定）。fail closed。
+  const [{ rows, counts, loadError, notConfigured }, access] =
+    await Promise.all([
+      loadRedemptions({ status: "pending_approval", q: "" }),
+      getAdminAccess(),
+    ]);
+  const canBulkWrite = access.commerce === "full";
 
   if (loadError) {
     return (
@@ -49,6 +54,7 @@ export default async function RedemptionsTab() {
         status="pending_approval"
         q=""
         hideFilters
+        canBulkWrite={canBulkWrite}
       />
 
       <p className="text-xs text-white/50">

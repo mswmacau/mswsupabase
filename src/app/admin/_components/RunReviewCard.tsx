@@ -25,13 +25,40 @@ import type { RunSubmission } from "@/lib/types";
 export function RunReviewCard({
   submission: s,
   pointsPerKm = 1,
+  selectable = false,
+  checked = false,
+  onToggleSelect,
+  selectDisabled = false,
 }: {
   submission: RunSubmission;
   pointsPerKm?: number;
+  /**
+   * 批量審核（2026-12-18）：全部可選、預設 false → 不傳時輸出與現況逐字相同
+   * （舊頁 /admin/runs 不受影響）。只有 review?tab=runs 的可寫管理員會傳 true。
+   */
+  selectable?: boolean;
+  checked?: boolean;
+  onToggleSelect?: () => void;
+  selectDisabled?: boolean;
 }) {
+  const name = s.profile?.display_name ?? "（未具名會員）";
   return (
     <div className="card-dark p-5">
       <div className="flex flex-wrap gap-5">
+        {/* 批量選取：390 時 checkbox 獨立一行最左（截圖下一行整寬），sm 以上在縮圖左側 */}
+        {selectable && (
+          <label className="flex shrink-0 items-start gap-2 sm:items-center">
+            <input
+              type="checkbox"
+              checked={checked}
+              onChange={onToggleSelect}
+              disabled={selectDisabled}
+              aria-label={`選取 ${name} 的跑步紀錄`}
+              className="mt-1 h-4 w-4 accent-[var(--color-vital)] sm:mt-0"
+            />
+            <span className="sr-only">選取 {name}</span>
+          </label>
+        )}
         {/* 截圖 */}
         <a
           href={s.image_url ?? "#"}

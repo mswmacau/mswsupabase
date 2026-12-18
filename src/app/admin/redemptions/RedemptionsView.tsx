@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -13,6 +13,13 @@ import {
 } from "lucide-react";
 import { FetchError, postJson } from "@/lib/fetch-json";
 import { AdminError, AdminNotice, ConfirmDialog } from "@/components/admin/ui";
+import { BulkReviewBar } from "@/components/admin/BulkReviewBar";
+import {
+  BulkResultDialog,
+  type BulkResultOutcome,
+} from "@/components/admin/BulkResultDialog";
+import { useBulkSelection } from "@/components/admin/useBulkSelection";
+import type { RedemptionsBulkResponse } from "@/lib/review/bulk-types";
 import { daysSince, formatMacau, groupCode, STATUS_LABEL, statusPillClass } from "./format";
 import type { RedemptionRow, StatusCounts } from "./types";
 
@@ -44,6 +51,7 @@ export function RedemptionsView({
   status,
   q,
   hideFilters = false,
+  canBulkWrite = false,
 }: {
   rows: RedemptionRow[];
   counts: StatusCounts;
@@ -56,6 +64,12 @@ export function RedemptionsView({
    * 預設 false = /admin/redemptions 行為與 HEAD 一字不差。
    */
   hideFilters?: boolean;
+  /**
+   * 批量審批（2026-12-18）：只有 `/admin/review?tab=redemptions` 會傳
+   * （`access.commerce === "full"`）；`/admin/redemptions` 不傳 → 預設 false，
+   * 無 checkbox 欄／卡片 checkbox／操作列／批量彈窗，表格欄位與版面完全不變。
+   */
+  canBulkWrite?: boolean;
 }) {
   const router = useRouter();
   const [query, setQuery] = useState(q);
@@ -65,6 +79,50 @@ export function RedemptionsView({
   const [rowBusy, setRowBusy] = useState<string | null>(null);
   const [confirmTarget, setConfirmTarget] = useState<ConfirmTarget | null>(null);
   const [confirmError, setConfirmError] = useState<string | null>(null);
+
+  /* ---- 批量審批（2026-12-18）：僅 canBulkWrite 時有 UI；狀態本身無害 ---- */
+  const [hiddenIds, setHiddenIds] = useState<Set<string>>(new Set());
+  const [bulkMode, setBulkMode] = useState<
+    null | { kind: "approve" } | { kind: "reject" }
+  >(null);
+  const [bulkError, setBulkError] = useState<string | null>(null);
+  const [bulkPending, setBulkPending] = useState(false);
+  const [bulkOutcome, setBulkOutcome] = useState<BulkResultOutcome | null>(
+    null
+  );
+  const headerSelectAllRef = useRef<HTMLInputElement>(null);
+
+  // 已處理（成功／已處理略過）的列即時隱藏；列表、表格、卡片一律用 visibleRows
+  const visibleRows = rows.filter((r) => !hiddenIds.has(r.id));
+  // 可選列：只有 canBulkWrite 且狀態仍是 pending_approval（tab 內正好全部）
+  const selectableRows = canBulkWrite
+    ? rows.filter((r) => r.status === "pending_approval")
+    : [];
+  const visibleSelectable = selectableRows.filter(
+    (r) => !hiddenIds.has(r.id)
+  );
+  const selection = useBulkSelection(
+    visibleSelectable.map((r) => r.id),
+    bulkPending
+  );
+  const { pruneTo, someSelected, allSelected } = selection;
+
+  // 名單刷新後只修剪選取（不重設）；無差異時 hook 回傳同一個 Set，不觸發渲染
+  useEffect(() => {
+    pruneTo(
+      rows
+        .filter((r) => r.status === "pending_approval")
+        .map((r) => r.id)
+    );
+  }, [rows, pruneTo]);
+
+  // 桌面表頭全選框的 indeterminate（手機卡片沒有全選框；操作列自己處理）
+  useEffect(() => {
+    if (headerSelectAllRef.current) {
+      headerSelectAllRef.current.indeterminate =
+        someSelected && !allSelected;
+    }
+  }, [someSelected, allSelected]);
 
   function navigate(nextStatus: string, nextQ: string) {
     const params = new URLSearchParams();
@@ -107,7 +165,117 @@ export function RedemptionsView({
     else setConfirmError("操作失敗，請看頁面上方的錯誤訊息。");
   }
 
+  /* ---- 批量審批（2026-12-18） ---- */
+  const bulkCount = selection.selected.size;
+  const bulkSelectedRows = visibleSelectable.filter((r) =>
+    selection.selected.has(r.id)
+  );
+  const bulkSelectedPoints = bulkSelectedRows.reduce(
+    (sum, r) => sum + (Number(r.points_spent) || 0),
+    0
+  );
+  const bulkSummaryText =
+    bulkCount === 0
+      ? null
+      : `合計花費 ${bulkSelectedPoints.toLocaleString()} 分`;
+
+  function openBulkMode(kind: "approve" | "reject") {
+    setBulkError(null);
+    setBulkMode({ kind });
+  }
+
+  function closeBulkDialog() {
+    if (bulkPending) return;
+    setBulkMode(null);
+    setBulkError(null);
+  }
+
+  async function submitBulk(kind: "approve" | "reject") {
+    if (bulkPending || selection.selected.size === 0) return;
+    // 畫面順序、去重（Set）
+    const orderedIds = visibleSelectable
+      .filter((r) => selection.selected.has(r.id))
+      .map((r) => r.id);
+    // 送出前快照顯示名（列即將從表格／卡片消失）
+    const labels: Record<string, string> = {};
+    for (const r of visibleSelectable) {
+      labels[r.id] = `${redemptionMemberName(r)} · ${redemptionRewardName(r)}`;
+    }
+
+    setBulkPending(true);
+    setBulkError(null);
+
+    let data: RedemptionsBulkResponse;
+    try {
+      data = await postJson<RedemptionsBulkResponse>(
+        "/api/admin/redemptions/review/bulk",
+        {
+          ids: orderedIds,
+          decision: kind === "approve" ? "approved" : "rejected",
+        }
+      );
+    } catch (err) {
+      // 請求層失敗（403／400／503 SCHEMA_OUTDATED／網路）：留在彈窗顯示，名單與選取不變
+      setBulkPending(false);
+      setBulkError(
+        err instanceof FetchError ? err.message : "網路錯誤，請稍後再試。"
+      );
+      return;
+    }
+
+    const results = data.results ?? [];
+    const summary = data.summary;
+    const resolved = results
+      .filter((r) => r.ok || r.code === "ALREADY_REVIEWED")
+      .map((r) => r.id);
+    const failed = results
+      .filter((r) => !r.ok && r.code !== "ALREADY_REVIEWED")
+      .map((r) => r.id);
+
+    // 成功與「已處理，略過」即時消失；失敗列留在原處並保留勾選
+    setHiddenIds((prev) => {
+      const next = new Set(prev);
+      for (const id of resolved) next.add(id);
+      return next;
+    });
+    selection.retainOnly(failed);
+    setBulkMode(null);
+    setBulkPending(false);
+    setBulkOutcome({
+      kind: kind === "approve" ? "approve" : "reject",
+      results,
+      summary,
+      labels,
+      statusLabels: STATUS_LABEL,
+      doneTitle: kind === "approve" ? "批量批准完成" : "批量拒絕完成",
+      doneMessage:
+        kind === "approve"
+          ? `已批准共 ${summary.total} 筆，已轉為待領取。`
+          : `已拒絕共 ${summary.total} 筆，共退回 ${summary.points_refunded.toLocaleString()} 分並回補庫存。`,
+    });
+    // revalidate 後重取名單與 counts／待辦數字
+    router.refresh();
+  }
+
   const total = counts.all ?? rows.length;
+
+  // 批量的確認明細（最多列 10 筆；超過加「…還有 N 筆」）
+  const bulkDetailItems =
+    bulkSelectedRows.length > 0 ? (
+      <>
+        {bulkSelectedRows.slice(0, 10).map((row) => (
+          <li key={row.id}>
+            {redemptionMemberName(row)} · {redemptionRewardName(row)} ·{" "}
+            {row.points_spent.toLocaleString()} 分（券碼{" "}
+            <span className="font-mono">
+              {groupCode(row.pickup_code ?? "")}
+            </span>
+            ）
+          </li>
+        ))}
+        {bulkCount > 10 && <li>…還有 {bulkCount - 10} 筆</li>}
+      </>
+    ) : null;
 
   return (
     <div className="min-w-0 space-y-4">
@@ -198,7 +366,7 @@ export function RedemptionsView({
       </div>
       )}
 
-      {rows.length === 0 ? (
+      {visibleRows.length === 0 ? (
         <div className="rounded-xl border border-dashed border-white/15 px-4 py-14 text-center text-sm text-white/70">
           {q
             ? `找不到符合「${q}」的兌換紀錄。試試完整券碼，或改用會員名搜尋。`
@@ -212,21 +380,51 @@ export function RedemptionsView({
           <div className="hidden min-w-0 overflow-x-auto rounded-xl border border-ink-line lg:block">
             <table className="w-full table-fixed text-sm">
               <caption className="sr-only">
-                兌換紀錄，目前顯示 {rows.length} 筆（共 {total} 筆）
+                兌換紀錄，目前顯示 {visibleRows.length} 筆（共 {total} 筆）
               </caption>
               <colgroup>
-                <col className="w-[13%]" />
-                <col className="w-[12%]" />
-                <col className="w-[15%]" />
-                <col className="w-[8%]" />
-                <col className="w-[12%]" />
-                <col className="w-[8%]" />
-                <col className="w-[11%]" />
-                <col className="w-[10%]" />
-                <col className="w-[11%]" />
+                {canBulkWrite && <col className="w-[4%]" />}
+                {canBulkWrite ? (
+                  <>
+                    <col className="w-[12%]" />
+                    <col className="w-[11%]" />
+                    <col className="w-[14%]" />
+                    <col className="w-[7%]" />
+                    <col className="w-[11%]" />
+                    <col className="w-[7%]" />
+                    <col className="w-[10%]" />
+                    <col className="w-[10%]" />
+                    <col className="w-[14%]" />
+                  </>
+                ) : (
+                  <>
+                    <col className="w-[13%]" />
+                    <col className="w-[12%]" />
+                    <col className="w-[15%]" />
+                    <col className="w-[8%]" />
+                    <col className="w-[12%]" />
+                    <col className="w-[8%]" />
+                    <col className="w-[11%]" />
+                    <col className="w-[10%]" />
+                    <col className="w-[11%]" />
+                  </>
+                )}
               </colgroup>
               <thead className="bg-ink-soft text-left text-xs text-white/60">
                 <tr>
+                  {canBulkWrite && (
+                    <th scope="col" className="px-3 py-3">
+                      <input
+                        ref={headerSelectAllRef}
+                        type="checkbox"
+                        checked={selection.allSelected}
+                        onChange={selection.toggleAll}
+                        disabled={bulkPending}
+                        aria-label={`全選本頁待批（共 ${visibleSelectable.length} 筆）`}
+                        className="h-4 w-4 accent-[var(--color-vital)]"
+                      />
+                    </th>
+                  )}
                   <th scope="col" className="whitespace-nowrap px-3 py-3 font-semibold">券碼</th>
                   <th scope="col" className="whitespace-nowrap px-3 py-3 font-semibold">會員</th>
                   <th scope="col" className="whitespace-nowrap px-3 py-3 font-semibold">禮品</th>
@@ -239,8 +437,20 @@ export function RedemptionsView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-ink-line">
-                {rows.map((row) => (
+                {visibleRows.map((row) => (
                   <tr key={row.id} className="align-top">
+                    {canBulkWrite && (
+                      <td className="px-3 py-3">
+                        <input
+                          type="checkbox"
+                          checked={selection.selected.has(row.id)}
+                          onChange={() => selection.toggle(row.id)}
+                          disabled={bulkPending}
+                          aria-label={`選取 ${redemptionMemberName(row)} 的兌換申請（${groupCode(row.pickup_code ?? "")}）`}
+                          className="h-4 w-4 accent-[var(--color-vital)]"
+                        />
+                      </td>
+                    )}
                     <td className="whitespace-nowrap px-3 py-3">
                       <CodeLink code={row.pickup_code} />
                     </td>
@@ -296,10 +506,29 @@ export function RedemptionsView({
 
           {/* 手機卡片 */}
           <ul className="space-y-3 lg:hidden">
-            {rows.map((row) => (
+            {visibleRows.map((row) => (
               <li key={row.id} className="card-dark p-4">
                 <div className="flex items-start justify-between gap-2">
-                  <CodeLink code={row.pickup_code} />
+                  {canBulkWrite ? (
+                    <div className="flex min-w-0 items-start gap-2">
+                      <label className="flex h-5 w-5 shrink-0 items-center justify-center">
+                        <input
+                          type="checkbox"
+                          checked={selection.selected.has(row.id)}
+                          onChange={() => selection.toggle(row.id)}
+                          disabled={bulkPending}
+                          aria-label={`選取 ${redemptionMemberName(row)} 的兌換申請`}
+                          className="h-4 w-4 accent-[var(--color-vital)]"
+                        />
+                        <span className="sr-only">
+                          選取 {redemptionMemberName(row)}
+                        </span>
+                      </label>
+                      <CodeLink code={row.pickup_code} />
+                    </div>
+                  ) : (
+                    <CodeLink code={row.pickup_code} />
+                  )}
                   <StatusPill status={row.status} />
                 </div>
                 <p className="mt-2 text-sm font-semibold">
@@ -345,10 +574,100 @@ export function RedemptionsView({
         </>
       )}
 
+      {/* 批量審批 sticky 操作列（只有 review?tab=redemptions 且 canBulkWrite、有待審列時渲染） */}
+      {canBulkWrite && rows.length > 0 && (
+        <BulkReviewBar
+          selectableCount={visibleSelectable.length}
+          selectedCount={selection.selected.size}
+          allSelected={selection.allSelected}
+          someSelected={selection.someSelected}
+          onToggleAll={selection.toggleAll}
+          summaryText={bulkSummaryText}
+          primaryLabel={`批量批准（${selection.selected.size}）`}
+          dangerLabel={`批量拒絕（${selection.selected.size}）`}
+          onPrimary={() => openBulkMode("approve")}
+          onDanger={() => openBulkMode("reject")}
+          pending={bulkPending}
+          hint={selection.hint}
+        />
+      )}
+
       <p className="text-xs leading-relaxed text-white/50">
         領取時間：店員核銷後為「核銷時間」，管理員在後台標記則為「審批時間」，兩者都代表這張券已被使用。
         券碼可點擊，會以新視窗開啟店員核銷頁，方便現場測試。
       </p>
+
+      {/* 批量批准：二次確認（無 requireCheck；取消保留已勾選） */}
+      {canBulkWrite && bulkMode?.kind === "approve" && (
+        <ConfirmDialog
+          title={`批准這 ${bulkCount} 筆兌換申請？`}
+          confirmLabel={`批准 ${bulkCount} 筆`}
+          pending={bulkPending}
+          error={bulkError}
+          onCancel={closeBulkDialog}
+          onConfirm={() => void submitBulk("approve")}
+          description={
+            <div className="space-y-2">
+              <p>
+                將批准 <strong>{bulkCount}</strong>{" "}
+                筆兌換申請，會員的電子券會立即轉為「待領取」，可到商戶核銷。
+              </p>
+              <p>
+                合計花費積分：
+                <strong>{bulkSelectedPoints.toLocaleString()} 分</strong>
+                （批准不退分、不動庫存；庫存已於會員兌換時扣除）。
+              </p>
+              <ul className="list-disc space-y-1 pl-5 text-white/70">
+                {bulkDetailItems}
+              </ul>
+              <p className="text-xs text-white/55">
+                若別的管理員已先處理過，該筆會標示「已處理，略過」。
+              </p>
+            </div>
+          }
+        />
+      )}
+
+      {/* 批量拒絕：二次確認＋requireCheck（與單筆拒絕同字；會退分並回補庫存） */}
+      {canBulkWrite && bulkMode?.kind === "reject" && (
+        <ConfirmDialog
+          title={`拒絕這 ${bulkCount} 筆兌換申請？`}
+          confirmLabel="確認拒絕並退分"
+          requireCheck="我了解這會退回積分並回補庫存，且無法復原。"
+          pending={bulkPending}
+          error={bulkError}
+          onCancel={closeBulkDialog}
+          onConfirm={() => void submitBulk("reject")}
+          description={
+            <div className="space-y-2">
+              <p>
+                共 <strong>{bulkCount}</strong> 筆，合計會退回{" "}
+                <strong>{bulkSelectedPoints.toLocaleString()} 分</strong>{" "}
+                到各會員的積分結餘，並回補禮品庫存。
+              </p>
+              <ul className="list-disc space-y-1 pl-5 text-white/70">
+                <li>每筆會把該券花費的積分全數退回該會員。</li>
+                <li>每筆禮品庫存 +1（不限量的禮品不變）。</li>
+                <li>這些券會立即失效，會員無法再用它領取禮品。</li>
+              </ul>
+              <ul className="list-disc space-y-1 pl-5 text-white/70">
+                {bulkDetailItems}
+              </ul>
+              <p className="text-xs text-white/55">
+                若別的管理員已先處理過，該筆會標示「已處理，略過」。
+              </p>
+            </div>
+          }
+        />
+      )}
+
+      {/* 批量逐筆結果（全部成功／部分完成／沒有項目被更新）；不經 notice／error 顯示 */}
+      {canBulkWrite && bulkOutcome && (
+        <BulkResultDialog
+          outcome={bulkOutcome}
+          onClose={() => setBulkOutcome(null)}
+        />
+      )}
 
       {confirmTarget && (
         <ConfirmDialog
@@ -383,6 +702,14 @@ export function RedemptionsView({
       )}
     </div>
   );
+}
+
+function redemptionMemberName(row: RedemptionRow): string {
+  return row.user?.display_name?.trim() || "（未具名會員）";
+}
+
+function redemptionRewardName(row: RedemptionRow): string {
+  return row.reward?.name ?? "（禮品已下架）";
 }
 
 function RowActions({

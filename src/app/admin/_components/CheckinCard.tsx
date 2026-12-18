@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { CheckinReviewActions } from "@/components/ReviewActions";
 import { formatDateTime, weekdayLabel } from "@/lib/utils";
 import type { TrainingCheckin } from "@/lib/types";
@@ -12,9 +13,41 @@ import type { TrainingCheckin } from "@/lib/types";
  * —— 日期方塊 `shrink-0`，姓名區可壓縮並換行到按鈕下方，不會橫向溢出。
  * 「場次資料遺失」是既有防禦：session 被刪時顯示可讀文字而不是 undefined。
  */
-export function CheckinCard({ checkin: c }: { checkin: TrainingCheckin }) {
+export function CheckinCard({
+  checkin: c,
+  selectable = false,
+  checked = false,
+  onToggleSelect,
+  selectDisabled = false,
+  badge,
+}: {
+  checkin: TrainingCheckin;
+  /**
+   * 批量審核（2026-12-18）：全部可選、預設不傳 → 輸出與現況逐字相同
+   * （舊頁 /admin/checkins 不受影響）。badge 用於「場次未舉行」預判提示。
+   */
+  selectable?: boolean;
+  checked?: boolean;
+  onToggleSelect?: () => void;
+  selectDisabled?: boolean;
+  badge?: ReactNode;
+}) {
+  const name = c.profile?.display_name ?? "（未具名會員）";
   return (
     <div className="card-dark flex flex-wrap items-center gap-4 p-5">
+      {selectable && (
+        <label className="flex h-11 w-6 shrink-0 items-center justify-center">
+          <input
+            type="checkbox"
+            checked={checked}
+            onChange={onToggleSelect}
+            disabled={selectDisabled}
+            aria-label={`選取 ${name} 的簽到`}
+            className="h-4 w-4 accent-[var(--color-vital)]"
+          />
+          <span className="sr-only">選取 {name}</span>
+        </label>
+      )}
       <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-cobalt/20 text-sm font-bold">
         {new Date(c.session?.session_date ?? "").getDate() || "—"}
       </div>
@@ -33,6 +66,8 @@ export function CheckinCard({ checkin: c }: { checkin: TrainingCheckin }) {
           簽到時間 {formatDateTime(c.created_at)}
         </div>
       </div>
+
+      {badge}
 
       <CheckinReviewActions checkinId={c.id} />
     </div>

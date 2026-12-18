@@ -1,8 +1,13 @@
 import Link from "next/link";
 import { Ruler } from "lucide-react";
-import { getPointsPerKm, getSubmissionsByStatus } from "@/lib/queries";
+import {
+  getPointRules,
+  getPointsPerKm,
+  getSubmissionsByStatus,
+} from "@/lib/queries";
 import { formatKm } from "@/lib/utils";
-import { RunReviewCard } from "../../_components/RunReviewCard";
+import { getAdminAccess } from "@/app/admin/_components/adminAccess";
+import { RunsBulkReview } from "./runs-client";
 
 /**
  * /admin/review?tab=runs — 待審核中心的「跑步」分頁（Server Component）
@@ -21,11 +26,18 @@ import { RunReviewCard } from "../../_components/RunReviewCard";
  *     按完就消失，所以補一小塊「最近已核准」，讓管理員按錯後不必繞去別頁找人。
  */
 export default async function RunsTab() {
-  const [items, recentlyApproved, pointsPerKm] = await Promise.all([
-    getSubmissionsByStatus("pending", 100),
-    getSubmissionsByStatus("approved", 5),
-    getPointsPerKm(),
-  ]);
+  // 批量審核（2026-12-18）：卡片區＋空狀態交給 RunsBulkReview（client）；
+  // 權限沿用本頁寫入 gate：review === "full"（fail closed → 不渲染批量 UI）。
+  // getPointRules() 取 monthlyGoalKm／monthlyBonus 只給批量核准確認彈窗的摘要。
+  const [items, recentlyApproved, pointsPerKm, rules, access] =
+    await Promise.all([
+      getSubmissionsByStatus("pending", 100),
+      getSubmissionsByStatus("approved", 5),
+      getPointsPerKm(),
+      getPointRules(),
+      getAdminAccess(),
+    ]);
+  const canWrite = access.review === "full";
 
   return (
     <div className="min-w-0 space-y-4">
@@ -36,22 +48,13 @@ export default async function RunsTab() {
         <p className="shrink-0 text-xs text-white/60">待確認 {items.length} 筆</p>
       </div>
 
-      {items.length ? (
-        <div className="space-y-4">
-          {items.map((s) => (
-            <RunReviewCard
-              key={s.id}
-              submission={s}
-              pointsPerKm={pointsPerKm}
-            />
-          ))}
-        </div>
-      ) : (
-        <div className="rounded-xl border border-dashed border-white/15 px-4 py-14 text-center">
-          <p className="text-sm font-semibold text-white/75">目前沒有待確認的跑步紀錄</p>
-          <p className="mt-1 text-xs text-white/50">會員提交截圖後會出現在這裡。</p>
-        </div>
-      )}
+      <RunsBulkReview
+        items={items}
+        pointsPerKm={pointsPerKm}
+        monthlyGoalKm={rules.monthlyGoalKm}
+        monthlyBonus={rules.monthlyBonus}
+        canWrite={canWrite}
+      />
 
       {/* ===== 最近已核准（可更正里程）=====
           誤按「通過」之後最自然的補救路徑就在這一頁：

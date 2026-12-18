@@ -13,6 +13,7 @@ import {
   jsonValidation,
   readJson,
 } from "@/lib/api";
+import { reviewRedemptionOne, statusLabel } from "@/lib/review/review-redemption";
 
 /**
  * /api/admin/redemptions — 兌換紀錄（電子券）管理（管理員限定）
@@ -58,20 +59,7 @@ function rpcFailure(result: RpcResult | null, fallback: string) {
   return jsonErr(fallback, "INTERNAL", 500);
 }
 
-function statusLabel(status: string): string {
-  switch (status) {
-    case "pending_approval":
-      return "待審批";
-    case "pending":
-      return "待領取";
-    case "completed":
-      return "已完成";
-    case "cancelled":
-      return "已取消";
-    default:
-      return status || "未知";
-  }
-}
+// statusLabel 已搬至 src/lib/review/review-redemption.ts 並由本檔 import（rpcFailure 與單筆 review 分支共用）
 
 export async function GET(request: Request) {
   try {
@@ -154,7 +142,7 @@ export async function POST(request: Request) {
   try {
     const auth = await authorizeModule("commerce", { write: true });
     if (!auth.ok) return auth.res;
-    const { supabase } = auth;
+    const { supabase, actorId } = auth;
 
     const body = (await readJson(request)) as Body | null;
     if (!body) return jsonBadJson();
@@ -169,27 +157,40 @@ export async function POST(request: Request) {
         return jsonValidation({ decision: "只接受批准或拒絕。" });
       }
 
-      const { data, error } = await supabase.rpc("admin_review_redemption", {
-        p_id: id,
-        p_decision: decision,
-      });
+      // 預讀（NOT_FOUND／非待審批）→ RPC admin_review_redemption → 回傳；RPC 自己寫 audit
+      const res = await reviewRedemptionOne(
+        supabase,
+        actorId,
+        { id, decision },
+        { batch: false }
+      );
 
-      if (error) {
-        if (error.code === "PGRST202") {
-          return jsonErr("兌換審批功能暫未部署。", "SCHEMA_OUTDATED", 503);
+      if (!res.ok) {
+        // 單筆對外狀態碼／文案與改動前逐字相同
+        switch (res.code) {
+          case "NOT_FOUND":
+            return jsonNotFound("找不到這張券，可能已被刪除。");
+          case "ALREADY_REVIEWED":
+            return jsonConflict(
+              `這張券的狀態已改變（目前：${statusLabel(res.status ?? "")}），請重新整理後再試。`
+            );
+          case "FORBIDDEN":
+            return jsonErr("權限不足。", "FORBIDDEN", 403);
+          case "VALIDATION":
+            return jsonErr("審批失敗，請重新整理後再試。", "VALIDATION", 400);
+          case "SCHEMA_OUTDATED":
+            return jsonErr("兌換審批功能暫未部署。", "SCHEMA_OUTDATED", 503);
+          default:
+            return jsonErr(res.message, "INTERNAL", 500);
         }
-        return jsonDbError("POST /api/admin/redemptions review", error);
       }
-
-      const result = (Array.isArray(data) ? data[0] : data) as RpcResult | null;
-      if (!result?.ok) return rpcFailure(result, "審批失敗，請重新整理後再試。");
 
       revalidatePath("/admin/redemptions");
       revalidatePath("/admin");
       revalidatePath("/dashboard");
 
       return jsonOk({
-        status: result.status ?? (decision === "approved" ? "pending" : "cancelled"),
+        status: res.status,
         message:
           decision === "approved"
             ? "已批准，券已轉為「待領取」。"

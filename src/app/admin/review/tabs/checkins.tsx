@@ -1,7 +1,7 @@
 import Link from "next/link";
-import { getPendingCheckins } from "@/lib/queries";
-import { CheckinCard } from "../../_components/CheckinCard";
-import { getPointRules } from "@/lib/queries";
+import { getPendingCheckins, getPointRules } from "@/lib/queries";
+import { getAdminAccess } from "@/app/admin/_components/adminAccess";
+import { CheckinsBulkReview } from "./checkins-client";
 
 /**
  * /admin/review?tab=checkins — 待審核中心的「簽到」分頁（Server Component）
@@ -15,7 +15,14 @@ import { getPointRules } from "@/lib/queries";
  * 右上角加「報名名單」連結到 /admin/schedule/roster（三種狀態都保留、可匯出 CSV）。
  */
 export default async function CheckinsTab() {
-  const [items, rules] = await Promise.all([getPendingCheckins(), getPointRules()]);
+  // 批量審核（2026-12-18）：卡片區＋空狀態交給 CheckinsBulkReview（client）；
+  // 權限沿用本頁寫入 gate：review === "full"（fail closed → 不渲染批量 UI）。
+  const [items, rules, access] = await Promise.all([
+    getPendingCheckins(),
+    getPointRules(),
+    getAdminAccess(),
+  ]);
+  const canWrite = access.review === "full";
 
   return (
     <div className="min-w-0 space-y-4">
@@ -34,30 +41,12 @@ export default async function CheckinsTab() {
         </div>
       </div>
 
-      {items.length ? (
-        <div className="space-y-3">
-          {items.map((c) => (
-            <CheckinCard key={c.id} checkin={c} />
-          ))}
-        </div>
-      ) : (
-        <div className="rounded-xl border border-dashed border-white/15 px-4 py-14 text-center">
-          <p className="text-sm font-semibold text-white/75">目前沒有待確認的簽到</p>
-          <p className="mt-1 text-xs text-white/50">
-            會員在班表報名並現場簽到後，會出現在這裡。
-          </p>
-          <p className="mt-3 text-xs text-white/55">
-            已確認過的報名不會消失——
-            <Link
-              href="/admin/schedule/roster"
-              className="font-semibold text-blue-200 underline decoration-white/25 underline-offset-2 hover:text-blue-100"
-            >
-              到「班表 → 報名名單」
-            </Link>
-            查看全部（可匯出 CSV）。
-          </p>
-        </div>
-      )}
+      <CheckinsBulkReview
+        items={items}
+        checkinPoints={rules.checkinPoints}
+        eventBonus={rules.eventBonus}
+        canWrite={canWrite}
+      />
     </div>
   );
 }
