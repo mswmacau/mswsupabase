@@ -241,6 +241,9 @@ rollback;
 | 檔案 | 性質 | 前置／次序 | 驗證結果預期 |
 |---|---|---|---|
 | `migration-20261219-storage-retention.sql` | **純新增欄位 ＋ 修正守衛**：① `alter table … add column if not exists proof_purged_at timestamptz` 加在 `run_submissions`、`hyrox_results`、`event_registrations`、`race_registrations` 四表，另加 `race_registrations.payment_reviewed_at timestamptz`；② `create or replace function public.race_registrations_guard()`，開頭加 `if coalesce(auth.role(), '') = 'service_role' then return new; end if;`（原本連 service_role 都被守衛攔住）；③ 暫 drop `race_registrations_guard` 觸發器 → 若存在 `race_registrations_touch_updated_at` 則回填 `payment_reviewed_at = updated_at where payment_status in ('approved','rejected') and payment_reviewed_at is null` → 重掛觸發器；④ `notify pgrst, 'reload schema'`。**不動任何既有欄位資料、不改 RLS／GRANT、不動 Storage 物件** | 前置：`migration-20261129-races.sql`（賽事表與守衛已存在）。**先跑 SQL，再部署前端／API**（未跑時後端有 `42703／PGRST204` 降級回舊欄位）；單一交易、可重跑。**站主在 Supabase SQL Editor 執行** | 5 個新欄位出現（`run_submissions.proof_purged_at`、`hyrox_results.proof_purged_at`、`event_registrations.proof_purged_at`、`race_registrations.proof_purged_at`、`race_registrations.payment_reviewed_at`）；`race_registrations_guard` 函式 body 含 `service_role`；兩個觸發器 `tgenabled = 'O'`；已審（approved／rejected）賽事報名全部有 `payment_reviewed_at` |
+| `migration-20261219b-guard-retention-cols.sql` | **加固 `race_registrations_guard`（P3-2，純換函式）**：非管理員不得寫 `payment_reviewed_at`／`proof_purged_at` —— ① 未換圖（`payment_proof_path` 不變，含完全唔碰兩欄的其他更新）→ 兩欄靜默還原成 `old.*`；② 換圖（會員重傳）→ 兩欄必須皆為 NULL，否則 `raise exception`（`P0001`）「保留期欄位只可以由系統或管理員更新。」。函式其餘逐字沿用 `migration-20261219-storage-retention.sql` §2 版（`service_role` 早退放行、`event_id`／`user_id` 不可變、非管理員 `payment_status` 還原、`status` 白名單）；**特別註明 `payment_proof_path` 本身仍允許會員改**（重傳要能換圖）。**不動任何資料列、欄位、RLS／GRANT、觸發器掛載、Storage 物件** | 前置：`migration-20261219-storage-retention.sql` 已執行（兩欄已存在、守衛已有 `service_role` 放行；檔頭 §1 會 fail-fast 檢查，缺一即整段回滾）。**可即時執行**：不動應用程式碼，與已部署的 `c313a7c` 重傳路由相容（重傳時顯式送兩欄 `null`）；管理員（`is_admin()`）與 cron（`service_role`）不受影響；單一交易（`begin`…`commit`）、可重跑，檔尾 `notify pgrst, 'reload schema';`。**主理人／站主在 Supabase SQL Editor 執行** | SQL Editor 出現 NOTICE「OK：race_registrations_guard 已含保留期兩欄護欄（非管理員：未換圖還原、換圖只准清 NULL）＋ service_role 放行」、`Success. No rows returned`；檔尾 V1–V4 只讀查詢全 `true`（V4 觸發器仍 `tgenabled = O`）；V5 會員身分實測：偷寫 `payment_reviewed_at = 2099-…` 值不變、只改 `payment_proof_path` 而唔清兩欄 → 400／`P0001`、改路徑兼兩欄送 `null` → 成功；後台審核與 `GET /api/cron/purge-proofs` 寫 `proof_purged_at` 照常成功 |
+
+> 第二列（`migration-20261219b-guard-retention-cols.sql`）為 P3-2 加固，**已於 2026-12-19 由主理人代站主在 Supabase SQL Editor 實跑成功**，記錄見下方「十之二」。
 
 ### 十之一、執行記錄（2026-12-19，主理人代站主於 Chrome Supabase SQL Editor 實跑）
 
@@ -257,3 +260,18 @@ rollback;
 | 匿名 REST 探測 | `run_submissions?select=proof_purged_at` → 200；`event_registrations?select=proof_purged_at` → 200（空表）；`hyrox_results`／`race_registrations` 匿名無 SELECT 權限（42501，正常） |
 
 > 尚需站主在 Vercel Production 環境變數設定 `SUPABASE_SERVICE_ROLE_KEY`（Supabase → Project Settings → API → `service_role`）與 `CRON_SECRET`（可用 `openssl rand -hex 32` 產生），否則 `GET /api/cron/purge-proofs` 會 fail-closed 回 503（`CRON_NOT_CONFIGURED`／`SUPABASE_NOT_CONFIGURED`），不會誤刪任何東西。Cron 由 `vercel.json` 定義：每日 `0 20 * * *` UTC（澳門時間翌日 04:00–04:59）執行一次。
+
+### 十之二、執行記錄（2026-12-19，P3-2 加固 migration，主理人代站主於 Chrome Supabase SQL Editor 實跑）
+
+- QA 線上驗收（秦戈）在 `race_registrations` 發現 P3-2：該表是四表中唯一給 `authenticated` 表級 UPDATE GRANT 的表，而 `race_registrations_guard` 未守新加的 `payment_reviewed_at`／`proof_purged_at` → 會員帶自己 JWT 直接 PATCH 可把 `payment_reviewed_at` 寫成 2099 年（保留期對自己永久失效）或把 `proof_purged_at` 寫任意值。只影響自己一列、無越權無外泄，定 P3，但直接削弱保留期，故即場以 `migration-20261219b-guard-retention-cols.sql` 加固。
+- 貼入 `supabase/migration-20261219b-guard-retention-cols.sql`（241 行、9950 字元）→ 按 Run → 結果區顯示 **`Success. No rows returned`**（函式已替換、交易內自檢通過、`notify pgrst, 'reload schema'` 已送出）。
+- 即場只讀驗證（同一 SQL Editor，`pg_get_functiondef` ＋ `pg_trigger`）：
+
+| 檢查項 | 結果 |
+|---|---|
+| 護欄文案已入函式 | `guard_def = has_raise`（含「保留期欄位只可以由系統或管理員更新。」） |
+| 未換圖靜默還原（兩欄） | `restore_reviewed = has_restore`、`restore_purged = has_restore`（`new.* := old.*`） |
+| service_role 放行仍在 | `service_role = has_service_role` |
+| 觸發器 | `race_registrations_guard enabled=O`、`race_registrations_touch_updated_at enabled=O` |
+
+- 會員身分實測（V5：偷寫 `payment_reviewed_at = 2099…`／只換圖不清兩欄／換圖兼兩欄 `null`）**未在 SQL Editor 執行**：`race_registrations` 目前 0 列，且我們不在生產 DB 造測試報名；改由 QA 以函式定義＋路由代碼（`c313a7c` 重傳時顯式送兩欄 `null`）核對相容性，列入報告未測項。
