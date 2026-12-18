@@ -8,6 +8,7 @@
  *   · 超過 5MB → 413
  *   · 賽事不存在／不是賽事 → 404；賽事已截止 → 409
  *   · 沒有報名 → 404；報名已取消 → 409
+ *   · 付款已審核通過（approved）→ 409
  *   · 成功 → 200 { ok:true, path, payment_status }
  *
  * 【為什麼回 path 不回 signed URL】
@@ -29,6 +30,22 @@
  * 所以「上載證明 → 變 pending」只有在原本就是 pending 時成立（付費賽事）。
  * 免費賽事（not_required）上載後仍是 not_required，本端點照實回傳資料庫的值，
  * 不假裝成功。
+ *
+ * 【保留期（migration-20261219-storage-retention.sql）】
+ *   · payment_status = approved 一律 409（見上契約），且擋在讀 multipart／上載之前：
+ *     新圖寫入後 payment_reviewed_at 仍是舊的審核時間 → 下一次 cron 即刻清走
+ *     （存活不足 1 天），也與 HYROX 端 submit_event_payment_proof 的行為不一致。
+ *   · 其餘（pending／not_required／rejected）重傳時一併把 payment_reviewed_at 與
+ *     proof_purged_at 清成 null：新圖＝推翻上次審核決定，保留期時鐘由這次重傳重新
+ *     起算；而 proof_purged_at 非 null 的列永遠選不進 cron 的
+ *     .is("proof_purged_at", null) 條件 → 新圖變孤兒物件，後台也仍顯示已過保留期清除。
+ *   · 兩欄係較後期才加：未跑 migration 的環境寫入會回 42703（undefined_column）或
+ *     PGRST204（schema cache 找不到欄位）→ 退回舊 patch 重送一次，照常 200。
+ *     刻意不用 hasColumn 探測：src/lib/schema-probe.ts 走 anon client，對
+ *     race_registrations 無 SELECT 權限（42501），永遠只會回 false。
+ *   · 舊截圖物件：DB 寫回成功後盡力刪（best-effort）——只刪「舊路徑非空、≠ 新路徑、
+ *     且前綴是 {user.id}/races/{eventId}/、不含 ..」的物件（storage 政策 runshots_delete_own
+ *     限本人第一層資料夾）。刪舊失敗只 warn，照常回 200（新圖已入 DB，不回滾）。
  *
  * 【安全】
  *   · 路徑由伺服器用 user.id 組，client 傳什麼路徑都不理。
@@ -72,10 +89,20 @@ type Ctx = { params: Promise<{ id: string }> };
 /** 早退：請求本體超過這個量（含 multipart 邊界餘裕）就直接 413，不必先吃完 */
 const EARLY_LIMIT_BYTES = PROOF_MAX_BYTES + 512 * 1024;
 
+/** 付款已審核通過（approved）後不可再更換付款證明；訊息不含 bucket 名或物件路徑 */
+const PROOF_APPROVED_LOCK_MSG =
+  "付款已審核通過，不可再更換付款證明；如需更正請聯絡管理員。";
+
 function pgCode(error: unknown): string {
   if (typeof error !== "object" || error === null) return "";
   const code = (error as { code?: unknown }).code;
   return typeof code === "string" ? code : "";
+}
+
+/** 欄位不存在（migration-20261219-storage-retention.sql 未跑）：42703／PGRST204 */
+function isMissingColumn(error: unknown): boolean {
+  const code = pgCode(error);
+  return code === "42703" || code === "PGRST204";
 }
 
 export function GET() {
@@ -116,7 +143,7 @@ export async function POST(request: Request, ctx: Ctx) {
     /* --- 必須先有報名（且不是已取消） --- */
     const { data: currentRow, error: curErr } = await supabase
       .from("race_registrations")
-      .select("id,status,payment_status")
+      .select("id,status,payment_status,payment_proof_path")
       .eq("event_id", eventId)
       .eq("user_id", user.id)
       .maybeSingle();
@@ -124,8 +151,19 @@ export async function POST(request: Request, ctx: Ctx) {
     if (curErr) return dbFail("POST /api/races/[id]/registrations/proof read", curErr);
     if (!currentRow) return jsonNotFound(REGISTRATION_NOT_FOUND_MSG);
 
-    const current = currentRow as { id: string; status: string; payment_status: string };
+    const current = currentRow as {
+      id: string;
+      status: string;
+      payment_status: string;
+      payment_proof_path?: string | null;
+    };
     if (current.status === "cancelled") return jsonConflict(CANCELLED_EDIT_MSG);
+
+    /* 已審核通過（approved）不可再換圖：必須在讀 multipart／上載之前擋，
+     * 否則新圖寫入後 payment_reviewed_at 仍是舊的審核時間，下次 cron 即刻清走。 */
+    if (current.payment_status === "approved") {
+      return jsonConflict(PROOF_APPROVED_LOCK_MSG);
+    }
 
     /* --- 取檔案 --- */
     let form: FormData;
@@ -181,20 +219,42 @@ export async function POST(request: Request, ctx: Ctx) {
     /* --- 寫回自己的 registration ---
      * status 一起送 'submitted'：RLS 的 with check 只允許 submitted／cancelled，
      * 已 confirmed 的列若只改截圖路徑會被政策擋掉（42501）。
-     * payment_status 送 pending 是「意圖」，實際值以觸發器還原後的結果為準。 */
-    const patch: Record<string, unknown> = {
+     * payment_status 送 pending 是「意圖」，實際值以觸發器還原後的結果為準。
+     *
+     * 保留期兩欄（見檔頭【保留期】）一併清成 null：
+     *   · payment_reviewed_at：重傳新圖＝推翻上次審核決定，時鐘重新起算；
+     *   · proof_purged_at：否則該列永遠選不進 cron 的 .is("proof_purged_at", null)。
+     * 降級時（42703／PGRST204）退回不含這兩欄的 basePatch 重送，不要 mutate 同一物件。 */
+    const basePatch: Record<string, unknown> = {
       payment_proof_path: path,
       payment_status: "pending",
     };
-    if (current.status !== "submitted") patch.status = "submitted";
+    if (current.status !== "submitted") basePatch.status = "submitted";
 
-    const { data: updated, error: updErr } = await supabase
-      .from("race_registrations")
-      .update(patch)
-      .eq("id", current.id)
-      .eq("user_id", user.id)
-      .select("payment_status")
-      .maybeSingle();
+    const retentionPatch: Record<string, unknown> = {
+      ...basePatch,
+      payment_reviewed_at: null,
+      proof_purged_at: null,
+    };
+
+    const writePatch = (payload: Record<string, unknown>) =>
+      supabase
+        .from("race_registrations")
+        .update(payload)
+        .eq("id", current.id)
+        .eq("user_id", user.id)
+        .select("payment_status")
+        .maybeSingle();
+
+    let { data: updated, error: updErr } = await writePatch(retentionPatch);
+
+    /* migration-20261219-storage-retention.sql 未跑：兩欄不存在 → 退回舊 patch 重送一次。
+     * 降級成功照常 200（截圖已上載），兩次都失敗才走下面的 rollback ＋錯誤回應。 */
+    if (updErr && isMissingColumn(updErr)) {
+      const legacy = await writePatch(basePatch);
+      updated = legacy.data;
+      updErr = legacy.error;
+    }
 
     if (updErr || !updated) {
       // 檔案已上載但 DB 沒記到：把檔案刪掉，不留下孤兒物件
@@ -205,6 +265,27 @@ export async function POST(request: Request, ctx: Ctx) {
         return jsonConflict("報名狀態已變更，無法上載付款證明，請重新整理後再試。");
       }
       return dbFail("POST /api/races/[id]/registrations/proof update", updErr);
+    }
+
+    /* --- 盡力而為：刪掉被換走的舊截圖物件 ---
+     * 只在 DB 已寫回成功之後做；舊路徑必須非空、與新路徑不同，且通過歸屬檢查
+     * （前綴 {user.id}/races/{eventId}/ 且不含 ..）才刪——避免刪到 site-assets
+     * 或別人目錄。刪除走會員自己的 session，storage 政策 runshots_delete_own
+     * （schema.sql:961-967）限第一層資料夾為 auth.uid()。刪舊失敗只 warn，不回滾。 */
+    const oldPath =
+      typeof current.payment_proof_path === "string" ? current.payment_proof_path : "";
+    if (oldPath && oldPath !== path) {
+      const ownPrefix = `${user.id}/races/${eventId}/`;
+      if (oldPath.startsWith(ownPrefix) && !oldPath.includes("..")) {
+        const { error: oldRmErr } = await supabase.storage
+          .from(PROOF_BUCKET)
+          .remove([oldPath]);
+        if (oldRmErr) {
+          console.warn("[api] races proof old object cleanup failed:", oldRmErr.message);
+        }
+      } else {
+        console.warn("[api] races proof old object cleanup skipped: path not owned");
+      }
     }
 
     const paymentStatus = String(
