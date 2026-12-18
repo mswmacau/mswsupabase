@@ -292,3 +292,4 @@ rollback;
 | 觸發器 | `race_registrations_guard enabled=O`、`race_registrations_touch_updated_at enabled=O` |
 
 - 會員身分實測（路徑設 NULL／亂填別人 uid 前綴／本人路徑兼兩欄 `null`／管理員仍可改）**未在 SQL Editor 執行**：`race_registrations` 目前 0 列，且不在生產 DB 造測試報名；以函式定義＋`c313a7c` 路由代碼核對相容性，列入報告未測項。
+- 已知極邊界（QA 最終複核 P3-4，未實測、fail-closed、不影響資料）：手寫 API 用**大寫 UUID** 打 `POST /api/races/[id]/registrations/proof` 時，路由以原樣 `eventId` 組路徑（未 `toLowerCase()`），而守衛以 `new.event_id::text`（恆小寫）比對前綴 → `P0001` → 路由因 `!updated` 回 409 並回滾剛上載物件（不留孤兒、不洩露）。頁面本身用 DB 回傳的小寫 id，正常操作不會觸發；日後可在該路由加一行 `eventId.toLowerCase()` 收掉（或守衛側 `lower()` 比較），不建議為此另開一輪。
