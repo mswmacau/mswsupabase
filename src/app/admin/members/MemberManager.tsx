@@ -30,7 +30,7 @@ import { MemberKmDialog } from "./MemberKmDialog";
 import { MemberPasswordDialog } from "./MemberPasswordDialog";
 import { MemberPointsDialog } from "./MemberPointsDialog";
 import { MemberVerificationDialog } from "./MemberVerificationDialog";
-import { ErrorBanner, RoleBadge, StatusBadge, TestBadge } from "./ui";
+import { ErrorBanner, Modal, RoleBadge, StatusBadge, TestBadge } from "./ui";
 import {
   isOkEnvelope,
   parseError,
@@ -89,7 +89,14 @@ function memberName(member: MemberRow): string {
  * 列表列的空間寶貴，這種異常態在抽屜裡才有足夠位置說明。
  * 站主要的是「一眼看出誰是第二級」，所以用與 TestBadge 同等級的視覺重量。
  */
-function AdminLevelBadge({ level }: { level?: number | null }) {
+function AdminLevelBadge({
+  role,
+  level,
+}: {
+  role: MemberRole;
+  level?: number | null;
+}) {
+  if (role !== "admin") return null;
   if (level !== 1 && level !== 2) return null;
   return (
     <span
@@ -110,6 +117,8 @@ export function MemberManager({
   initialMemberId = null,
   initialAction = null,
   readOnly = false,
+  isSuperAdmin = false,
+  currentUserId = "",
   initialHasServiceRole = true,
 }: {
   /** 深連結：進來就要打開的會員（來自 /admin/review 的「更正里程」） */
@@ -124,6 +133,10 @@ export function MemberManager({
    * 而且一排灰按鈕在手機上很佔位。
    */
   readOnly?: boolean;
+  /** 僅第一級（超管）可管理其他帳號的管理員級別 */
+  isSuperAdmin?: boolean;
+  /** 目前登入的管理員 UUID（避免在抽屜中取消自己的管理員身分） */
+  currentUserId?: string;
   /**
    * ISSUE-45：伺服器端已知道有沒有設 service key，直接當初始值，
    * 避免「新增會員」按鈕先亮後灰的閃爍。
@@ -156,6 +169,11 @@ export function MemberManager({
   const [passwordMember, setPasswordMember] = useState<MemberRow | null>(null);
   const [verifyMember, setVerifyMember] = useState<MemberRow | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<
+    | { type: "status"; member: MemberRow }
+    | { type: "test"; member: MemberRow }
+    | null
+  >(null);
 
   const hasFilters = search !== "" || roleFilter !== "all" || statusFilter !== "all";
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -544,7 +562,7 @@ export function MemberManager({
                     >
                       {member.display_name?.trim() || "（未具名會員）"}
                     </span>
-                    <AdminLevelBadge level={member.admin_level} />
+                    <AdminLevelBadge role={member.role} level={member.admin_level} />
                     {member.is_test === true && <TestBadge />}
                     <StatusBadge status={member.status} />
                     <ChevronDown
@@ -641,7 +659,7 @@ export function MemberManager({
                         <Mail size={14} /> 重寄驗證
                       </CardAction>
                       <CardAction
-                        onClick={() => void toggleStatus(member)}
+                        onClick={() => setConfirmAction({ type: "status", member })}
                         disabled={busyId === member.member_id}
                         tone={member.status === "active" ? "warn" : "ok"}
                       >
@@ -653,7 +671,7 @@ export function MemberManager({
                         {member.status === "active" ? "停用" : "啟用"}
                       </CardAction>
                       <CardAction
-                        onClick={() => void toggleTest(member)}
+                        onClick={() => setConfirmAction({ type: "test", member })}
                         disabled={busyId === member.member_id}
                         tone={member.is_test === true ? "ok" : "default"}
                         className="col-span-2"
@@ -760,7 +778,7 @@ export function MemberManager({
                       <span className="min-w-0 truncate font-semibold" title={memberName(member)}>
                         {member.display_name?.trim() || "（未具名會員）"}
                       </span>
-                      <AdminLevelBadge level={member.admin_level} />
+                      <AdminLevelBadge role={member.role} level={member.admin_level} />
                       {member.is_test === true && <TestBadge />}
                     </div>
                     <div className="truncate text-xs text-white/45">
@@ -824,7 +842,7 @@ export function MemberManager({
                             ? `取消「${memberName(member)}」的測試帳號標記`
                             : `將「${memberName(member)}」標記為測試帳號（不計入公開排行榜）`
                         }
-                        onClick={() => void toggleTest(member)}
+                        onClick={() => setConfirmAction({ type: "test", member })}
                         disabled={busyId === member.member_id}
                         tone={member.is_test === true ? "ok" : "default"}
                       >
@@ -840,7 +858,7 @@ export function MemberManager({
                             ? `停用 ${memberName(member)}`
                             : `啟用 ${memberName(member)}`
                         }
-                        onClick={() => void toggleStatus(member)}
+                        onClick={() => setConfirmAction({ type: "status", member })}
                         disabled={busyId === member.member_id}
                         tone={member.status === "active" ? "warn" : "ok"}
                       >
@@ -905,9 +923,11 @@ export function MemberManager({
       {/* ===== 抽屜與對話框 ===== */}
       {drawerMember && (
         <MemberDrawer
+          key={drawerMember.member_id}
           member={drawerMember}
           readOnly={readOnly}
-          canManageAdminLevel={!readOnly}
+          canManageAdminLevel={isSuperAdmin}
+          currentUserId={currentUserId}
           onAdminLevelChanged={(memberId, level) => {
             /*
              * 即時回寫列表那一列（level 是後端回的 data.admin_level）：
@@ -1042,6 +1062,94 @@ export function MemberManager({
           }}
         />
       )}
+
+      {confirmAction && (() => {
+        const target = confirmAction.member;
+        const targetName = memberName(target);
+        const isBusy = busyId === target.member_id;
+        const isStatus = confirmAction.type === "status";
+        const willSuspend = isStatus && target.status === "active";
+        const willMarkTest = !isStatus && target.is_test !== true;
+
+        const title = isStatus
+          ? willSuspend
+            ? "確認停權會員"
+            : "確認啟用會員"
+          : willMarkTest
+            ? "確認標記為測試帳號"
+            : "確認取消測試帳號標記";
+
+        const confirmLabel = isStatus
+          ? willSuspend
+            ? "確認停權"
+            : "確認啟用"
+          : willMarkTest
+            ? "確認標記"
+            : "確認取消標記";
+
+        const body = isStatus ? (
+          willSuspend ? (
+            <>
+              確定要將會員「<span className="font-semibold text-white">{targetName}</span>
+              」設為停權嗎？停權後會立即<strong>阻斷該帳號登入</strong>，直到重新啟用。
+            </>
+          ) : (
+            <>
+              確定要重新啟用會員「<span className="font-semibold text-white">{targetName}</span>
+              」嗎？啟用後該會員將恢復登入權限。
+            </>
+          )
+        ) : willMarkTest ? (
+          <>
+            確定要將會員「<span className="font-semibold text-white">{targetName}</span>
+            」標記為測試帳號嗎？標記後將<strong>自公開排行榜與站統計移除</strong>
+            （帳號、積分與里程仍會保留）。
+          </>
+        ) : (
+          <>
+            確定要取消會員「<span className="font-semibold text-white">{targetName}</span>
+            」的測試帳號標記嗎？取消後將重新回到公開排行榜與站統計。
+          </>
+        );
+
+        return (
+          <Modal
+            title={title}
+            description={target.email ?? "無電郵"}
+            width="max-w-md"
+            onClose={() => {
+              if (!isBusy) setConfirmAction(null);
+            }}
+            footer={
+              <>
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => setConfirmAction(null)}
+                  className="btn-base btn-ghost"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={async () => {
+                    if (isStatus) await toggleStatus(target);
+                    else await toggleTest(target);
+                    setConfirmAction(null);
+                  }}
+                  className={`btn-base ${willSuspend ? "btn-vital" : "btn-cobalt"}`}
+                >
+                  {isBusy ? <Loader2 size={16} className="animate-spin" /> : null}
+                  {confirmLabel}
+                </button>
+              </>
+            }
+          >
+            <p className="text-sm leading-relaxed text-white/80">{body}</p>
+          </Modal>
+        );
+      })()}
     </div>
   );
 }

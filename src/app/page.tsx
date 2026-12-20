@@ -655,7 +655,7 @@ export default async function HomePage({
                     描邊副本改用 data-dup + ::before 產生，避免同一串字
                     在文字節點裡出現兩次（h1.textContent 只會有一份）。 */}
                 <h1
-                  className="pub-display-hero mt-4 md:mt-5 lg:-ml-[3vw] lg:w-[112%]"
+                  className="pub-display-hero mt-4 md:mt-5 lg:w-[112%]"
                   data-fx-reveal
                   style={fxDelay(0.18)}
                 >

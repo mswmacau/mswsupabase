@@ -20,6 +20,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ExternalLink, Link2, Loader2, Plus, Trash2 } from "lucide-react";
+import { ConfirmDialog } from "@/components/admin/ui";
 import { deleteJson, postJson } from "@/lib/fetch-json";
 
 /** 每場上限（方案 §3.2：0–5 筆；與 API 的 409 同口徑） */
@@ -41,6 +42,7 @@ export function AlbumLinksEditor({ eventId }: { eventId: string }) {
   const [url, setUrl] = useState("");
   const [adding, setAdding] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<AlbumLink | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -148,6 +150,7 @@ export function AlbumLinksEditor({ eventId }: { eventId: string }) {
       setError(err instanceof Error ? err.message : "刪除失敗，請稍後再試。");
     } finally {
       setDeletingId(null);
+      setPendingDelete(null);
     }
   }
 
@@ -212,7 +215,7 @@ export function AlbumLinksEditor({ eventId }: { eventId: string }) {
               </a>
               <button
                 type="button"
-                onClick={() => void onDelete(lk.id)}
+                onClick={() => setPendingDelete(lk)}
                 disabled={deletingId === lk.id}
                 className="inline-flex min-h-11 flex-none items-center gap-1 rounded px-2 text-xs text-red-300/80 transition hover:bg-red-500/10 hover:text-red-200 disabled:opacity-50"
                 aria-label={`刪除 ${lk.label}`}
@@ -287,6 +290,30 @@ export function AlbumLinksEditor({ eventId }: { eventId: string }) {
         <p className="mt-3 text-xs text-white/50">
           已達上限 {MAX_LINKS} 筆；要再加請先刪掉一筆。
         </p>
+      )}
+
+      {pendingDelete && (
+        <ConfirmDialog
+          title="刪除相簿連結？"
+          description={
+            <div className="space-y-1.5">
+              <p className="break-words font-semibold text-white">
+                {pendingDelete.label}
+              </p>
+              <p className="break-all font-mono text-xs text-white/60">
+                {pendingDelete.url}
+              </p>
+              <p className="text-xs text-red-200/90">
+                刪除後無法復原，前台將立即移除此相簿按鈕。
+              </p>
+            </div>
+          }
+          confirmLabel="確定刪除"
+          tone="danger"
+          pending={deletingId === pendingDelete.id}
+          onCancel={() => setPendingDelete(null)}
+          onConfirm={() => void onDelete(pendingDelete.id)}
+        />
       )}
     </div>
   );

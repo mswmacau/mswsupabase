@@ -156,14 +156,25 @@ const METRIC_DEFS: { term: string; def: string }[] = [
  * 頂部數字卡列
  * ============================================================= */
 
-function NumberCards({ data }: { data: AnalyticsPayload }) {
+function NumberCards({
+  data,
+  pendingTotal,
+}: {
+  data: AnalyticsPayload;
+  pendingTotal?: number | null;
+}) {
   const growth = data.memberGrowth;
   const activity = data.activity;
   const run = data.runMonthly;
   const coupon = data.coupon;
 
   const thisMonthRun = run?.months.find((m) => m.month === currentMonth()) ?? null;
-  const pendingTotal = data.pending ? data.pending.runs + data.pending.checkins : null;
+  const resolvedPendingTotal =
+    pendingTotal !== undefined
+      ? pendingTotal
+      : data.pending
+        ? data.pending.runs + data.pending.checkins
+        : null;
 
   const cards: {
     label: string;
@@ -191,8 +202,11 @@ function NumberCards({ data }: { data: AnalyticsPayload }) {
     },
     {
       label: "待審核",
-      value: pendingTotal === null ? "—" : String(pendingTotal),
-      sub: "跑步提交 + 訓練簽到",
+      value: resolvedPendingTotal === null ? "—" : String(resolvedPendingTotal),
+      sub:
+        pendingTotal !== undefined
+          ? "跑步／簽到／兌換／HYROX"
+          : "跑步提交 + 訓練簽到",
     },
     {
       label: "券核銷率",
@@ -938,8 +952,8 @@ function HyroxMonthlySection({ data }: { data: HyroxMonthlyData | null }) {
             </div>
           </div>
 
-          {/* 出席三格：390 直排、1440 兩欄；舊版 RPC 缺鍵一律「—」 */}
-          <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+          {/* 出席三格：390 直排、≥768px 三欄；舊版 RPC 缺鍵一律「—」 */}
+          <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
             <div className="rounded-xl border border-ink-line p-4">
               <div className="text-xs text-white/55">點名</div>
               <div className="mt-1 text-2xl font-black tabular-nums">
@@ -1069,6 +1083,7 @@ function DaysSwitcher({ days }: { days: number }) {
             <Link
               key={d}
               href={`?days=${d}`}
+              scroll={false}
               aria-current={active ? "page" : undefined}
               className={`stat-figure inline-flex min-h-11 items-center px-4 text-sm transition ${
                 active
@@ -1085,10 +1100,21 @@ function DaysSwitcher({ days }: { days: number }) {
   );
 }
 
-function PageStatsSection({ data }: { data: PageStatsData | null }) {
+function PageStatsSection({
+  data,
+  defaultOpenDesktop = false,
+}: {
+  data: PageStatsData | null;
+  defaultOpenDesktop?: boolean;
+}) {
   if (!data) {
     return (
-      <Section title="頁面流量（估算）" desc="邊個頁面最多人看。" summary="讀不到">
+      <Section
+        title="頁面流量（估算）"
+        desc="邊個頁面最多人看。"
+        summary="讀不到"
+        defaultOpenDesktop={defaultOpenDesktop}
+      >
         <FailedNote />
       </Section>
     );
@@ -1101,6 +1127,7 @@ function PageStatsSection({ data }: { data: PageStatsData | null }) {
       title="頁面流量（估算）"
       desc="邊個頁面最多人睇、留低幾耐。追蹤數據有偏差，只供參考。"
       summary={empty ? "無資料" : `瀏覽 ${data.total_views}`}
+      defaultOpenDesktop={defaultOpenDesktop}
     >
       <DaysSwitcher days={data.days} />
       {empty ? (
@@ -1192,7 +1219,15 @@ function PageStatsSection({ data }: { data: PageStatsData | null }) {
  * 主元件
  * ============================================================= */
 
-export function AnalyticsDashboard({ data }: { data: AnalyticsPayload }) {
+export function AnalyticsDashboard({
+  data,
+  pendingTotal,
+  openPageStats = false,
+}: {
+  data: AnalyticsPayload;
+  pendingTotal?: number | null;
+  openPageStats?: boolean;
+}) {
   return (
     // 手機區塊間距收窄（space-y-4）；≥768px 仍是 8，桌面節奏不變
     <div data-analytics-root className="space-y-4 md:space-y-8">
@@ -1236,7 +1271,7 @@ export function AnalyticsDashboard({ data }: { data: AnalyticsPayload }) {
         </dl>
       </details>
 
-      <NumberCards data={data} />
+      <NumberCards data={data} pendingTotal={pendingTotal} />
 
       <MemberGrowthSection data={data.memberGrowth} />
       <ActivitySection data={data.activity} />
@@ -1247,7 +1282,7 @@ export function AnalyticsDashboard({ data }: { data: AnalyticsPayload }) {
       <CouponSection data={data.coupon} />
       <EventRegistrationsSection data={data.eventRegistrations} />
       <HyroxMonthlySection data={data.hyroxMonthly} />
-      <PageStatsSection data={data.pageStats} />
+      <PageStatsSection data={data.pageStats} defaultOpenDesktop={openPageStats} />
     </div>
   );
 }

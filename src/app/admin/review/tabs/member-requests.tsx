@@ -73,6 +73,20 @@ type ResultRow = {
   profile: { display_name: string | null } | null;
 };
 
+const PAYMENT_STATUS_LABELS: Record<string, string> = {
+  not_required: "免付款",
+  pending_review: "待審核",
+  confirmed: "已確認",
+  rejected: "已退回",
+  pending: "待審核",
+  approved: "已通過",
+};
+
+function formatPaymentStatus(status: string | null | undefined): string {
+  if (!status) return "—";
+  return PAYMENT_STATUS_LABELS[status] ?? "狀態未知";
+}
+
 function Section({
   title,
   count,
@@ -229,7 +243,7 @@ export default async function MemberRequestsTab() {
                   {date ? formatDate(date) : "日期待定"}
                   {r.event?.start_time ? ` · ${String(r.event.start_time).slice(0, 5)}` : ""}
                   {" · "}申請於 {r.cancel_requested_at ? formatDate(r.cancel_requested_at) : "—"}
-                  {" · "}付款：{r.payment_status ?? "—"}
+                  {" · "}付款：{formatPaymentStatus(r.payment_status)}
                   {fee > 0 ? `（澳門幣 ${(fee / 100).toFixed(0)} 元）` : ""}
                 </p>
                 {r.cancel_reason && (

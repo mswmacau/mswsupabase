@@ -71,6 +71,22 @@ export function maskEmails(text: string): string {
   return text.replace(EMAIL_RE, "<email>");
 }
 
+const BEARER_RE = /\bBearer\s+[A-Za-z0-9._~+/=-]+/gi;
+const JWT_RE = /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g;
+// 常見 8–11 位電話號碼（支援可選國碼與常見分隔，前後避開英數與連字號以免誤殺 UUID、日期或短數字）
+const PHONE_RE =
+  /(?<![A-Za-z0-9-])(?:\+\d{1,3}[\s-]?)?(?:\d{3}[\s-]\d{4}[\s-]\d{4}|\d{4}[\s-]\d{4}|\d{8,11})(?![A-Za-z0-9-])/g;
+
+/**
+ * 寫入 error_logs 前的統一脫敏：email、Bearer token、JWT 與 8–11 位電話號碼。
+ */
+export function redactSensitive(text: string): string {
+  return maskEmails(text)
+    .replace(BEARER_RE, "Bearer <redacted>")
+    .replace(JWT_RE, "<redacted>")
+    .replace(PHONE_RE, "<phone>");
+}
+
 /**
  * 路徑脫敏：只留 pathname。
  *
@@ -87,7 +103,7 @@ export function sanitizePath(raw: unknown): string | null {
 
   // 先切掉 ?query 與 #hash；split 的第一段就是 pathname（含可能的 origin）
   const pathname = trimmed.split(/[?#]/, 1)[0] ?? "";
-  const cleaned = maskEmails(pathname).trim();
+  const cleaned = redactSensitive(pathname).trim();
   if (!cleaned) return null;
 
   return clampChars(cleaned, ERROR_LOG_MAX.path);
@@ -112,7 +128,7 @@ function optionalText(raw: unknown, max: number): string | null | undefined {
   if (typeof raw !== "string") return undefined; // undefined = 型別錯
   const trimmed = raw.trim();
   if (!trimmed) return null;
-  return clampChars(maskEmails(trimmed), max);
+  return clampChars(redactSensitive(trimmed), max);
 }
 
 /**
@@ -132,7 +148,7 @@ export function parseErrorLogBody(raw: unknown): ErrorLogRow | null {
   const body = raw as Record<string, unknown>;
 
   if (typeof body.message !== "string") return null;
-  const message = clampChars(maskEmails(body.message.trim()), ERROR_LOG_MAX.message);
+  const message = clampChars(redactSensitive(body.message.trim()), ERROR_LOG_MAX.message);
   if (!message) return null;
 
   const stack = optionalText(body.stack, ERROR_LOG_MAX.stack);

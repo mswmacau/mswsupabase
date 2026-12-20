@@ -3,13 +3,25 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, CheckCircle2, Loader2, TicketCheck } from "lucide-react";
+import { ConfirmDialog } from "@/components/admin/ui";
 
 export function RedeemForm() {
   const router = useRouter();
   const [code, setCode] = useState("");
   const [pending, setPending] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+
+  function openConfirm() {
+    if (!code.trim()) {
+      setError("請輸入優惠券代碼。");
+      return;
+    }
+    setError(null);
+    setSuccess(null);
+    setConfirmOpen(true);
+  }
 
   async function submit() {
     if (!code.trim()) {
@@ -32,6 +44,7 @@ export function RedeemForm() {
       }
       setSuccess(data.message ?? "核銷成功。");
       setCode("");
+      setConfirmOpen(false);
       router.refresh();
     } catch {
       setError("網路錯誤，請稍後再試。");
@@ -57,7 +70,7 @@ export function RedeemForm() {
         </div>
         <button
           type="button"
-          onClick={submit}
+          onClick={openConfirm}
           disabled={pending}
           className="btn-base btn-cobalt"
         >
@@ -84,6 +97,31 @@ export function RedeemForm() {
           <CheckCircle2 size={17} className="mt-0.5 shrink-0" />
           <span>{success}</span>
         </div>
+      )}
+
+      {confirmOpen && (
+        <ConfirmDialog
+          title="確認核銷優惠券？"
+          description={
+            <div className="space-y-1.5">
+              <p>
+                即將核銷優惠券代碼：
+                <span className="ml-1 font-mono font-semibold uppercase text-white">
+                  {code.trim()}
+                </span>
+              </p>
+              <p className="text-xs text-amber-200/90">
+                核銷後無法撤銷，該優惠券將標記為已使用。
+              </p>
+            </div>
+          }
+          confirmLabel="確定核銷"
+          tone="warn"
+          pending={pending}
+          error={error}
+          onCancel={() => setConfirmOpen(false)}
+          onConfirm={() => void submit()}
+        />
       )}
     </div>
   );

@@ -12,11 +12,13 @@
  *   · 類別（division）不可改——改組別等於另一筆成績；如要更正請找管理員
  */
 
-import { useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { AlertCircle, CheckCircle2, Loader2, X } from "lucide-react";
 import { ProofUploader } from "@/components/hyrox/ProofUploader";
 import { TimeMaskInput } from "@/components/hyrox/TimeMaskInput";
+import { usePanelOverlay } from "@/components/schedule/use-panel-overlay";
 import {
   formatDurationInputValue,
   parseTimeMask,
@@ -26,6 +28,7 @@ import { formatDate, todayISO } from "@/lib/utils";
 import type { MyHyroxResultRow } from "@/lib/types";
 
 const FINISH_MAX_SECONDS = 86399;
+const emptySubscribe = () => () => {};
 
 export function HyroxResultEditDialog({
   row,
@@ -36,10 +39,16 @@ export function HyroxResultEditDialog({
   teamSize: number;
 }) {
   const router = useRouter();
+  const mounted = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   const [finish, setFinish] = useState(formatDurationInputValue(row.finish_seconds));
   const [raceName, setRaceName] = useState(row.race_name);
@@ -51,12 +60,29 @@ export function HyroxResultEditDialog({
   const [note, setNote] = useState(row.note ?? "");
   const [imagePath, setImagePath] = useState<string | null>(null);
 
+  function openDialog() {
+    setFinish(formatDurationInputValue(row.finish_seconds));
+    setRaceName(row.race_name);
+    setRaceDate(row.race_date);
+    setTeamName(row.team_name ?? "");
+    setTeammates(
+      Array.from({ length: Math.max(0, teamSize - 1) }, (_, i) => row.teammates[i] ?? "")
+    );
+    setNote(row.note ?? "");
+    setImagePath(null);
+    setError(null);
+    setDone(null);
+    setOpen(true);
+  }
+
   function close() {
     if (saving) return;
     setOpen(false);
     setError(null);
     setDone(null);
   }
+
+  usePanelOverlay(open && mounted, dialogRef, close);
 
   async function submit() {
     if (saving) return;
@@ -77,6 +103,20 @@ export function HyroxResultEditDialog({
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(raceDate)) {
       setError("請填寫有效的比賽日期。");
+      return;
+    }
+    const [y, m, d] = raceDate.split("-").map(Number);
+    const checkDate = new Date(Date.UTC(y, m - 1, d));
+    if (
+      checkDate.getUTCFullYear() !== y ||
+      checkDate.getUTCMonth() + 1 !== m ||
+      checkDate.getUTCDate() !== d
+    ) {
+      setError("請填寫有效的比賽日期。");
+      return;
+    }
+    if (raceDate > todayISO()) {
+      setError("比賽日期不能晚於今天（澳門時間）。");
       return;
     }
     const needMates = Math.max(0, teamSize - 1);
@@ -127,7 +167,7 @@ export function HyroxResultEditDialog({
     <>
       <button
         type="button"
-        onClick={() => setOpen(true)}
+        onClick={openDialog}
         className="clip-slab inline-flex min-h-11 items-center border border-white/20 bg-white/5 px-3 text-xs font-semibold text-white/75 transition hover:border-vital/60 hover:text-white"
       >
         編輯成績
@@ -140,14 +180,23 @@ export function HyroxResultEditDialog({
         </p>
       )}
 
-      {open && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="編輯 HYROX 成績"
-          className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/75 p-4 py-10"
-        >
-          <div className="w-full max-w-2xl border border-white/15 bg-ink-soft p-4 shadow-2xl md:p-6">
+      {open &&
+        mounted &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[80] flex items-start justify-center overflow-y-auto bg-black/75 p-4 py-10"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget && !saving) close();
+            }}
+          >
+            <div
+              ref={dialogRef}
+              role="dialog"
+              aria-modal="true"
+              aria-label="編輯 HYROX 成績"
+              tabIndex={-1}
+              className="w-full max-w-2xl border border-white/15 bg-ink-soft p-4 shadow-2xl md:p-6"
+            >
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 className="text-lg font-black tracking-tight">編輯成績</h2>
@@ -315,7 +364,8 @@ export function HyroxResultEditDialog({
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );

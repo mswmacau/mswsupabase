@@ -23,8 +23,9 @@
  * 全程沒有 <table>，不會產生橫向滾動。
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, Loader2, Phone, X } from "lucide-react";
+import { useOverlay } from "../members/useOverlay";
 import { patchJson, requestJson } from "@/lib/fetch-json";
 import {
   RACE_STATUS_META,
@@ -117,6 +118,11 @@ export function RaceRoster({ race, onClose, onReviewed }: RaceRosterProps) {
   const [message, setMessage] = useState<string | null>(null);
   /** 匯出選項是否展開（手機沒有 hover，所以一律「點一下才展開」） */
   const [exportOpen, setExportOpen] = useState(false);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useOverlay(true, panelRef, () => {
+    if (!reviewing) onClose();
+  });
 
   /**
    * 取數。沿用 EventManager 的「cancelled 旗標」模式：卸載或換頁後
@@ -206,9 +212,17 @@ export function RaceRoster({ race, onClose, onReviewed }: RaceRosterProps) {
       aria-modal="true"
       aria-labelledby="roster-title"
       className="fixed inset-0 z-[70] overflow-y-auto bg-ink/85 backdrop-blur-sm"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !reviewing) onClose();
+      }}
     >
       <div className="mx-auto my-6 w-full max-w-4xl px-4 md:my-10">
-        <div data-roster className="card-dark p-5 md:p-7">
+        <div
+          ref={panelRef}
+          tabIndex={-1}
+          data-roster
+          className="card-dark p-5 md:p-7"
+        >
           {/* 標題 */}
           <div className="mb-4 flex items-start justify-between gap-3">
             <div className="min-w-0">

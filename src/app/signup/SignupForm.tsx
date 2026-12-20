@@ -233,7 +233,7 @@ export function SignupForm({
         return;
       }
 
-      router.push(data.next ?? "/dashboard");
+      router.push(safeNext(data.next, "/dashboard"));
       router.refresh();
     } catch {
       setError("網路錯誤，請稍後再試。");

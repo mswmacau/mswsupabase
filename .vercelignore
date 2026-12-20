@@ -3,3 +3,7 @@ node_modules
 .env*
 screenshots
 *.log
+MuseWorkspace_shared_sql-chrome-live/
+MuseWorkspace_shared_sql-chrome-profile/
+_audit/
+.workbuddy/

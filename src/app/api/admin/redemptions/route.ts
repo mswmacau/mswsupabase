@@ -14,6 +14,7 @@ import {
   readJson,
 } from "@/lib/api";
 import { reviewRedemptionOne, statusLabel } from "@/lib/review/review-redemption";
+import { escapeIlike } from "@/lib/escape-like";
 
 /**
  * /api/admin/redemptions — 兌換紀錄（電子券）管理（管理員限定）
@@ -69,7 +70,7 @@ export async function GET(request: Request) {
 
     const url = new URL(request.url);
     const statusParam = text(url.searchParams.get("status")) || "all";
-    const q = text(url.searchParams.get("q"));
+    const q = escapeIlike(text(url.searchParams.get("q")));
     const limitRaw = Number(url.searchParams.get("limit") ?? "100");
     const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.trunc(limitRaw), 1), 200) : 100;
 
@@ -103,10 +104,9 @@ export async function GET(request: Request) {
 
     if (status) query = query.eq("status", status);
     if (q) {
-      const escaped = q.replace(/[(),]/g, " ");
       query = matchedUserIds.length
-        ? query.or(`pickup_code.ilike.%${escaped}%,user_id.in.(${matchedUserIds.join(",")})`)
-        : query.ilike("pickup_code", `%${escaped}%`);
+        ? query.or(`pickup_code.ilike.%${q}%,user_id.in.(${matchedUserIds.join(",")})`)
+        : query.ilike("pickup_code", `%${q}%`);
     }
 
     const { data, error, count } = await query;

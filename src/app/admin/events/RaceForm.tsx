@@ -29,8 +29,9 @@
  * 不需要滑很久找按鈕；所有按鈕 ≥44px。
  */
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useOverlay } from "../members/useOverlay";
 import {
   ChevronDown,
   ChevronUp,
@@ -149,6 +150,11 @@ export function RaceForm({ mode, race, onClose, onSaved }: RaceFormProps) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fields, setFields] = useState<Record<string, string>>({});
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useOverlay(true, panelRef, () => {
+    if (!pending) onClose();
+  });
 
   /** 組別（編輯模式才有）：本地狀態，操作成功即更新，同時 router.refresh() 讓列表數字跟上 */
   const [categories, setCategories] = useState<AdminRaceCategory[]>(
@@ -265,9 +271,17 @@ export function RaceForm({ mode, race, onClose, onSaved }: RaceFormProps) {
       aria-modal="true"
       aria-labelledby="race-form-title"
       className="fixed inset-0 z-[70] overflow-y-auto bg-ink/80 backdrop-blur-sm"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !pending) onClose();
+      }}
     >
       <div className="mx-auto my-6 w-full max-w-3xl px-4 md:my-10">
-        <div data-race-form className="card-dark p-5 md:p-7">
+        <div
+          ref={panelRef}
+          tabIndex={-1}
+          data-race-form
+          className="card-dark p-5 md:p-7"
+        >
           <div className="mb-5 flex items-start justify-between gap-3">
             <div className="min-w-0">
               <h3 id="race-form-title" className="text-lg font-bold">

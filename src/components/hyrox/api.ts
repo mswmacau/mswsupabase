@@ -64,12 +64,21 @@ async function send<T extends object>(
   }
 
   const obj = data as Record<string, unknown>;
-  if (obj.ok === false) {
+  if (!res.ok || obj.ok !== true) {
     return {
       ok: false,
-      code: typeof obj.code === "string" ? obj.code : "ERROR",
+      code:
+        typeof obj.code === "string"
+          ? obj.code
+          : !res.ok
+            ? "BAD_RESPONSE"
+            : "ERROR",
       error:
-        typeof obj.error === "string" ? obj.error : "提交失敗，請稍後再試。",
+        typeof obj.error === "string" && obj.error.trim().length > 0
+          ? obj.error
+          : !res.ok
+            ? `伺服器回應異常（HTTP ${res.status}），請稍後再試。`
+            : "提交失敗，請稍後再試。",
       fields:
         obj.fields && typeof obj.fields === "object"
           ? (obj.fields as Record<string, string>)

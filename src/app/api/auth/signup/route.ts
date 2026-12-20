@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { jsonBadJson, jsonInternal, jsonValidation, readJson } from "@/lib/api";
 import { parseRealNameFields } from "@/lib/profile-fields";
+import { safeNext } from "@/lib/safe-next";
 
 /**
  * 會員註冊（API Route 而非 Server Action）
@@ -96,18 +97,12 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: false, error: msg }, { status: 400 });
     }
 
-    // 站台若關閉電郵驗證，會直接拿到 session（P3-5：保留安全的 ?next= 回跳，但擋掉 /admin）
+    // 站台若關閉電郵驗證，會直接拿到 session（P3-5 / QA06-1：共用 safeNext 並擋掉 /admin）
     if (data.session) {
       const rawNext = typeof body.next === "string" ? body.next.trim() : "";
-      const target =
-        rawNext.startsWith("/") &&
-        !rawNext.startsWith("//") &&
-        !rawNext.startsWith("/\\") &&
-        !rawNext.startsWith("/api") &&
-        !rawNext.startsWith("/admin")
-          ? rawNext
-          : "/dashboard";
-      return NextResponse.json({ ok: true, next: target, needConfirm: false });
+      const candidate = safeNext(rawNext, "/dashboard");
+      const next = candidate.startsWith("/admin") ? "/dashboard" : candidate;
+      return NextResponse.json({ ok: true, next, needConfirm: false });
     }
 
     return NextResponse.json({

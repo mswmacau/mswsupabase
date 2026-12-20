@@ -21,7 +21,7 @@
  */
 
 import Link from "next/link";
-import { getAdminCounts } from "@/lib/queries";
+import { getAdminTodoCounts } from "@/lib/queries";
 import { createClient, requireAdmin } from "@/lib/supabase/server";
 import { AnalyticsDashboard } from "./AnalyticsDashboard";
 import type {
@@ -90,14 +90,30 @@ export default async function AdminAnalyticsPage({
 
   const { days: daysRaw } = await searchParams;
   const parsedDays = Number(daysRaw);
-  const pageStatsDays: number =
+  const hasValidDaysParam =
+    daysRaw !== undefined &&
+    daysRaw !== "" &&
     Number.isInteger(parsedDays) &&
-    (PAGE_STATS_DAY_OPTIONS as readonly number[]).includes(parsedDays)
-      ? parsedDays
-      : PAGE_STATS_DAYS;
+    (PAGE_STATS_DAY_OPTIONS as readonly number[]).includes(parsedDays);
+  const pageStatsDays: number = hasValidDaysParam
+    ? parsedDays
+    : PAGE_STATS_DAYS;
 
-  const counts = await getAdminCounts();
-  const pending = { runs: counts.pendingRuns, checkins: counts.pendingCheckins };
+  const todoCounts = await getAdminTodoCounts();
+  const todoValues = [
+    todoCounts.pendingRuns,
+    todoCounts.pendingCheckins,
+    todoCounts.pendingRedemptions,
+    todoCounts.pendingHyroxPayments,
+    todoCounts.pendingHyroxResults,
+  ];
+  const pendingTotal = todoValues.every((v) => v !== null)
+    ? (todoValues as number[]).reduce((sum, v) => sum + v, 0)
+    : null;
+  const pending =
+    todoCounts.pendingRuns !== null && todoCounts.pendingCheckins !== null
+      ? { runs: todoCounts.pendingRuns, checkins: todoCounts.pendingCheckins }
+      : null;
 
   let payload: AnalyticsPayload = {
     memberGrowth: null,
@@ -187,7 +203,7 @@ export default async function AdminAnalyticsPage({
           page,
           eventRegs,
           hyroxMonthly,
-        ].every((r) => r.error !== null),
+        ].every((r) => Boolean(r.error) || !isRpcRow(r.data)),
       };
     } catch {
       // 網絡層拋錯：保留全 null + allFailed，儀表板顯示可重試的錯誤牌
@@ -209,7 +225,11 @@ export default async function AdminAnalyticsPage({
           活動名單與 HYROX 明細 →
         </Link>
       </div>
-      <AnalyticsDashboard data={payload} />
+      <AnalyticsDashboard
+        data={payload}
+        pendingTotal={pendingTotal}
+        openPageStats={hasValidDaysParam}
+      />
     </div>
   );
 }

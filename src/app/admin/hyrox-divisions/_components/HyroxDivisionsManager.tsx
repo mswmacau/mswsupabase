@@ -71,8 +71,24 @@ export function HyroxDivisionsManager() {
   }, []);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/admin/hyrox/divisions", { cache: "no-store" });
+        const json = (await res.json()) as { ok: boolean; divisions?: Division[]; error?: string };
+        if (!res.ok || !json.ok) throw new Error(json.error ?? "載入失敗，請稍後再試。");
+        if (!cancelled) setRows(json.divisions ?? []);
+      } catch (e) {
+        if (!cancelled) {
+          setRows([]);
+          setError(e instanceof Error ? e.message : "載入失敗，請稍後再試。");
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   function openCreate() {
     setDraft(EMPTY);

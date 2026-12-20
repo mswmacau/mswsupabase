@@ -59,3 +59,7 @@ next-env.d.ts
 
 # WorkBuddy 工作階段記憶（本機工具產物）
 /.workbuddy/
+
+# 本機瀏覽器設定檔（不進版控）
+MuseWorkspace_shared_sql-chrome-live/
+MuseWorkspace_shared_sql-chrome-profile/

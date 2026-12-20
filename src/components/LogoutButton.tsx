@@ -16,32 +16,48 @@ export function LogoutButton({
   label?: string;
 }) {
   const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   async function logout() {
     if (pending) return;
     setPending(true);
+    setError(null);
     try {
-      await fetch("/api/auth/logout", { method: "POST" });
+      const res = await fetch("/api/auth/logout", { method: "POST" });
+      if (!res.ok) {
+        setError("登出失敗，請重試。");
+        setPending(false);
+        return;
+      }
     } catch {
-      // 即使請求失敗，下面仍強制整頁重整，讓前端狀態回到未登入
+      setError("網路異常，無法確認已登出，請重試。");
+      setPending(false);
+      return;
     }
     // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- 登出後必須整頁重載，讓所有 SSR 頁面重新以匿名狀態渲染（router.push 只做客戶端導覽，不足以重置）
     window.location.assign("/");
   }
 
   return (
-    <button
-      type="button"
-      onClick={logout}
-      disabled={pending}
-      className={`flex w-full items-center gap-2 text-sm text-red-300 transition hover:bg-red-500/10 disabled:opacity-60 ${className}`}
-    >
-      {pending ? (
-        <Loader2 size={15} className="animate-spin" />
-      ) : (
-        <LogOut size={15} />
+    <div className="w-full">
+      <button
+        type="button"
+        onClick={logout}
+        disabled={pending}
+        className={`flex w-full items-center gap-2 text-sm text-red-300 transition hover:bg-red-500/10 disabled:opacity-60 ${className}`}
+      >
+        {pending ? (
+          <Loader2 size={15} className="animate-spin" />
+        ) : (
+          <LogOut size={15} />
+        )}
+        {pending ? "登出中…" : label}
+      </button>
+      {error && (
+        <p role="alert" className="mt-1 px-2 text-xs text-red-300">
+          {error}
+        </p>
       )}
-      {pending ? "登出中…" : label}
-    </button>
+    </div>
   );
 }

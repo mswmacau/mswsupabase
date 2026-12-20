@@ -75,7 +75,7 @@ function DesktopNavItem({
   const hasChildren = children.length > 0;
   const active = isNavActive(link, pathname);
 
-  const itemClass = `group relative isolate inline-flex min-h-11 items-center px-4 text-sm font-semibold transition-colors duration-300 ${
+  const itemClass = `group relative isolate inline-flex min-h-11 items-center whitespace-nowrap px-4 text-sm font-semibold transition-colors duration-300 ${
     active ? "text-white" : "text-white/70 hover:text-white"
   }`;
 
@@ -179,7 +179,7 @@ function DesktopNavItem({
                   <Link
                     href={c.href}
                     aria-current={childActive ? "page" : undefined}
-                    className={`flex min-h-11 items-center px-4 text-sm transition-colors ${
+                    className={`flex min-h-11 items-center whitespace-nowrap px-4 text-sm transition-colors ${
                       childActive
                         ? "bg-white/[0.06] text-vital-bright"
                         : "text-white/85 hover:bg-white/10 hover:text-white"
@@ -248,6 +248,8 @@ export function Nav({
    * 改成 JS 層監聽：Escape 關閉、點擊容器外關閉，不再依賴 overlay 的層級。
    */
   const userMenuRef = useRef<HTMLDivElement>(null);
+  const userMenuTriggerRef = useRef<HTMLButtonElement>(null);
+  const userMenuId = `usermenu-${useId().replace(/[^a-zA-Z0-9-]/g, "")}`;
 
   // 2026-11-28 站主決定：導覽列不再放註冊 CTA（/signup）——
   // 註冊入口留在 hero 與 /login 頁的「立即註冊」，導覽列右側只留「會員登入」。
@@ -256,7 +258,10 @@ export function Nav({
   useEffect(() => {
     if (!menuOpen) return;
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") setMenuOpenPath(null);
+      if (e.key === "Escape") {
+        setMenuOpenPath(null);
+        userMenuTriggerRef.current?.focus();
+      }
     }
     function onPointerDown(e: MouseEvent | TouchEvent) {
       const el = userMenuRef.current;
@@ -346,17 +351,20 @@ export function Nav({
         </Link>
 
         {/* 去膠囊化：當前項用斜切 slab + 底部實線標示，不再是圓角填充 */}
-        <nav className="hidden items-center gap-1 md:flex">
+        <nav className="hidden items-center gap-1 lg:flex">
           {links.map((l) => (
             <DesktopNavItem key={l.href} link={l} pathname={pathname} />
           ))}
         </nav>
 
-        <div className="flex items-center gap-2 md:gap-3">
+        <div className="flex items-center gap-2 lg:gap-3">
           {isLoggedIn ? (
-            <div ref={userMenuRef} className="relative hidden md:block">
+            <div ref={userMenuRef} className="relative hidden lg:block">
               <button
+                ref={userMenuTriggerRef}
                 type="button"
+                aria-haspopup="menu"
+                aria-controls={userMenuId}
                 aria-expanded={menuOpen}
                 onClick={() => setMenuOpenPath((prev) => (prev === pathname ? null : pathname))}
                 className="clip-slab flex min-h-11 items-center gap-2 border border-white/15 bg-white/5 pl-2 pr-3 text-sm font-semibold transition hover:border-white/40"
@@ -377,57 +385,61 @@ export function Nav({
               </button>
 
               {menuOpen && (
-                <>
-                  <div
-                    className="fixed inset-0 z-40"
+                <div
+                  id={userMenuId}
+                  role="menu"
+                  style={CUT_MD}
+                  className="clip-notch-br absolute right-0 z-50 mt-2 w-52 border border-ink-line bg-ink-soft py-1.5 shadow-2xl backdrop-blur-xl"
+                >
+                  <Link
+                    href="/dashboard"
+                    role="menuitem"
                     onClick={() => setMenuOpenPath(null)}
-                  />
-                  <div
-                    style={CUT_MD}
-                    className="clip-notch-br absolute right-0 z-50 mt-2 w-52 border border-ink-line bg-ink-soft py-1.5 shadow-2xl backdrop-blur-xl"
+                    className="flex min-h-11 items-center gap-2 whitespace-nowrap px-4 text-sm text-white/85 hover:bg-white/10"
                   >
+                    <User size={15} /> 我的帳戶
+                  </Link>
+                  <Link
+                    href="/dashboard/coupons"
+                    role="menuitem"
+                    onClick={() => setMenuOpenPath(null)}
+                    className="flex min-h-11 items-center gap-2 whitespace-nowrap px-4 text-sm text-white/85 hover:bg-white/10"
+                  >
+                    <Ticket size={15} /> 我的優惠券
+                  </Link>
+                  {rewardsEnabled && (
                     <Link
-                      href="/dashboard"
-                      className="flex min-h-11 items-center gap-2 px-4 text-sm text-white/85 hover:bg-white/10"
+                      href="/dashboard/rewards"
+                      role="menuitem"
+                      onClick={() => setMenuOpenPath(null)}
+                      className="flex min-h-11 items-center gap-2 whitespace-nowrap px-4 text-sm text-white/85 hover:bg-white/10"
                     >
-                      <User size={15} /> 我的帳戶
+                      <Gift size={15} /> 禮品換領
                     </Link>
+                  )}
+                  {isAdmin && (
                     <Link
-                      href="/dashboard/coupons"
-                      className="flex min-h-11 items-center gap-2 px-4 text-sm text-white/85 hover:bg-white/10"
+                      href="/admin"
+                      role="menuitem"
+                      onClick={() => setMenuOpenPath(null)}
+                      className="flex min-h-11 items-center gap-2 whitespace-nowrap px-4 text-sm text-white/85 hover:bg-white/10"
                     >
-                      <Ticket size={15} /> 我的優惠券
+                      <Shield size={15} /> 後台管理
                     </Link>
-                    {rewardsEnabled && (
-                      <Link
-                        href="/dashboard/rewards"
-                        className="flex min-h-11 items-center gap-2 px-4 text-sm text-white/85 hover:bg-white/10"
-                      >
-                        <Gift size={15} /> 禮品換領
-                      </Link>
-                    )}
-                    {isAdmin && (
-                      <Link
-                        href="/admin"
-                        className="flex min-h-11 items-center gap-2 px-4 text-sm text-white/85 hover:bg-white/10"
-                      >
-                        <Shield size={15} /> 後台管理
-                      </Link>
-                    )}
-                    <LogoutButton className="px-4 py-2.5" />
-                  </div>
-                </>
+                  )}
+                  <LogoutButton className="px-4 py-2.5" />
+                </div>
               )}
             </div>
           ) : (
             /* 未登入：只有「會員登入」。原註冊 CTA（/signup）已於
                2026-11-28 由站主決定下架，這裡不留空洞、不留多餘間距
                （父容器 gap 只作用在實際存在的子項之間）。
-               `hidden md:inline-flex` 保留原樣：手機（<768）本來就由
-               MobileNav 的選單承接登入入口，不在 header 擠第二顆。 */
+               `hidden lg:inline-flex` 與 MobileNav 的 `lg:hidden` 同步：
+               <1024px 由 MobileNav 承接登入入口，不在 header 擠第二顆。 */
             <Link
               href="/login"
-              className="group relative isolate hidden min-h-11 items-center px-4 text-sm font-semibold text-white/80 transition-colors hover:text-white md:inline-flex"
+              className="group relative isolate hidden min-h-11 items-center whitespace-nowrap px-4 text-sm font-semibold text-white/80 transition-colors hover:text-white lg:inline-flex"
             >
               <span
                 aria-hidden

@@ -145,7 +145,7 @@ export function LeaderboardSearch({
           {/* 手機：chips 自己捲（保留搜尋框留在畫面上）；桌面：不捲，靠搜尋框的 ml-auto 靠右 */}
           <div
             ref={chipWrapRef}
-            className="flex min-w-0 flex-1 gap-2 overflow-x-auto md:flex-none md:overflow-visible"
+            className="flex min-w-0 flex-1 gap-2 overflow-x-auto lg:flex-none lg:overflow-visible"
           >
             {months.map((mm) => {
               const active = mm === activeMonth;

@@ -60,78 +60,78 @@ export default function ResetPasswordPage() {
   useEffect(() => {
     if (startedRef.current) return;
     startedRef.current = true;
-    void bootstrap();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
-  async function bootstrap() {
-    const supabase = getClient();
-    if (!supabase) {
-      setPhase("unconfigured");
-      return;
-    }
+    async function bootstrap() {
+      const supabase = getClient();
+      if (!supabase) {
+        setPhase("unconfigured");
+        return;
+      }
 
-    try {
-      const hash = readHash();
-      const query = new URLSearchParams(window.location.search);
+      try {
+        const hash = readHash();
+        const query = new URLSearchParams(window.location.search);
 
-      const oauthError = hash.get("error") ?? query.get("error");
-      const oauthErrorDesc = hash.get("error_description") ?? query.get("error_description");
-      if (oauthError) {
-        setError(
-          oauthErrorDesc?.trim() ||
-            "這個重設連結已失效或已被使用，請重新申請一次重設密碼。"
-        );
+        const oauthError = hash.get("error") ?? query.get("error");
+        const oauthErrorDesc = hash.get("error_description") ?? query.get("error_description");
+        if (oauthError) {
+          setError(
+            oauthErrorDesc?.trim() ||
+              "這個重設連結已失效或已被使用，請重新申請一次重設密碼。"
+          );
+          setPhase("error");
+          return;
+        }
+
+        const accessToken = hash.get("access_token");
+        const refreshToken = hash.get("refresh_token");
+        const code = query.get("code");
+
+        if (accessToken && refreshToken) {
+          const { error: sessionError } = await supabase.auth.setSession({
+            access_token: accessToken,
+            refresh_token: refreshToken,
+          });
+          if (sessionError) {
+            setError("這個重設連結已失效或已被使用，請重新申請一次重設密碼。");
+            setPhase("error");
+            return;
+          }
+          window.history.replaceState(null, "", CLEAN_PATH);
+          setPhase("ready");
+          return;
+        }
+
+        if (code) {
+          const { error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
+          if (exchangeError) {
+            setError("這個重設連結已失效或已被使用，請重新申請一次重設密碼。");
+            setPhase("error");
+            return;
+          }
+          window.history.replaceState(null, "", CLEAN_PATH);
+          setPhase("ready");
+          return;
+        }
+
+        // 沒有 fragment／code：可能已經交換過會話（例如重新整理本頁）
+        const { data, error: userError } = await supabase.auth.getUser();
+        if (!userError && data.user) {
+          window.history.replaceState(null, "", CLEAN_PATH);
+          setPhase("ready");
+          return;
+        }
+
+        setError("此重設連結缺少必要參數，可能已過期或已被使用。");
         setPhase("error");
-        return;
+      } catch {
+        setError("無法驗證重設連結，請稍後再試。");
+        setPhase("error");
       }
-
-      const accessToken = hash.get("access_token");
-      const refreshToken = hash.get("refresh_token");
-      const code = query.get("code");
-
-      if (accessToken && refreshToken) {
-        const { error: sessionError } = await supabase.auth.setSession({
-          access_token: accessToken,
-          refresh_token: refreshToken,
-        });
-        if (sessionError) {
-          setError("這個重設連結已失效或已被使用，請重新申請一次重設密碼。");
-          setPhase("error");
-          return;
-        }
-        window.history.replaceState(null, "", CLEAN_PATH);
-        setPhase("ready");
-        return;
-      }
-
-      if (code) {
-        const { error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
-        if (exchangeError) {
-          setError("這個重設連結已失效或已被使用，請重新申請一次重設密碼。");
-          setPhase("error");
-          return;
-        }
-        window.history.replaceState(null, "", CLEAN_PATH);
-        setPhase("ready");
-        return;
-      }
-
-      // 沒有 fragment／code：可能已經交換過會話（例如重新整理本頁）
-      const { data } = await supabase.auth.getSession();
-      if (data.session) {
-        window.history.replaceState(null, "", CLEAN_PATH);
-        setPhase("ready");
-        return;
-      }
-
-      setError("此重設連結缺少必要參數，可能已過期或已被使用。");
-      setPhase("error");
-    } catch {
-      setError("無法驗證重設連結，請稍後再試。");
-      setPhase("error");
     }
-  }
+
+    void bootstrap();
+  }, []);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();

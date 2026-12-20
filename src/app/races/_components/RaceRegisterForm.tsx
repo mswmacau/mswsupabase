@@ -295,8 +295,15 @@ export function RaceRegisterForm({
   const [proofError, setProofError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const abortRef = useRef<AbortController | null>(null);
-  useEffect(() => () => abortRef.current?.abort(), []);
+  const submitAbortRef = useRef<AbortController | null>(null);
+  const proofAbortRef = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      submitAbortRef.current?.abort();
+      proofAbortRef.current?.abort();
+    },
+    []
+  );
 
   /* 導覽列會在下滑時收起；步驟指示器跟著貼齊，避免留一條空隙 */
   const navHidden = useSmartNav();
@@ -415,8 +422,9 @@ export function RaceRegisterForm({
     async (file: File): Promise<boolean> => {
       setProofBusy(true);
       setProofError(null);
+      proofAbortRef.current?.abort();
       const ac = new AbortController();
-      abortRef.current = ac;
+      proofAbortRef.current = ac;
       try {
         const fd = new FormData();
         fd.append("file", file);
@@ -504,6 +512,7 @@ export function RaceRegisterForm({
   );
 
   const onSubmit = useCallback(async () => {
+    if (submitting || proofBusy) return;
     setFormError(null);
     const errs = {
       ...validateStep1(),
@@ -517,8 +526,9 @@ export function RaceRegisterForm({
 
     setFieldErrors({});
     setSubmitting(true);
+    submitAbortRef.current?.abort();
     const ac = new AbortController();
-    abortRef.current = ac;
+    submitAbortRef.current = ac;
     try {
       const res = await fetch(`/api/races/${eventId}/registrations`, {
         method: mode === "edit" ? "PATCH" : "POST",
@@ -559,6 +569,8 @@ export function RaceRegisterForm({
       setSubmitting(false);
     }
   }, [
+    submitting,
+    proofBusy,
     eventId,
     mode,
     proofFile,

@@ -14,6 +14,7 @@
 
 import { authorizeModule } from "@/lib/admin-guard";
 import { jsonInternal, jsonOk } from "@/lib/api";
+import { escapeIlike } from "@/lib/escape-like";
 
 export const dynamic = "force-dynamic";
 
@@ -33,11 +34,7 @@ export async function GET(request: Request) {
      * 輕則查詢失敗、重則條件被改寫。這裡只保留文字、數字、空白與 - _，
      * 其餘一律換成空白；換完為空就直接回空清單。
      */
-    const safe = raw
-      .slice(0, 40)
-      .replace(/[^\p{L}\p{N}\s\-_]/gu, " ")
-      .replace(/\s+/g, " ")
-      .trim();
+    const safe = escapeIlike(raw, 40);
 
     if (safe.length === 0) return jsonOk({ members: [] });
 

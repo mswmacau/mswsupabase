@@ -764,6 +764,7 @@ export default async function EventsPage({
                 todayISO={todayISO}
                 // 該月沒有班表時，標題後綴依內容組成（賽事／活動）才不會說謊
                 headingSuffix={schedule ? "班表" : contentWord}
+                headingLevel="h2"
               />
             </div>
           ) : (
@@ -773,9 +774,9 @@ export default async function EventsPage({
                   <CalendarDays size={18} />
                 </span>
                 <div className="min-w-0">
-                  <h3 className="text-lg font-black tracking-tight text-white">
+                  <h2 className="text-lg font-black tracking-tight text-white">
                     本月班表尚未公布
-                  </h3>
+                  </h2>
                   <p className="mt-2 max-w-xl text-sm leading-relaxed text-white/65">
                     班表由館方逐月建立、逐月上架，公布後會直接出現在這個日曆。
                     想先了解訓練內容與節奏，可以先看定期訓練頁。

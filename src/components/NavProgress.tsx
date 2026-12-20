@@ -81,7 +81,7 @@ export function NavProgress() {
       // 同一頁（路徑+query 都相同）不視為導航
       if (
         url.pathname === pathname &&
-        url.search === searchParams.toString()
+        url.searchParams.toString() === searchParams.toString()
       )
         return;
 
@@ -97,6 +97,9 @@ export function NavProgress() {
     if (startedRef.current) complete();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathname, searchParams]);
+
+  // 元件卸載時清掉未完成的計時器
+  useEffect(() => () => clearTimers(), []);
 
   if (!active) return null;
 

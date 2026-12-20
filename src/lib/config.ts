@@ -64,7 +64,7 @@ export const RULES = {
   MAX_UPLOAD_SOURCE_MB: 12,
   /** canvas 壓縮後的目標上限（1.2MB），壓縮流程的重試基準 */
   MAX_UPLOAD_BYTES: 1_200_000,
-  ALLOWED_IMAGE_TYPES: ["image/png", "image/jpeg", "image/webp", "image/heic"],
+  ALLOWED_IMAGE_TYPES: ["image/png", "image/jpeg", "image/webp"],
 } as const;
 
 /** 訓練項目（首頁「各類訓練」區塊，對應 run2gather 的活動分類網格） */

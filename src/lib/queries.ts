@@ -1841,7 +1841,8 @@ export async function getUserCoupons(userId: string): Promise<Coupon[]> {
     .from("coupons")
     .select("*")
     .eq("user_id", userId)
-    .order("created_at", { ascending: false });
+    .order("created_at", { ascending: false })
+    .limit(500);
 
   return (data as Coupon[]) ?? [];
 }
@@ -1897,7 +1898,8 @@ export async function getMyEventRegistrations(userId: string): Promise<string[]>
     .select("event_id")
     .eq("user_id", userId)
     // cancel_requested 仍算已報名（管理員未批准前不應從「已報名」消失）
-    .in("status", ["registered", "cancel_requested"]);
+    .in("status", ["registered", "cancel_requested"])
+    .limit(500);
 
   logQueryError("getMyEventRegistrations", error);
   return ((data as { event_id: string }[]) ?? []).map((r) => r.event_id);

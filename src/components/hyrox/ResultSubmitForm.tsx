@@ -493,6 +493,13 @@ export function ResultSubmitForm({
     };
   }, [splitPreview]);
 
+  // 清理 OCR 提示脈衝計時器（QA21-3：避免卸載後觸發 setState）
+  useEffect(() => {
+    return () => {
+      if (ocrNoteTimer.current !== null) window.clearTimeout(ocrNoteTimer.current);
+    };
+  }, []);
+
   // 超過 3 秒改給文字說明（同 RunUploadForm）
   useEffect(() => {
     if (!pending) return;
@@ -721,12 +728,26 @@ export function ResultSubmitForm({
        * 後端「因 DB 沒有欄位而剝掉」時回 dropped（有值才出現這個 key）。
        * 跑步兩欄被剝掉就在 05 區塊下方提示；文案是常數（待批准）。
        */
-      setDroppedRuns(
+      const hasDroppedRuns =
         Array.isArray(res.dropped) &&
-          res.dropped.some((d) => d === "run_splits" || d === "avg_run_seconds")
-      );
+        res.dropped.some((d) => d === "run_splits" || d === "avg_run_seconds");
+      const hasDroppedMetrics =
+        Array.isArray(res.dropped) && res.dropped.includes("extra_metrics");
+      setDroppedRuns(hasDroppedRuns);
       // 完賽數據被剝掉（migration-20261202-extra-metrics.sql 未貼）→ 同一套提示機制
-      setDroppedMetrics(Array.isArray(res.dropped) && res.dropped.includes("extra_metrics"));
+      setDroppedMetrics(hasDroppedMetrics);
+
+      /*
+       * QA12-3：有欄位被剝掉時暫留原頁顯示警告橫幅與「查看完賽成績榜」按鈕，
+       * 不立即 resetForm() 清空警告狀態並強制跳轉。
+       */
+      if (hasDroppedRuns || hasDroppedMetrics) {
+        setSuccess(res.message || "已提交，等待後台確認。");
+        if (typeof window !== "undefined") {
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }
+        return;
+      }
 
       /*
        * 2026-12-02：提交表單已搬到 /hyrox/submit，成功後導回排行榜並帶 ?ok=1，
@@ -1620,6 +1641,24 @@ export function ResultSubmitForm({
             <CheckCircle2 size={14} /> 已送出
           </div>
           <p className="mt-2 text-sm leading-relaxed text-emerald-200">{success}</p>
+          {(droppedRuns || droppedMetrics) && (
+            <div className="mt-3 space-y-2 border-t border-amber-500/35 pt-3">
+              <div className="space-y-1 text-xs leading-relaxed text-amber-200">
+                {droppedRuns && <p>{DROPPED_RUNS_HINT}</p>}
+                {droppedMetrics && <p>{DROPPED_METRICS_HINT}</p>}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  router.push("/hyrox/results?ok=1");
+                  router.refresh();
+                }}
+                className="btn-base btn-vital btn-slab min-h-11 text-sm"
+              >
+                查看完賽成績榜
+              </button>
+            </div>
+          )}
           <div className="mt-3 flex items-baseline justify-between gap-3 border-t border-emerald-500/25 pt-2 text-xs text-emerald-200/80">
             <span>目前狀態</span>
             <span className="stat-figure text-xs">待後台確認</span>
@@ -2245,7 +2284,7 @@ export function ResultSubmitForm({
             id="result-screenshot"
             name="result-screenshot"
             type="file"
-            accept={RULES.ALLOWED_IMAGE_TYPES.filter((t) => t !== "image/heic").join(",")}
+            accept={RULES.ALLOWED_IMAGE_TYPES.join(",")}
             required
             className="hidden"
             onChange={(e) => {
@@ -2361,7 +2400,7 @@ export function ResultSubmitForm({
             id="result-split-screenshot"
             name="result-split-screenshot"
             type="file"
-            accept={RULES.ALLOWED_IMAGE_TYPES.filter((t) => t !== "image/heic").join(",")}
+            accept={RULES.ALLOWED_IMAGE_TYPES.join(",")}
             className="hidden"
             onChange={(e) => {
               const f = e.target.files?.[0];

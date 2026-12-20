@@ -27,6 +27,7 @@ import { revalidatePath } from "next/cache";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { authorizeModule } from "@/lib/admin-guard";
 import { writeAuditLog } from "@/lib/audit";
+import { csvResponse, sanitizeFilePart } from "@/lib/csv-export";
 import { todayISO } from "@/lib/utils";
 import {
   isUuid,
@@ -41,7 +42,6 @@ import {
 } from "@/lib/api";
 import {
   buildRosterCsv,
-  csvDisposition,
   hhmm,
   loadDayRoster,
   loadMonthRoster,
@@ -52,18 +52,6 @@ import {
 } from "@/lib/training-roster";
 
 export const dynamic = "force-dynamic";
-
-/** 統一的 CSV 回應（含 BOM；Excel 中文不亂碼） */
-function csvResponse(body: string, filename: string) {
-  return new Response("\uFEFF" + body, {
-    status: 200,
-    headers: {
-      "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": csvDisposition(filename),
-      "Cache-Control": "no-store",
-    },
-  });
-}
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -95,10 +83,13 @@ export async function GET(request: Request) {
           title: detail.session.title,
           class_name: detail.session.class_name,
         });
-        const file = `MSW-班表報名-${detail.session.session_date}-${hhmm(
-          detail.session.start_time
-        ).replace(":", "") || "0000"}-${name}.csv`;
-        return csvResponse(buildRosterCsv([detail]), file);
+        const hhmmPart =
+          hhmm(detail.session.start_time).replace(":", "") || "0000";
+        return csvResponse({
+          csv: buildRosterCsv([detail]),
+          filenameZh: `MSW-班表報名-${detail.session.session_date}-${hhmmPart}-${sanitizeFilePart(name, "場次")}.csv`,
+          filenameAscii: `training-roster-${detail.session.session_date}-${hhmmPart}.csv`,
+        });
       }
 
       return jsonOk({
@@ -116,10 +107,11 @@ export async function GET(request: Request) {
       const details = await loadDayRoster(supabase, date);
 
       if (wantCsv) {
-        return csvResponse(
-          buildRosterCsv(details),
-          `MSW-班表報名-${date}.csv`
-        );
+        return csvResponse({
+          csv: buildRosterCsv(details),
+          filenameZh: `MSW-班表報名-${date}.csv`,
+          filenameAscii: `training-roster-${date}.csv`,
+        });
       }
 
       return jsonOk({ date, sessions: details });
@@ -145,10 +137,12 @@ export async function GET(request: Request) {
 
     if (wantCsv) {
       const details = await loadMonthRosterDetails(supabase, year, month);
-      return csvResponse(
-        buildRosterCsv(details),
-        `MSW-班表報名-${year}-${String(month).padStart(2, "0")}.csv`
-      );
+      const ym = `${year}-${String(month).padStart(2, "0")}`;
+      return csvResponse({
+        csv: buildRosterCsv(details),
+        filenameZh: `MSW-班表報名-${ym}.csv`,
+        filenameAscii: `training-roster-${ym}.csv`,
+      });
     }
 
     const sessions = await loadMonthRoster(supabase, year, month);

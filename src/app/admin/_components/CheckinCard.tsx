@@ -33,6 +33,8 @@ export function CheckinCard({
   badge?: ReactNode;
 }) {
   const name = c.profile?.display_name ?? "（未具名會員）";
+  const dayMatch = /^\d{4}-\d{2}-(\d{2})/.exec(c.session?.session_date ?? "");
+  const day = dayMatch ? Number(dayMatch[1]) : null;
   return (
     <div className="card-dark flex flex-wrap items-center gap-4 p-5">
       {selectable && (
@@ -49,7 +51,7 @@ export function CheckinCard({
         </label>
       )}
       <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-cobalt/20 text-sm font-bold">
-        {new Date(c.session?.session_date ?? "").getDate() || "—"}
+        {day ?? "—"}
       </div>
 
       <div className="min-w-[180px] flex-1">

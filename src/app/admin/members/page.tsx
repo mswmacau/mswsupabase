@@ -5,6 +5,7 @@ import { canView, isReadOnly } from "@/components/adminModules";
 import { AdminDeniedCard } from "@/app/admin/_components/AdminDeniedCard";
 import { MODULE_LABELS } from "@/components/adminModules";
 import { ReadOnlyNotice } from "@/app/admin/_components/ReadOnlyNotice";
+import { getCurrentProfile } from "@/lib/supabase/server";
 
 export const metadata = { title: "會員管理" };
 export const dynamic = "force-dynamic";
@@ -40,6 +41,12 @@ export default async function AdminMembersPage({
     return <AdminDeniedCard moduleLabel={MODULE_LABELS.members} />;
   }
   const readOnly = isReadOnly(access, "members");
+  const profile = await getCurrentProfile();
+  const rawAdminLevel = (profile as { admin_level?: unknown } | null)?.admin_level;
+  const isSuperAdmin =
+    profile?.role === "admin" &&
+    (rawAdminLevel === 1 || (rawAdminLevel === undefined && access.audit === "full"));
+  const currentUserId = profile?.id ?? "";
 
   const params = await searchParams;
   const memberId = (params.member ?? "").trim();
@@ -62,6 +69,8 @@ export default async function AdminMembersPage({
         initialMemberId={memberId || null}
         initialAction={action}
         readOnly={readOnly}
+        isSuperAdmin={isSuperAdmin}
+        currentUserId={currentUserId}
         /*
          * ISSUE-45：原本 client 先假設 hasServiceRole=true，等 GET 回來才可能變 false，
          * 於是「新增會員」按鈕會先亮起再變灰（閃一下）。

@@ -86,6 +86,7 @@ export function RunReviewActions({
         value={note}
         onChange={(e) => setNote(e.target.value)}
         placeholder="備註（選填，駁回時建議填原因）"
+        aria-label="審核備註（選填，駁回時建議填原因）"
         className="field min-w-[200px] flex-1 !py-2 text-sm"
       />
       <button
@@ -222,6 +223,7 @@ export function CheckinReviewActions({ checkinId }: { checkinId: string }) {
         value={note}
         onChange={(e) => setNote(e.target.value)}
         placeholder="備註（選填）"
+        aria-label="審核備註（選填）"
         className="field min-w-[180px] flex-1 !py-2 text-sm"
       />
       <button

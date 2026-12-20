@@ -133,7 +133,15 @@ export function PhotoGallery({ photos }: { photos: GalleryPhoto[] }) {
         }}
       >
         {current && (
-          <div className="flex min-h-dvh flex-col">
+          <div
+            className="flex min-h-dvh flex-col"
+            onClick={(event) => {
+              const target = event.target;
+              if (target instanceof Element && !target.closest("img, button, a, p")) {
+                setIndex(null);
+              }
+            }}
+          >
             <div className="flex items-center justify-between gap-3 px-4 py-3">
               <p className="stat-figure min-w-0 truncate text-xs text-white/60">
                 {(index ?? 0) + 1} / {photos.length}

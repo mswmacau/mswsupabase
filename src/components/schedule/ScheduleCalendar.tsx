@@ -59,6 +59,7 @@ export function ScheduleCalendar({
   todayISO,
   compact = false,
   headingSuffix = "班表",
+  headingLevel = "h3",
   monthNav,
 }: {
   year: number;
@@ -84,6 +85,11 @@ export function ScheduleCalendar({
    */
   headingSuffix?: string;
   /**
+   * 月曆標題層級，預設 `"h3"`（首頁區塊已有 h2，維持既有層級）；
+   * `/events` 月曆前無 h2，傳 `"h2"` 避免跳級。
+   */
+  headingLevel?: "h2" | "h3";
+  /**
    * 標題右側的月份切換（上一月／下一月）。
    *
    * 由呼叫端（Server Component）組好 `<Link>`／`disabled <button>` 再傳進來，
@@ -95,6 +101,7 @@ export function ScheduleCalendar({
 }) {
   /** 第二層：哪一場被打開（有值時開單場詳情面板） */
   const [selected, setSelected] = useState<ScheduleSessionView | null>(null);
+  const HeadingTag = headingLevel;
 
   const hasAnySession = days.some((day) => day.inMonth && day.sessions.length > 0);
 
@@ -129,10 +136,10 @@ export function ScheduleCalendar({
         {/* 標題 + 月份切換（首頁才有 monthNav）：切換鈕貼在標題右側，
             不佔用右邊那組說明文字的空間。 */}
         <div className="flex min-w-0 items-center gap-2">
-          <h3 className="text-lg font-black tracking-tight text-white md:text-xl">
+          <HeadingTag className="text-lg font-black tracking-tight text-white md:text-xl">
             {formatMonthTitle(year, month)}
             {headingSuffix}
-          </h3>
+          </HeadingTag>
           {monthNav}
         </div>
 

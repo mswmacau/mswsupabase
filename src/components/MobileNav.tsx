@@ -1,7 +1,7 @@
 "use client";
 
 import type { CSSProperties } from "react";
-import { useEffect, useId, useSyncExternalStore, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useSyncExternalStore, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import type { NavLink } from "@/lib/content";
+import { usePanelOverlay } from "@/hooks/use-panel-overlay";
 import { LogoutButton } from "./LogoutButton";
 
 interface Props {
@@ -48,6 +49,25 @@ export function MobileNav({
   const [openPath, setOpenPath] = useState<string | null>(null);
   const pathname = usePathname();
   const open = openPath !== null && openPath === pathname;
+
+  const drawerRef = useRef<HTMLDivElement>(null);
+  const restoreFocusRef = useRef(true);
+  const pathnameRef = useRef(pathname);
+  const openPathRef = useRef(openPath);
+
+  useEffect(() => {
+    pathnameRef.current = pathname;
+    openPathRef.current = openPath;
+  }, [pathname, openPath]);
+
+  const closeMenu = useCallback(() => {
+    setOpenPath(null);
+  }, []);
+
+  const closeForNavigation = useCallback(() => {
+    restoreFocusRef.current = false;
+    setOpenPath(null);
+  }, []);
 
   // 子選單 accordion：同一時間只展開一組（父項 href 作為 key）
   const [openGroup, setOpenGroup] = useState<string | null>(null);
@@ -86,11 +106,22 @@ export function MobileNav({
     () => false // SSR / 首次 hydration：false
   );
 
+  usePanelOverlay(open && mounted, drawerRef, closeMenu, {
+    shouldRestoreFocus: () =>
+      restoreFocusRef.current && pathnameRef.current === openPathRef.current,
+  });
+
   useEffect(() => {
-    document.body.style.overflow = open ? "hidden" : "";
-    return () => {
-      document.body.style.overflow = "";
+    if (!open) return;
+    const mql = window.matchMedia("(min-width: 1024px)");
+    const onChange = (e: MediaQueryListEvent) => {
+      if (e.matches) {
+        restoreFocusRef.current = false;
+        setOpenPath(null);
+      }
     };
+    mql.addEventListener("change", onChange);
+    return () => mql.removeEventListener("change", onChange);
   }, [open]);
 
   return (
@@ -99,15 +130,25 @@ export function MobileNav({
         type="button"
         aria-label="開啟選單"
         aria-expanded={open}
-        onClick={() => setOpenPath(pathname)}
-        className="clip-slab pub-focus-ring inline-flex min-h-11 min-w-11 items-center justify-center bg-white/5 text-white/80 transition hover:bg-white/10 md:hidden"
+        onClick={() => {
+          restoreFocusRef.current = true;
+          setOpenPath(pathname);
+        }}
+        className="clip-slab pub-focus-ring inline-flex min-h-11 min-w-11 items-center justify-center bg-white/5 text-white/80 transition hover:bg-white/10 lg:hidden"
       >
         <Menu size={22} />
       </button>
 
       {open && mounted ? (
         createPortal(
-          <div className="fixed inset-0 z-[60] overflow-y-auto bg-ink/95 backdrop-blur-xl md:hidden">
+          <div
+            ref={drawerRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="導覽選單"
+            tabIndex={-1}
+            className="fixed inset-0 z-[60] overflow-y-auto bg-ink/95 backdrop-blur-xl lg:hidden"
+          >
           {/* 手工質感：細網格 + 噪點 */}
           <div className="grid-lines absolute inset-0" />
           <div className="noise-overlay" />
@@ -119,8 +160,9 @@ export function MobileNav({
             </span>
             <button
               type="button"
+              data-autofocus
               aria-label="關閉選單"
-              onClick={() => setOpenPath(null)}
+              onClick={closeMenu}
               className="clip-slab pub-focus-ring inline-flex min-h-11 min-w-11 items-center justify-center bg-white/5 text-white/80 transition hover:bg-white/10"
             >
               <X size={22} />
@@ -169,7 +211,7 @@ export function MobileNav({
                     key={l.href}
                     href={l.href}
                     aria-current={active ? "page" : undefined}
-                    onClick={() => setOpenPath(null)}
+                    onClick={closeForNavigation}
                     className={`relative flex min-h-14 items-baseline gap-4 border-b border-white/10 text-xl font-semibold transition-colors ${
                       active ? "text-vital-bright" : "text-white/90"
                     }`}
@@ -208,7 +250,7 @@ export function MobileNav({
                     <Link
                       href={l.href}
                       aria-current={active ? "page" : undefined}
-                      onClick={() => setOpenPath(null)}
+                      onClick={closeForNavigation}
                       className={`relative flex min-h-14 min-w-0 flex-1 items-center gap-4 text-xl font-semibold transition-colors ${
                         active ? "text-vital-bright" : "text-white/90"
                       }`}
@@ -260,7 +302,7 @@ export function MobileNav({
                               <Link
                                 href={c.href}
                                 aria-current={childActive ? "page" : undefined}
-                                onClick={() => setOpenPath(null)}
+                                onClick={closeForNavigation}
                                 tabIndex={expanded ? undefined : -1}
                                 className={`flex min-h-11 items-center pr-2 text-base transition-colors ${
                                   childActive
@@ -283,19 +325,19 @@ export function MobileNav({
             <div className="mt-6 flex flex-col gap-3 pb-10">
               {isLoggedIn ? (
                 <>
-                  <Link href="/dashboard" onClick={() => setOpenPath(null)} className="btn-base btn-cobalt btn-slab min-h-11">
+                  <Link href="/dashboard" onClick={closeForNavigation} className="btn-base btn-cobalt btn-slab min-h-11">
                     <User size={17} /> 我的帳戶
                   </Link>
-                  <Link href="/dashboard/coupons" onClick={() => setOpenPath(null)} className="btn-base btn-ghost btn-slab min-h-11">
+                  <Link href="/dashboard/coupons" onClick={closeForNavigation} className="btn-base btn-ghost btn-slab min-h-11">
                     <Ticket size={17} /> 我的優惠券
                   </Link>
                   {rewardsEnabled && (
-                    <Link href="/dashboard/rewards" onClick={() => setOpenPath(null)} className="btn-base btn-ghost btn-slab min-h-11">
+                    <Link href="/dashboard/rewards" onClick={closeForNavigation} className="btn-base btn-ghost btn-slab min-h-11">
                       <Gift size={17} /> 禮品換領
                     </Link>
                   )}
                   {isAdmin && (
-                    <Link href="/admin" onClick={() => setOpenPath(null)} className="btn-base btn-ghost btn-slab min-h-11">
+                    <Link href="/admin" onClick={closeForNavigation} className="btn-base btn-ghost btn-slab min-h-11">
                       <Shield size={17} /> 後台管理
                     </Link>
                   )}
@@ -304,7 +346,7 @@ export function MobileNav({
               ) : (
                 /* 未登入：只有「會員登入」。原註冊 CTA（/signup）已於
                    2026-11-28 由站主決定從導覽下架，不在這裡重複出現。 */
-                <Link href="/login" onClick={() => setOpenPath(null)} className="btn-base btn-ghost btn-slab min-h-11">
+                <Link href="/login" onClick={closeForNavigation} className="btn-base btn-ghost btn-slab min-h-11">
                   會員登入
                 </Link>
               )}

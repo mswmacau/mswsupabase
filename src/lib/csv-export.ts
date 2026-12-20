@@ -24,16 +24,27 @@
  * 儲存格層
  * ============================================================= */
 
+/** 偵測可能觸發試算表公式執行的前導字元（含前導空白後接公式字元） */
+const FORMULA_PREFIX = /^[ \t]*[=+\-@\t\r]/;
+/** 純數字或合法負數（例：0、42、-10、-3.14），原樣輸出避免負數被誤加單引號 */
+const NUMERIC_LITERAL = /^-?\d+(\.\d+)?$/;
+
 /**
- * CSV 儲存格跳脫：含逗號／雙引號／換行就用雙引號包起來，內部 " 變成 ""。
- * 這是 RFC 4180，Excel／LibreOffice／Numbers／Google Sheets 都吃。
+ * CSV 儲存格跳脫：
+ * 1. null / undefined → 空字串
+ * 2. 純數字或合法負數 → 原樣輸出
+ * 3. 其餘含前導公式觸發字元（含前導空白＋公式字元）→ 前置單引號 `'` 中和
+ * 4. 含逗號／雙引號／換行 → RFC 4180 雙引號包覆，內部 " 變成 ""
  */
 export function csvCell(raw: unknown): string {
   if (raw === null || raw === undefined) return "";
+  if (typeof raw === "number") return String(raw);
   const s = String(raw);
   if (s === "") return "";
-  if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-  return s;
+  const safe =
+    !NUMERIC_LITERAL.test(s) && FORMULA_PREFIX.test(s) ? `'${s}` : s;
+  if (/[",\r\n]/.test(safe)) return `"${safe.replace(/"/g, '""')}"`;
+  return safe;
 }
 
 /**
@@ -46,26 +57,32 @@ export function csvCell(raw: unknown): string {
  * 與檔案裡的字面值完全一致（實測 Excel 16：儲存格顯示 0123456789，
  * 編輯列顯示 ="0123456789"）。
  *
- * 代價：用 grep／程式解析時會看到 ="…" 這串字面值（見交付說明的限制）。
+ * 若字串含逗號／雙引號／換行，無法安全包進 `="…"`，一律退回 `csvCell()`
+ * 以確保同時套用公式中和與 RFC 4180 跳脫，不可繞過。
  */
 export function textCell(value: string | null | undefined): string {
   const s = (value ?? "").trim();
   if (s === "") return "";
-  if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  if (/[",\r\n]/.test(s)) return csvCell(s);
   return `="${s}"`;
 }
 
 /** 純數字電話（Excel 會把前導 0 吃掉，必須標成文字） */
 const PURE_DIGITS = /^\d{4,}$/;
+/** 安全電話格式：僅含 0-9、空白、-、(、) 及開頭單一 +，且至少含一個數字 */
+const SAFE_PHONE = /^\+?(?=.*\d)[\d\s\-()]+$/;
 
 /**
- * 電話欄。純數字（有前導 0 的風險）強制成文字；含 +／空格／- 的號碼
- * （例如 +853 6666 7777）Excel 本來就只會當文字，照一般規則跳脫即可。
+ * 電話欄。
+ * - 純數字或合法電話格式（如 `+853 6666 7777`、`+86-138...`）使用 `="…"` 文字格式保護，
+ *   不會被 Excel 執行公式，也不會多出字面 `'` 破壞對帳。
+ * - 若含非電話字元（疑似公式注入），退回 `csvCell()` 套用公式中和與跳脫。
  */
 export function phoneCell(phone: string | null | undefined): string {
   const p = (phone ?? "").trim();
   if (p === "") return "";
   if (PURE_DIGITS.test(p)) return textCell(p);
+  if (SAFE_PHONE.test(p)) return `="${p}"`;
   return csvCell(p);
 }
 

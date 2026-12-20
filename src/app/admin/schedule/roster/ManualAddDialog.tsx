@@ -75,10 +75,7 @@ export function ManualAddDialog({
   useEffect(() => {
     if (picked) return;
     const term = q.trim();
-    if (term.length === 0) {
-      setList([]);
-      return;
-    }
+    if (term.length === 0) return;
 
     const controller = new AbortController();
     const timer = setTimeout(async () => {
@@ -202,6 +199,7 @@ export function ManualAddDialog({
               onClick={() => {
                 setPicked(null);
                 setQ("");
+                setList([]);
               }}
               disabled={busy}
               className="shrink-0 text-white/50 transition hover:text-white"
@@ -225,7 +223,11 @@ export function ManualAddDialog({
                 id="msw-member-search"
                 type="search"
                 value={q}
-                onChange={(e) => setQ(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setQ(val);
+                  if (val.trim().length === 0) setList([]);
+                }}
                 maxLength={40}
                 autoComplete="off"
                 placeholder="例：陳大文 或 6612"

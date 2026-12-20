@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, Loader2, ShieldCheck } from "lucide-react";
+import { usePanelOverlay } from "@/components/schedule/use-panel-overlay";
 
 /** UUID v4：優先用原生 randomUUID（HTTPS／localhost），否則用 getRandomValues 手組 */
 function uuidV4(): string {
@@ -57,33 +58,28 @@ export function RedeemPanel({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const keyRef = useRef<string>("");
-  const cancelRef = useRef<HTMLButtonElement | null>(null);
+  const pendingRef = useRef(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   function openDialog() {
     keyRef.current = uuidV4();
     setError(null);
+    pendingRef.current = false;
     setPending(false);
     setOpen(true);
   }
 
-  // Esc 關閉 + 鎖背景捲動；只在開啟時掛載監聽
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !pending) setOpen(false);
-    };
-    document.addEventListener("keydown", onKey);
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    cancelRef.current?.focus();
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = prev;
-    };
-  }, [open, pending]);
+  function closeDialog() {
+    if (pendingRef.current) return;
+    setOpen(false);
+  }
+
+  // 使用共用 overlay hook：pending 改透過 pendingRef 判斷，不觸發 effect 重跑
+  usePanelOverlay(open, dialogRef, closeDialog);
 
   async function confirm() {
-    if (pending) return;
+    if (pending || pendingRef.current) return;
+    pendingRef.current = true;
     setPending(true);
     setError(null);
 
@@ -105,6 +101,7 @@ export function RedeemPanel({
 
       if (!data.ok) {
         setError(data.error ?? "兌換失敗，請稍後再試。");
+        pendingRef.current = false;
         setPending(false);
         return;
       }
@@ -114,6 +111,7 @@ export function RedeemPanel({
       router.refresh();
     } catch {
       setError("網絡不穩，兌換未完成。請再按一次確認（不會重複扣分）。");
+      pendingRef.current = false;
       setPending(false);
     }
   }
@@ -139,11 +137,18 @@ export function RedeemPanel({
       </button>
 
       {open && (
-        <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center">
+        <div
+          className="fixed inset-0 z-[70] flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !pendingRef.current) closeDialog();
+          }}
+        >
           <div
+            ref={dialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="redeem-title"
+            tabIndex={-1}
             className="clip-notch-br max-h-[90dvh] w-full max-w-md overflow-y-auto border border-white/15 bg-ink-soft p-6 shadow-2xl"
           >
             <h2 id="redeem-title" className="text-xl font-black tracking-tight">
@@ -224,9 +229,9 @@ export function RedeemPanel({
                 )}
               </button>
               <button
-                ref={cancelRef}
                 type="button"
-                onClick={() => setOpen(false)}
+                data-autofocus
+                onClick={closeDialog}
                 disabled={pending}
                 className="btn-base btn-ghost btn-slab min-h-12 flex-1"
               >

@@ -18,6 +18,7 @@
 import { authorizeModule } from "@/lib/admin-guard";
 import {
   isUuid,
+  jsonForbidden,
   jsonInternal,
   jsonNotFound,
   jsonOk,
@@ -131,11 +132,17 @@ export async function GET(
     });
 
     if (error) {
-      if (error.code === "P0001" && /找不到|不存在/.test(error.message ?? "")) {
-        return jsonNotFound("找不到這位會員。");
-      }
       if (error.code === "P0001") {
-        return jsonValidation({}, error.message ?? "操作被拒絕。");
+        const msg = error.message ?? "";
+        if (/找不到|不存在/.test(msg)) {
+          return jsonNotFound("找不到這位會員。");
+        }
+        if (/權限|admin|forbidden|not authorized/i.test(msg)) {
+          return jsonForbidden();
+        }
+        if (/格式錯誤|invalid|編號/i.test(msg)) {
+          return jsonValidation({}, "會員編號格式錯誤。");
+        }
       }
       return jsonInternal("GET /api/admin/members/[id] rpc", error);
     }

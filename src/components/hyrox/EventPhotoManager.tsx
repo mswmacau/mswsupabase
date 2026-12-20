@@ -27,7 +27,7 @@ import {
 } from "lucide-react";
 import { getHyrox, postHyrox } from "./api";
 import { publicAssetUrl } from "@/lib/assets";
-import { uploadImageFile } from "@/lib/upload";
+import { UPLOAD_LIMIT_HINT, uploadImageFile } from "@/lib/upload";
 
 interface AdminPhoto {
   id: string;
@@ -83,6 +83,7 @@ export function EventPhotoManager({
       );
     } else {
       setPhotos([]);
+      setCaptions({});
       setError(res.error);
     }
     setLoading(false);
@@ -103,11 +104,18 @@ export function EventPhotoManager({
   }, [loading]);
 
   async function handleFiles(fileList: FileList) {
-    const files = Array.from(fileList).slice(0, MAX_FILES);
+    const allFiles = Array.from(fileList);
+    const droppedCount = Math.max(0, allFiles.length - MAX_FILES);
+    const files = allFiles.slice(0, MAX_FILES);
     if (files.length === 0) return;
 
+    const truncNote =
+      droppedCount > 0
+        ? `已選取 ${allFiles.length} 張，單次僅處理前 ${MAX_FILES} 張，其餘 ${droppedCount} 張未加入。`
+        : null;
+
     setError(null);
-    setNotice(null);
+    setNotice(truncNote);
     setUploading({ total: files.length, done: 0 });
 
     const added: AdminPhoto[] = [];
@@ -148,10 +156,11 @@ export function EventPhotoManager({
 
     setUploading(null);
     if (added.length > 0) {
-      setNotice(
-        `已加入 ${added.length} 張回顧相片${failed.length > 0 ? `，${failed.length} 張失敗` : ""}。`
-      );
+      const summary = `已加入 ${added.length} 張回顧相片${failed.length > 0 ? `，${failed.length} 張失敗` : ""}。`;
+      setNotice(truncNote ? `${summary}${truncNote}` : summary);
       await load(); // 以伺服器清單為準（也有 id／排序）
+    } else if (truncNote) {
+      setNotice(truncNote);
     }
     if (failed.length > 0) {
       setError(`有 ${failed.length} 張未成功：${failed.join("；")}`);
@@ -260,6 +269,7 @@ export function EventPhotoManager({
             <span className="text-[11px] text-white/45">
               一次最多 {MAX_FILES} 張；iPhone 相片請先轉 JPG。
             </span>
+            <span className="text-[11px] text-white/40">{UPLOAD_LIMIT_HINT}</span>
           </>
         )}
       </button>

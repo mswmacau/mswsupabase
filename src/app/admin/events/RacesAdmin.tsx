@@ -20,9 +20,10 @@
  * 全程沒有表格，不會產生橫向滾動。
  */
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useOverlay } from "../members/useOverlay";
 import {
   Archive,
   ArrowRight,
@@ -419,6 +420,11 @@ function DuplicateDialog({
   const [startDate, setStartDate] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useOverlay(true, panelRef, () => {
+    if (!pending) onClose();
+  });
 
   async function submit() {
     if (!startDate) {
@@ -447,9 +453,12 @@ function DuplicateDialog({
       aria-modal="true"
       aria-labelledby="dup-title"
       className="fixed inset-0 z-[70] overflow-y-auto bg-ink/80 backdrop-blur-sm"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !pending) onClose();
+      }}
     >
       <div className="mx-auto my-10 w-full max-w-md px-4">
-        <div className="card-dark p-5 md:p-6">
+        <div ref={panelRef} tabIndex={-1} className="card-dark p-5 md:p-6">
           <div className="mb-3 flex items-start justify-between gap-3">
             <h3 id="dup-title" className="text-lg font-bold">
               複製賽事

@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { ShieldAlert } from "lucide-react";
 import { AdminNav } from "@/components/AdminNav";
+import { AuthSyncListener } from "@/components/AuthSyncListener";
 import { getAdminAccess } from "./_components/adminAccess";
 import { getAdminTodoCounts } from "@/lib/queries";
 import { getCurrentProfile } from "@/lib/supabase/server";
@@ -76,6 +77,7 @@ where id = (select id from auth.users where email = 'you@example.com');`}
 
   return (
     <section className="pt-20 pb-20 md:pt-[5.5rem]">
+      <AuthSyncListener />
       <div className="container-msw">
         {/*
          * h1 只留給螢幕閱讀器：桌面先前那行「MSW 後台管理」佔掉 60px，

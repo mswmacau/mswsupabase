@@ -97,6 +97,7 @@ export function MemberDrawer({
   onResetPassword,
   readOnly = false,
   canManageAdminLevel = false,
+  currentUserId = "",
   onAdminLevelChanged,
 }: {
   member: MemberRow;
@@ -110,6 +111,8 @@ export function MemberDrawer({
   readOnly?: boolean;
   /** 只有第一級能改別人的管理員級別（第二級自己看不到這一區） */
   canManageAdminLevel?: boolean;
+  /** 目前登入的管理員 UUID（用於阻擋取消自己的管理員身分） */
+  currentUserId?: string;
   /** 改完級別即時回寫列表那一列，不必整頁 reload */
   onAdminLevelChanged?: (memberId: string, level: number | null) => void;
 }) {
@@ -131,6 +134,10 @@ export function MemberDrawer({
    * 不做「假成功」。
    */
   async function applyAdminLevel(next: number) {
+    if (next === 0 && Boolean(currentUserId) && member.member_id === currentUserId) {
+      setLevelError("無法取消自己的管理員身分。");
+      return;
+    }
     setLevelBusy(true);
     setLevelError(null);
     try {
@@ -322,6 +329,9 @@ export function MemberDrawer({
                 }
               }
 
+              const isSelf = Boolean(currentUserId) && data.member_id === currentUserId;
+              const cannotDemoteSelf = isSelf && target === 0;
+
               return (
                 <>
                   <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -331,7 +341,11 @@ export function MemberDrawer({
                       {label}
                     </span>
 
-                    {levelConfirm === null ? (
+                    {cannotDemoteSelf ? (
+                      <span className="text-xs text-amber-200/80">
+                        無法取消自己的管理員身分
+                      </span>
+                    ) : levelConfirm === null ? (
                       <button
                         type="button"
                         onClick={() => {

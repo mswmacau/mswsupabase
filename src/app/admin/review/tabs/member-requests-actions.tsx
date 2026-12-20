@@ -11,6 +11,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, Check, Loader2, X } from "lucide-react";
+import { AdminModal, ConfirmDialog } from "@/components/admin/ui";
 
 export type MemberRequestKind = "training" | "hyrox" | "hyrox_edit";
 
@@ -26,9 +27,15 @@ export function MemberRequestActions({
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState<null | "approve" | "reject">(null);
+  const [approveOpen, setApproveOpen] = useState(false);
   const [rejectOpen, setRejectOpen] = useState(false);
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
+
+  const approveEffectText =
+    kind === "hyrox_edit"
+      ? "批准後將立即套用會員提交的資料修改，無法自動撤銷。"
+      : "批准後將立即核准取消申請並釋放名額，無法自動復原。";
 
   async function send(action: "approve" | "reject", reason?: string) {
     if (busy) return;
@@ -47,6 +54,7 @@ export function MemberRequestActions({
         setError(data?.error ?? "操作失敗，請稍後再試。");
         return;
       }
+      setApproveOpen(false);
       setRejectOpen(false);
       setNote("");
       router.refresh();
@@ -61,7 +69,10 @@ export function MemberRequestActions({
     <div className="flex flex-none flex-wrap items-center gap-2">
       <button
         type="button"
-        onClick={() => void send("approve")}
+        onClick={() => {
+          setApproveOpen(true);
+          setError(null);
+        }}
         disabled={busy !== null}
         className="btn-base btn-cobalt min-h-11 px-4 text-sm disabled:opacity-60"
       >
@@ -80,53 +91,45 @@ export function MemberRequestActions({
         <X size={15} /> 駁回
       </button>
 
-      {error && (
+      {error && !approveOpen && !rejectOpen && (
         <p role="alert" className="flex basis-full items-start gap-1.5 text-xs text-red-300">
           <AlertCircle size={13} className="mt-0.5 shrink-0" />
           <span className="min-w-0 break-words">{error}</span>
         </p>
       )}
 
+      {approveOpen && (
+        <ConfirmDialog
+          title="確認批准申請？"
+          description={
+            <div className="space-y-1.5">
+              <p className="break-words font-semibold text-white">{label}</p>
+              <p className="text-xs text-amber-200/90">{approveEffectText}</p>
+            </div>
+          }
+          confirmLabel="確定批准"
+          tone="warn"
+          pending={busy === "approve"}
+          error={error}
+          onCancel={() => setApproveOpen(false)}
+          onConfirm={() => void send("approve")}
+        />
+      )}
+
       {rejectOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="駁回申請"
-          className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/75 p-4 py-10"
-        >
-          <div className="w-full max-w-md border border-white/15 bg-ink-soft p-5">
-            <h3 className="text-base font-bold">駁回申請？</h3>
-            <p className="mt-1 break-words text-xs leading-relaxed text-white/60">
-              {label}
-            </p>
-            <p className="mt-2 text-xs leading-relaxed text-white/55">
-              駁回後會員會看到這段原因；取消申請會被撤回、原有報名恢復，名額不會釋放。
-            </p>
-
-            <label className="mt-4 block">
-              <span className="mb-1 block text-xs font-semibold text-white/70">
-                原因（必填，至少 2 個字）
-              </span>
-              <textarea
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                rows={3}
-                maxLength={500}
-                disabled={busy !== null}
-                className="field w-full resize-y"
-                placeholder="例：活動已進入準備階段，恕不接受取消。"
-              />
-            </label>
-
-            {error && (
-              <p role="alert" className="mt-2 break-words text-xs text-red-300">
-                {error}
-              </p>
-            )}
-
-            <div className="mt-4 flex flex-wrap justify-end gap-2">
+        <AdminModal
+          title="駁回申請？"
+          description={<span className="break-words">{label}</span>}
+          width="max-w-md"
+          dismissible={busy === null}
+          onClose={() => {
+            if (busy === null) setRejectOpen(false);
+          }}
+          footer={
+            <>
               <button
                 type="button"
+                data-autofocus
                 onClick={() => setRejectOpen(false)}
                 disabled={busy !== null}
                 className="btn-base btn-ghost min-h-11 px-4 text-sm disabled:opacity-60"
@@ -148,9 +151,34 @@ export function MemberRequestActions({
                 {busy === "reject" ? <Loader2 size={15} className="animate-spin" /> : null}
                 確定駁回
               </button>
-            </div>
-          </div>
-        </div>
+            </>
+          }
+        >
+          <p className="text-xs leading-relaxed text-white/55">
+            駁回後會員會看到這段原因；取消申請會被撤回、原有報名恢復，名額不會釋放。
+          </p>
+
+          <label className="mt-4 block">
+            <span className="mb-1 block text-xs font-semibold text-white/70">
+              原因（必填，至少 2 個字）
+            </span>
+            <textarea
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              rows={3}
+              maxLength={500}
+              disabled={busy !== null}
+              className="field w-full resize-y"
+              placeholder="例：活動已進入準備階段，恕不接受取消。"
+            />
+          </label>
+
+          {error && (
+            <p role="alert" className="mt-2 break-words text-xs text-red-300">
+              {error}
+            </p>
+          )}
+        </AdminModal>
       )}
     </div>
   );

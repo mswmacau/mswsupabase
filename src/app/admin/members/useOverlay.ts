@@ -71,7 +71,10 @@ export function useOverlay(
       const last = items[items.length - 1];
       const active = document.activeElement;
 
-      if (!event.shiftKey && active === last) {
+      if (
+        !event.shiftKey &&
+        (active === last || !(active instanceof Node) || !container.contains(active))
+      ) {
         event.preventDefault();
         first.focus();
       } else if (

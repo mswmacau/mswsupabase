@@ -53,6 +53,33 @@ type HyroxDetail = {
   by_month: { month: string; submitted: number; approved: number }[];
 };
 
+function isMissingRpcError(
+  err: { code?: string; message?: string } | null | undefined
+): boolean {
+  if (!err) return false;
+  if (err.code === "PGRST202" || err.code === "42883") return true;
+  const msg = (err.message ?? "").toLowerCase();
+  return msg.includes("could not find the function") || msg.includes("does not exist");
+}
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function isHyroxDetail(data: unknown): data is HyroxDetail {
+  if (!isObject(data)) return false;
+  const totals = data.totals;
+  if (!isObject(totals)) return false;
+  return (
+    typeof totals.submitted === "number" &&
+    typeof totals.approved === "number" &&
+    typeof totals.pending === "number" &&
+    typeof totals.rejected === "number" &&
+    Array.isArray(data.by_division) &&
+    Array.isArray(data.by_month)
+  );
+}
+
 function pct(part: number, total: number): string {
   if (!total) return "—";
   return `${Math.round((part / total) * 100)}%`;
@@ -89,8 +116,17 @@ export default async function AnalyticsDetailPage() {
     supabase.rpc("analytics_hyrox_detail", { p_months: 12 }),
   ]);
 
-  const roster = Array.isArray(rosterRes.data) ? (rosterRes.data as RosterRow[]) : null;
-  const hyrox = hyroxRes.data ? (hyroxRes.data as HyroxDetail) : null;
+  const roster =
+    !rosterRes.error && Array.isArray(rosterRes.data)
+      ? (rosterRes.data as RosterRow[])
+      : null;
+  const rosterMissing = isMissingRpcError(rosterRes.error);
+
+  const hyrox =
+    !hyroxRes.error && isHyroxDetail(hyroxRes.data)
+      ? hyroxRes.data
+      : null;
+  const hyroxMissing = isMissingRpcError(hyroxRes.error);
 
   return (
     <div className="min-w-0 space-y-8">
@@ -113,10 +149,16 @@ export default async function AnalyticsDetailPage() {
       <section className="space-y-3">
         <h3 className="text-lg font-bold text-white">活動名單</h3>
         {roster === null ? (
-          <p className="border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
-            <code>analytics_event_roster</code> 尚未啟用：請先執行
-            <code className="mx-1">supabase/migration-20261202-analytics-roster-hyrox.sql</code>
-          </p>
+          rosterMissing ? (
+            <p className="border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+              <code>analytics_event_roster</code> 尚未啟用：請先執行
+              <code className="mx-1">supabase/migration-20261202-analytics-roster-hyrox.sql</code>
+            </p>
+          ) : (
+            <p className="border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+              活動名單暫時讀不到，請稍後重試或聯絡技術人員。
+            </p>
+          )
         ) : roster.length === 0 ? (
           <p className="text-sm text-white/50">目前沒有可統計的活動。</p>
         ) : (
@@ -167,10 +209,16 @@ export default async function AnalyticsDetailPage() {
       <section className="space-y-4">
         <h3 className="text-lg font-bold text-white">HYROX 完賽明細（近 12 個月）</h3>
         {hyrox === null ? (
-          <p className="border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
-            <code>analytics_hyrox_detail</code> 尚未啟用：請先執行
-            <code className="mx-1">supabase/migration-20261202-analytics-roster-hyrox.sql</code>
-          </p>
+          hyroxMissing ? (
+            <p className="border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+              <code>analytics_hyrox_detail</code> 尚未啟用：請先執行
+              <code className="mx-1">supabase/migration-20261202-analytics-roster-hyrox.sql</code>
+            </p>
+          ) : (
+            <p className="border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+              HYROX 完賽明細暫時讀不到，請稍後重試或聯絡技術人員。
+            </p>
+          )
         ) : (
           <>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

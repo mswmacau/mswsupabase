@@ -134,7 +134,12 @@ export async function POST(request: Request) {
       { onConflict: "session_id,user_id", ignoreDuplicates: true }
     );
 
-    if (error) return jsonDbError("POST /api/training/checkins upsert", error);
+    if (error) {
+      if (error.code === "23514" || /SESSION_FULL/i.test(error.message ?? "")) {
+        return jsonConflict("此訓練場次名額已滿。");
+      }
+      return jsonDbError("POST /api/training/checkins upsert", error);
+    }
 
     revalidatePath("/training");
     revalidatePath(`/training/${sessionRow.session_date}`);

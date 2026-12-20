@@ -25,7 +25,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Pencil, Plus } from "lucide-react";
-import { AdminError, AdminModal } from "@/components/admin/ui";
+import { AdminError, AdminModal, ConfirmDialog } from "@/components/admin/ui";
 import { FetchError, requestJson } from "@/lib/fetch-json";
 
 export interface AdminRace {
@@ -81,6 +81,7 @@ export function RacesManager() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<AdminRace | null>(null);
+  const [archiving, setArchiving] = useState<AdminRace | null>(null);
   const [creating, setCreating] = useState(false);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const aliveRef = useRef(true);
@@ -109,8 +110,25 @@ export function RacesManager() {
   }, []);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let cancelled = false;
+    void (async () => {
+      try {
+        const data = await requestJson<{ races?: AdminRace[] }>(
+          "/api/admin/hyrox/races",
+          { method: "GET" }
+        );
+        if (cancelled) return;
+        setRaces(Array.isArray(data.races) ? data.races : []);
+      } catch (err) {
+        if (cancelled) return;
+        setRaces([]);
+        setError(errorMessage(err));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   function openCreate() {
     setEditing(null);
@@ -184,7 +202,10 @@ export function RacesManager() {
     } catch (err) {
       if (aliveRef.current) setError(errorMessage(err));
     } finally {
-      if (aliveRef.current) setBusy(false);
+      if (aliveRef.current) {
+        setBusy(false);
+        setArchiving(null);
+      }
     }
   }
 
@@ -271,7 +292,13 @@ export function RacesManager() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => void toggleStatus(race)}
+                          onClick={() => {
+                            if (archived) {
+                              void toggleStatus(race);
+                            } else {
+                              setArchiving(race);
+                            }
+                          }}
                           disabled={busy}
                           className="btn-base btn-ghost min-h-9 px-3 text-xs disabled:opacity-50"
                         >
@@ -327,7 +354,13 @@ export function RacesManager() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => void toggleStatus(race)}
+                    onClick={() => {
+                      if (archived) {
+                        void toggleStatus(race);
+                      } else {
+                        setArchiving(race);
+                      }
+                    }}
                     disabled={busy}
                     className="btn-base btn-ghost min-h-11 px-3 text-xs disabled:opacity-50"
                   >
@@ -440,6 +473,27 @@ export function RacesManager() {
             </label>
           </div>
         </AdminModal>
+      )}
+
+      {archiving && (
+        <ConfirmDialog
+          title="封存賽事？"
+          description={
+            <div className="space-y-1.5">
+              <p className="break-words font-semibold text-white">
+                {archiving.name}
+              </p>
+              <p className="text-xs text-amber-200/90">
+                封存後將不再出現在會員提交完賽成績的下拉選單；既有成績仍會保留賽事名稱，日後可隨時恢復。
+              </p>
+            </div>
+          }
+          confirmLabel="確定封存"
+          tone="warn"
+          pending={busy}
+          onCancel={() => setArchiving(null)}
+          onConfirm={() => void toggleStatus(archiving)}
+        />
       )}
     </div>
   );

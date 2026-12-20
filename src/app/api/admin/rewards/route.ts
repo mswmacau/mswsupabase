@@ -30,6 +30,10 @@ import {
 
 type Body = Record<string, unknown>;
 
+const SITE_ASSETS = "site-assets";
+const REWARD_IMAGE_PATH_RE =
+  /^rewards\/[A-Za-z0-9][A-Za-z0-9/_.-]*\.(jpg|jpeg|png|webp)$/i;
+
 function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
@@ -132,6 +136,10 @@ export async function POST(request: Request) {
 
     /* ---------- 寫入 ---------- */
     if (action === "create") {
+      if (imagePath && !REWARD_IMAGE_PATH_RE.test(imagePath)) {
+        return jsonValidation({ image_path: "圖片路徑不正確，請重新上傳。" });
+      }
+
       const { data, error } = await supabase
         .from("rewards")
         .insert({
@@ -167,12 +175,18 @@ export async function POST(request: Request) {
     /* update：先讀舊列，換算剩餘庫存 */
     const { data: prev, error: prevErr } = await supabase
       .from("rewards")
-      .select("id,name,stock_total,stock_remaining")
+      .select("id,name,image_path,stock_total,stock_remaining")
       .eq("id", id)
       .maybeSingle();
 
     if (prevErr) return jsonDbError("POST /api/admin/rewards load", prevErr);
     if (!prev) return jsonValidation({ id: "找不到這件禮品，請重新整理。" });
+
+    const oldImagePath = text((prev as { image_path?: string | null }).image_path);
+    const imageChanged = imagePath !== oldImagePath;
+    if (imageChanged && imagePath && !REWARD_IMAGE_PATH_RE.test(imagePath)) {
+      return jsonValidation({ image_path: "圖片路徑不正確，請重新上傳。" });
+    }
 
     const oldTotal =
       prev.stock_total === null || prev.stock_total === undefined ? null : Number(prev.stock_total);
@@ -214,6 +228,33 @@ export async function POST(request: Request) {
       .eq("id", id);
 
     if (error) return jsonDbError("POST /api/admin/rewards update", error);
+
+    if (
+      imageChanged &&
+      oldImagePath &&
+      !oldImagePath.includes("..") &&
+      REWARD_IMAGE_PATH_RE.test(oldImagePath)
+    ) {
+      try {
+        const { count: refCount, error: refErr } = await supabase
+          .from("rewards")
+          .select("id", { count: "exact", head: true })
+          .eq("image_path", oldImagePath)
+          .neq("id", id);
+        if (refErr) {
+          console.warn("[api] POST /api/admin/rewards image ref check failed:", refErr);
+        } else if ((refCount ?? 0) === 0) {
+          const { error: rmErr } = await supabase.storage
+            .from(SITE_ASSETS)
+            .remove([oldImagePath]);
+          if (rmErr) {
+            console.warn("[api] POST /api/admin/rewards old image remove failed:", rmErr);
+          }
+        }
+      } catch (rmCatch) {
+        console.warn("[api] POST /api/admin/rewards old image cleanup error:", rmCatch);
+      }
+    }
 
     await writeAuditLog(
       supabase,

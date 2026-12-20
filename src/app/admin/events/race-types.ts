@@ -242,7 +242,7 @@ export function deadlineLabel(value: string | null): string {
     day: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
-    hour12: false,
+    hourCycle: "h23",
   }).format(d);
 }
 
@@ -257,7 +257,10 @@ export function deadlineLabel(value: string | null): string {
 export function deadlineInputToApi(value: string): string | null {
   const v = value.trim();
   if (!v) return null;
-  const d = new Date(v);
+  const localMatch = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::(\d{2}))?$/.exec(v);
+  const d = localMatch
+    ? new Date(`${localMatch[1]}T${localMatch[2]}:${localMatch[3] ?? "00"}+08:00`)
+    : new Date(v);
   if (Number.isNaN(d.getTime())) return null;
   return d.toISOString();
 }
@@ -274,7 +277,7 @@ export function deadlineApiToInput(value: string | null): string {
     day: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
-    hour12: false,
+    hourCycle: "h23",
   }).formatToParts(d);
   const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
   return `${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}`;

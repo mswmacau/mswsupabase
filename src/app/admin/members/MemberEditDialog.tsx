@@ -69,7 +69,9 @@ export function MemberEditDialog({
       role,
       status,
     };
-    if (normalizedPhone && normalizedPhone !== (member.phone ?? "")) {
+    if (trimmedPhone === "" && originalPhone !== "") {
+      payload.phone = "";
+    } else if (normalizedPhone && normalizedPhone !== originalPhone) {
       payload.phone = normalizedPhone;
     }
     if (needsReason) payload.status_reason = reason.trim();
@@ -173,7 +175,7 @@ export function MemberEditDialog({
             className="field"
             value={phone}
             onChange={(event) => setPhone(event.target.value)}
-            placeholder={member.phone ? "" : "未設定（留空表示不變更）"}
+            placeholder={member.phone ? "留空可清除電話" : "未設定（留空表示不變更）"}
             maxLength={30}
           />
           {fields.phone && <p className="mt-1 text-xs text-red-300">{fields.phone}</p>}

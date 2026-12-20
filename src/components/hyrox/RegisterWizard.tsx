@@ -94,6 +94,9 @@ const GENDER_OPTIONS: { value: Gender; label: string }[] = [
   { value: "undisclosed", label: "不透露" },
 ];
 
+/** 控制字元與 HTML 角括號（與後端 src/lib/profile-fields.ts 同口徑） */
+const UNSAFE_NAME_RE = /[\u0000-\u001f\u007f<>]/;
+
 /** 分 → 大字金額（MOP 50 / MOP 62.50） */
 function mopText(cents: number): string {
   const mop = Math.trunc(cents) / 100;
@@ -182,8 +185,13 @@ export function RegisterWizard({
   }, [pending]);
 
   /** 哪幾欄沒填（Step 1 標紅用）；規則對齊後端 src/lib/profile-fields.ts */
+  const trimmedFullName = fullName.trim();
+  const fullNameLen = Array.from(trimmedFullName).length;
   const missing = {
-    full_name: fullName.trim().length < 2,
+    full_name:
+      fullNameLen < 2 ||
+      fullNameLen > FULL_NAME_MAX ||
+      UNSAFE_NAME_RE.test(trimmedFullName),
     gender: gender === "",
     // 8 位澳門手機（可帶 +853）；規則直接用後端的 normalizePhone
     phone: normalizePhone(phone.trim()) === null,
@@ -244,6 +252,7 @@ export function RegisterWizard({
   }
 
   async function submit() {
+    if (pending) return;
     if (!isFree && !proofPath) return;
     setPending(true);
     setSlow(false);
@@ -362,6 +371,7 @@ export function RegisterWizard({
   /* ================= 三步流程 ================= */
   return (
     <form
+      noValidate
       onSubmit={(e) => {
         e.preventDefault();
         if (step === 3) void submit();

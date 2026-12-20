@@ -39,6 +39,17 @@ import { EventRegisterAction } from "@/components/EventRegisterAction";
  * 2026-11-23 域名切換到 mswmacau.com：舊的 vercel.app 仍然保留判斷，
  * 因為「已經貼在舊活動資料裡的網址」不會因為換域名而自動改變。
  */
+function safeHttpUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    return u.toString();
+  } catch {
+    return null;
+  }
+}
+
 function isSelfUrl(raw: string): boolean {
   let host: string;
   try {
@@ -92,10 +103,9 @@ export function EventCard({
   registered?: boolean;
 }) {
   const cover = publicAssetUrl(event.cover_path);
+  const registrationUrl = safeHttpUrl(event.registration_url);
   // 報名連結指向本站時不渲染連結，一律走報名方式文字（無 note 給預設文案）
-  const selfPointing = event.registration_url
-    ? isSelfUrl(event.registration_url)
-    : false;
+  const selfPointing = registrationUrl ? isSelfUrl(registrationUrl) : false;
   // 維持原行為：連結與 note 皆為空時整塊不渲染
   const showNote = selfPointing || Boolean(event.registration_note);
 
@@ -172,9 +182,9 @@ export function EventCard({
 
         <div className="mt-auto space-y-3 pt-6">
           {/* 既有報名入口：外部連結按鈕／報名方式文字——行為完全不變（回歸紅線） */}
-          {event.registration_url && !selfPointing ? (
+          {registrationUrl && !selfPointing ? (
             <a
-              href={event.registration_url}
+              href={registrationUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="btn-base btn-cobalt btn-slab w-full text-sm"

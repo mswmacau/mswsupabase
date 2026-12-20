@@ -146,6 +146,16 @@ export function ErrorsClient({ canWrite }: { canWrite: boolean }) {
     [visible]
   );
 
+  const selectedVisibleIds = useMemo(
+    () => visibleUnresolvedIds.filter((id) => selected.has(id)),
+    [visibleUnresolvedIds, selected]
+  );
+
+  const changeFilter = (next: Filter) => {
+    setFilter(next);
+    setSelected(new Set());
+  };
+
   const allVisibleSelected =
     visibleUnresolvedIds.length > 0 &&
     visibleUnresolvedIds.every((id) => selected.has(id));
@@ -181,8 +191,8 @@ export function ErrorsClient({ canWrite }: { canWrite: boolean }) {
   };
 
   const markResolved = async () => {
-    if (!canWrite || selected.size === 0 || saving) return;
-    const ids = [...selected];
+    if (!canWrite || selectedVisibleIds.length === 0 || saving) return;
+    const ids = selectedVisibleIds;
     setSaving(true);
     setActionError(null);
     setNotice(null);
@@ -215,19 +225,19 @@ export function ErrorsClient({ canWrite }: { canWrite: boolean }) {
         <div className="flex flex-wrap items-center gap-2">
           <FilterChip
             active={filter === "all"}
-            onClick={() => setFilter("all")}
+            onClick={() => changeFilter("all")}
             label="全部"
           />
           <FilterChip
             active={filter === "unresolved"}
-            onClick={() => setFilter("unresolved")}
+            onClick={() => changeFilter("unresolved")}
             label="未處理"
           />
           {SOURCE_OPTIONS.map((source) => (
             <FilterChip
               key={source}
               active={filter === source}
-              onClick={() => setFilter(source)}
+              onClick={() => changeFilter(source)}
               label={sourceLabel(source)}
             />
           ))}
@@ -241,11 +251,11 @@ export function ErrorsClient({ canWrite }: { canWrite: boolean }) {
             <button
               type="button"
               onClick={() => void markResolved()}
-              disabled={selected.size === 0 || saving}
+              disabled={selectedVisibleIds.length === 0 || saving}
               className="btn-base btn-vital min-h-10 px-4 py-2 text-xs"
             >
               {saving ? <Loader2 size={14} className="animate-spin" /> : null}
-              標記已處理（{selected.size}）
+              標記已處理（{selectedVisibleIds.length}）
             </button>
           ) : (
             <span className="text-xs text-white/55">唯讀：只有站主可標記已處理</span>

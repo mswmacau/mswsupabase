@@ -34,8 +34,8 @@ export type AdminAuthResult =
  * 只有「函式不存在」（migration 未跑，PGRST202 / 42883）才 fallback 'full'
  * —— 那是分級系統尚未部署，屬預期的降級，不能把站主鎖在門外。
  * 其餘任何錯誤（網路、權限、RPC 內部錯誤、例外、回傳形態不符）一律
- * 降級為 'read'：讀不到等級時，寧可少給權限，也不可以把所有 admin 當全權。
- * 這正是 ISSUE-24 修掉的 fail-open 破口。
+ * 降級為 'none'（嚴格 fail-closed）：讀不到等級時寧可暫時拒絕，絕不放行。
+ * QA10-3：從 'read' 收緊為 'none'，避免暫時性錯誤或異常回傳仍取得唯讀存取。
  * ============================================================= */
 
 /**
@@ -100,10 +100,10 @@ function isFunctionMissing(error: unknown): boolean {
 }
 
 /**
- * 查模組權限。永不出錯、永不拋出，但**降級方向是 fail-closed**：
+ * 查模組權限。永不出錯、永不拋出，但**降級方向是嚴格 fail-closed**：
  *   · 函式不存在（migration 未跑，42883 / PGRST202）→ 'full'（分級功能尚未部署，預期降級）
- *   · 其他任何錯誤（網路、權限、RPC 內部錯誤、例外）→ 'read'（最低可讀權限）
- *   · 成功但仍不是合法值（形態不符）→ 'read'（不確定就給最低）
+ *   · 其他任何錯誤（網路、權限、RPC 內部錯誤、例外）→ 'none'（拒絕存取）
+ *   · 成功但仍不是合法值（形態不符）→ 'none'（不確定就拒絕）
  * 理由見檔頭「降級方向」。
  */
 async function queryModuleAccess(
@@ -119,29 +119,29 @@ async function queryModuleAccess(
       // 分級功能未部署 = 預期降級，維持舊行為（只要是 admin 就全開）
       if (isFunctionMissing(error)) return "full";
 
-      // 其餘一律 fail-closed：讀不到等級就不給寫入/管理權，只留唯讀
+      // 其餘一律嚴格 fail-closed：讀不到等級就不給任何存取權
       console.error(
-        `[admin-guard] 等級讀取失敗，降級為 read：admin_module_access(${module}) ` +
-          `code=${error.code ?? "unknown"} message=${error.message}`
+        `[admin-guard] 等級讀取失敗（非預期／暫時性 DB 錯誤），降級為 none：` +
+          `admin_module_access(${module}) code=${error.code ?? "unknown"} message=${error.message}`
       );
-      return "read";
+      return "none";
     }
 
     const value = String(data ?? "").trim().toLowerCase();
     if (value === "full" || value === "read" || value === "none") return value;
 
-    // 回傳形態不符（理論上不會）→ 不確定就不給高權限
+    // 回傳形態不符（理論上不會）→ 不確定就拒絕存取
     console.error(
-      `[admin-guard] 等級讀取失敗，降級為 read：admin_module_access(${module}) ` +
+      `[admin-guard] 等級讀取失敗（非法回傳值），降級為 none：admin_module_access(${module}) ` +
         `回傳非預期值 ${JSON.stringify(data)}`
     );
-    return "read";
+    return "none";
   } catch (err) {
     console.error(
-      `[admin-guard] 等級讀取失敗，降級為 read：admin_module_access(${module}) 例外`,
+      `[admin-guard] 等級讀取失敗（暫時性例外），降級為 none：admin_module_access(${module}) 例外`,
       err
     );
-    return "read";
+    return "none";
   }
 }
 

@@ -39,6 +39,7 @@
  */
 
 import { authorizeModule } from "@/lib/admin-guard";
+import { writeAuditLog } from "@/lib/audit";
 import {
   isUuid,
   jsonInternal,
@@ -46,6 +47,16 @@ import {
   jsonNotFound,
   jsonValidation,
 } from "@/lib/api";
+import {
+  csvCell,
+  csvResponse,
+  macauDateTime,
+  macauStamp,
+  phoneCell,
+  sanitizeFilePart,
+  textCell,
+  toCsv,
+} from "@/lib/csv-export";
 import { RACE_NOT_FOUND_MSG, dbFail, loadRace } from "@/app/api/admin/races/_shared";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -85,9 +96,6 @@ const PAYMENT_STATUS_LABEL: Record<string, string> = {
 };
 
 const GENDER_LABEL: Record<string, string> = { male: "男", female: "女" };
-
-/** 純數字電話（Excel 會把 0123456789 吃成 123456789，必須標成文字） */
-const PURE_DIGITS = /^\d{4,}$/;
 
 /* =============================================================
  * 資料型別
@@ -206,22 +214,19 @@ export async function GET(request: Request, ctx: Ctx) {
           ? buildLogisticsCsv(registrations)
           : buildSummaryCsv(registrations, entries, categories);
 
-    /* BOM 一定要在「字串最前面」，否則 Excel 會用系統 ANSI 解 UTF-8 → 中文亂碼 */
-    const body = `\uFEFF${csv}`;
-
     const stamp = macauStamp(new Date());
-    const zhName = `${sanitizeFilePart(event.title)}-${TYPE_LABEL[type]}-${stamp}.csv`;
+    const zhName = `${sanitizeFilePart(event.title, "賽事")}-${TYPE_LABEL[type]}-${stamp}.csv`;
     const asciiName = `race-${type}-${stamp}.csv`;
 
-    return new Response(body, {
-      status: 200,
-      headers: {
-        "content-type": "text/csv; charset=utf-8",
-        "content-disposition": `attachment; filename="${asciiName}"; filename*=UTF-8''${rfc5987(zhName)}`,
-        "cache-control": "no-store",
-        "x-content-type-options": "nosniff",
-      },
-    });
+    await writeAuditLog(
+      auth.supabase,
+      auth.actorId,
+      "events",
+      "export_registrations",
+      `匯出賽事報名名單（${event.title}｜${TYPE_LABEL[type]}）：${registrations.length} 列`
+    );
+
+    return csvResponse({ csv, filenameZh: zhName, filenameAscii: asciiName });
   } catch (err) {
     return jsonInternal("GET /api/admin/races/[id]/registrations/export", err);
   }
@@ -312,53 +317,6 @@ async function fetchCategories(
  * CSV 產生
  * ============================================================= */
 
-/**
- * CSV 儲存格跳脫：含逗號／雙引號／換行就用雙引號包起來，內部 " 變成 ""。
- * 這是 RFC 4180，Excel／LibreOffice／Numbers／Google Sheets 都吃。
- */
-function csvCell(raw: unknown): string {
-  if (raw === null || raw === undefined) return "";
-  const s = String(raw);
-  if (s === "") return "";
-  if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-  return s;
-}
-
-/**
- * 強制成文字的儲存格。
- *
- * 【為什麼需要】
- * Excel 開 CSV 會自作聰明：`0123456789` 變 123456789（前導 0 消失）、
- * `2026-11-20 00:19` 變日期序號（欄寬不足就顯示成一排 ####）。
- * 用 `="…"` 讓 Excel／LibreOffice／Numbers 都當成文字公式，儲存格顯示的值
- * 與檔案裡的字面值完全一致（實測 Excel 16：儲存格顯示 0123456789，
- * 編輯列顯示 ="0123456789"）。
- *
- * 代價：用 grep／程式解析時會看到 ="…" 這串字面值（見交付說明的限制）。
- */
-function textCell(value: string | null | undefined): string {
-  const s = (value ?? "").trim();
-  if (s === "") return "";
-  if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-  return `="${s}"`;
-}
-
-/**
- * 電話欄。純數字（有前導 0 的風險）強制成文字；含 +／空格／- 的號碼
- * （例如 +853 6666 7777）Excel 本來就只會當文字，照一般規則跳脫即可。
- */
-function phoneCell(phone: string | null | undefined): string {
-  const p = (phone ?? "").trim();
-  if (p === "") return "";
-  if (PURE_DIGITS.test(p)) return textCell(p);
-  return csvCell(p);
-}
-
-function toCsv(rows: string[][]): string {
-  // CRLF：Excel 對 LF-only 的舊版本相容性較差
-  return `${rows.map((r) => r.join(",")).join("\r\n")}\r\n`;
-}
-
 /** YYYY-MM-DD → MM/DD（組別日期前綴，例：02/01；與後台 UI 的 raceDayLabel 同一個寫法） */
 function mdOf(day: string): string {
   return `${day.slice(5, 7)}/${day.slice(8, 10)}`;
@@ -373,52 +331,6 @@ function slashDate(day: string): string {
 function dateRangeLabel(start: string, end: string | null): string {
   if (!end || end === start) return slashDate(start);
   return `${slashDate(start)} – ${slashDate(end)}`;
-}
-
-/** timestamptz → 澳門時間 YYYY-MM-DD HH:mm（匯出檔的時間一律用澳門時間，避免誤讀） */
-function macauDateTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Macau",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).formatToParts(d);
-  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
-  return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}`;
-}
-
-/** 檔名用的日期戳：澳門時間 YYYYMMDD */
-function macauStamp(d: Date): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Macau",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(d);
-  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
-  return `${get("year")}${get("month")}${get("day")}`;
-}
-
-/** 檔名去掉作業系統／瀏覽器不接受的符號與空白，並限長 */
-function sanitizeFilePart(title: string): string {
-  const cleaned = title
-    .replace(/[\\/:*?"<>|\r\n\t]/g, "")
-    .replace(/\s+/g, "")
-    .slice(0, 60);
-  return cleaned === "" ? "賽事" : cleaned;
-}
-
-/** RFC 5987 編碼（encodeURIComponent 不會轉 ' ( ) *，要自己補） */
-function rfc5987(value: string): string {
-  return encodeURIComponent(value).replace(
-    /['()*]/g,
-    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`
-  );
 }
 
 /* =============================================================

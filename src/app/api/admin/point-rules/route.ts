@@ -1,6 +1,7 @@
 import { revalidatePath } from "next/cache";
 import { authorizeModule } from "@/lib/admin-guard";
 import { writeAuditLog } from "@/lib/audit";
+import { escapeIlike } from "@/lib/escape-like";
 import { createAdminClient, isServiceRoleConfigured } from "@/lib/supabase/admin";
 import {
   isUuid,
@@ -104,7 +105,7 @@ export async function GET(request: Request) {
 
     /* ---------- 會員搜尋（手動補發用） ---------- */
     if (mode === "members") {
-      const q = text(url.searchParams.get("q"));
+      const q = escapeIlike(text(url.searchParams.get("q")));
       let query = supabase
         .from("profiles")
         .select("id,display_name,points,created_at")

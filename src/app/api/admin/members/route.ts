@@ -601,7 +601,13 @@ export async function PATCH(request: Request) {
     if (Object.keys(fields).length > 0) return jsonValidation(fields);
 
     const displayName = textOrNull(body.display_name, 80);
-    const phone = textOrNull(body.phone, 30);
+    // undefined → null（保留原值）；空／全空白字串 → ""（通知 RPC 清空電話）
+    const phone =
+      body.phone === undefined
+        ? null
+        : typeof body.phone === "string" && body.phone.trim() === ""
+          ? ""
+          : textOrNull(body.phone, 30);
     const statusReason = textOrNull(body.status_reason, 200);
     const pointsReason = optionalText(body.points_reason, 200) ?? "管理員手動調整";
 

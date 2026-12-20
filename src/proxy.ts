@@ -78,7 +78,12 @@ export default async function proxy(request: NextRequest) {
    */
   const pathname = request.nextUrl.pathname;
   const needsAuth =
-    pathname.startsWith("/dashboard") || pathname.startsWith("/admin");
+    pathname.startsWith("/dashboard") ||
+    pathname.startsWith("/admin") ||
+    pathname === "/complete-profile" ||
+    pathname.startsWith("/complete-profile/") ||
+    pathname === "/hyrox/register" ||
+    pathname.startsWith("/hyrox/register/");
   if (!needsAuth) return NextResponse.next({ request });
 
   let response = NextResponse.next({ request });
@@ -120,7 +125,9 @@ export default async function proxy(request: NextRequest) {
     url.pathname = "/login";
     url.search = "";
     url.searchParams.set("next", pathname + request.nextUrl.search);
-    return NextResponse.redirect(url);
+    const redirectRes = NextResponse.redirect(url);
+    redirectRes.headers.set("Cache-Control", "private, no-store");
+    return redirectRes;
   }
 
   // 帳號狀態強制（v2）：停權／停用的會員即使還持有有效 session，
@@ -143,6 +150,7 @@ export default async function proxy(request: NextRequest) {
       url.search = "";
       url.searchParams.set("error", "inactive");
       const redirectRes = NextResponse.redirect(url);
+      redirectRes.headers.set("Cache-Control", "private, no-store");
       response.cookies.getAll().forEach((c) => {
         redirectRes.cookies.set(c);
       });
@@ -162,6 +170,7 @@ export const config = {
   matcher: [
     "/dashboard/:path*",
     "/admin/:path*",
+    "/complete-profile/:path*",
     "/training/:path*",
     "/hyrox/:path*",
     "/races/:path*",

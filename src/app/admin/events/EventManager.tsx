@@ -51,6 +51,7 @@ import {
 } from "@/lib/admin-form-validation";
 import { parseClockMask } from "@/lib/time-input-mask";
 import { ClockMaskInput } from "@/components/admin/ClockMaskInput";
+import { ConfirmDialog } from "@/components/admin/ui";
 import {
   deleteJson,
   FetchError,
@@ -961,6 +962,7 @@ function EventRow({
 }) {
   const [pending, setPending] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
+  const [unpublishOpen, setUnpublishOpen] = useState(false);
   const [rosterOpen, setRosterOpen] = useState(false);
   // 未知狀態一律走保底徽章（2026-11-23：六個 status 值都補齊，另加 fallback）
   const badge = STATUS_BADGE[ev.status] ?? UNKNOWN_BADGE;
@@ -1050,8 +1052,12 @@ function EventRow({
             <button
               type="button"
               disabled={pending !== null}
-              onClick={() =>
-                act(
+              onClick={() => {
+                if (ev.status === "published") {
+                  setUnpublishOpen(true);
+                  return;
+                }
+                void act(
                   () =>
                     patchJson("/api/admin/events", {
                       id: ev.id,
@@ -1059,8 +1065,8 @@ function EventRow({
                       statusOnly: true,
                     }),
                   "toggle"
-                )
-              }
+                );
+              }}
               className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-white/20 px-3 py-1.5 text-xs font-semibold text-white/80 transition hover:border-white/40 disabled:opacity-50 md:min-h-0"
             >
               {pending === "toggle" ? (
@@ -1115,7 +1121,7 @@ function EventRow({
         ) : (
           <button
             type="button"
-            disabled={pending === "del" || !confirm}
+            disabled={pending !== null || !confirm}
             onClick={() =>
               act(
                 () =>
@@ -1154,6 +1160,35 @@ function EventRow({
       {/* T-26：展開後的報名名單（fetched on demand；失敗可重試） */}
       {rosterOpen && registeredCount !== null && registeredCount > 0 && (
         <EventRoster eventId={ev.id} />
+      )}
+
+      {unpublishOpen && (
+        <ConfirmDialog
+          title="確認下架活動？"
+          description={
+            <div className="space-y-1.5">
+              <p className="break-words font-semibold text-white">{ev.title}</p>
+              <p className="text-xs text-amber-200/90">
+                下架後活動會切回草稿，並從前台列表隱藏（日後可隨時重新上架）。
+              </p>
+            </div>
+          }
+          confirmLabel="確定下架"
+          tone="warn"
+          pending={pending === "toggle"}
+          onCancel={() => setUnpublishOpen(false)}
+          onConfirm={() => {
+            void act(
+              () =>
+                patchJson("/api/admin/events", {
+                  id: ev.id,
+                  status: "draft",
+                  statusOnly: true,
+                }),
+              "toggle"
+            ).finally(() => setUnpublishOpen(false));
+          }}
+        />
       )}
     </div>
   );

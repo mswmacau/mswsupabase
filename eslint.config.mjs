@@ -12,6 +12,13 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Third-party vendored OCR runtime bundles:
+    "public/tesseract/**",
+    // Local tool profiles, audit dumps, and upload temps:
+    "MuseWorkspace_shared_sql-chrome-*/**",
+    "_audit/**",
+    ".workbuddy/**",
+    ".tmp.driveupload/**",
   ]),
 ]);
 

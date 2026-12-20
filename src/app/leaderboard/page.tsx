@@ -32,10 +32,19 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function LeaderboardPage({
   searchParams,
 }: {
-  searchParams: Promise<{ m?: string }>;
+  searchParams: Promise<{ m?: string | string[] }>;
 }) {
   const { m } = await searchParams;
-  const month = m && /^\d{4}-\d{2}$/.test(m) ? m : currentMonth();
+  const rawMonth = Array.isArray(m) ? m[0] : m;
+  const monthMatch =
+    typeof rawMonth === "string"
+      ? /^(\d{4})-(0[1-9]|1[0-2])$/.exec(rawMonth)
+      : null;
+  const monthYear = monthMatch ? Number(monthMatch[1]) : 0;
+  const month =
+    monthMatch && monthYear >= 2024 && monthYear <= 2100
+      ? rawMonth!
+      : currentMonth();
 
   // F-L3：上個月榜單重用同一個 getCachedMonthlyLeaderboard（60 秒 cache），
   // 只係傳唔同嘅 YYYY-MM，唔加新 query function、唔改 DB。

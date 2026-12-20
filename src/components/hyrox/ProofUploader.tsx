@@ -95,7 +95,7 @@ export function ProofUploader({
         ref={fileRef}
         id="hyrox-proof"
         type="file"
-        accept={RULES.ALLOWED_IMAGE_TYPES.filter((t) => t !== "image/heic").join(",")}
+        accept={RULES.ALLOWED_IMAGE_TYPES.join(",")}
         className="hidden"
         disabled={isDisabled}
         onChange={(e) => {

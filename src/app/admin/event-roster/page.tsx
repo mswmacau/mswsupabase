@@ -151,6 +151,16 @@ function paymentLabel(status: string | null): { text: string; cls: string } {
   }
 }
 
+const QUERY_CHUNK_SIZE = 80;
+
+function chunkIds<T>(list: T[], size = QUERY_CHUNK_SIZE): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < list.length; i += size) {
+    chunks.push(list.slice(i, i + size));
+  }
+  return chunks;
+}
+
 export default async function AdminEventRosterPage({
   searchParams,
 }: {
@@ -215,17 +225,21 @@ export default async function AdminEventRosterPage({
     const ids = rows.map((r) => r.user_id);
 
     if (ids.length > 0) {
-      const { data: profilesRaw } = await supabase
-        .from("profiles")
-        .select("id, display_name, full_name, phone")
-        .in("id", ids);
-      for (const p of (profilesRaw ?? []) as {
-        id: string;
-        display_name: string | null;
-        full_name: string | null;
-        phone: string | null;
-      }[]) {
-        names.set(p.id, { name: p.full_name || p.display_name || "（未命名）", phone: p.phone });
+      const idBatches = chunkIds(ids);
+
+      for (const batch of idBatches) {
+        const { data: profilesRaw } = await supabase
+          .from("profiles")
+          .select("id, display_name, full_name, phone")
+          .in("id", batch);
+        for (const p of (profilesRaw ?? []) as {
+          id: string;
+          display_name: string | null;
+          full_name: string | null;
+          phone: string | null;
+        }[]) {
+          names.set(p.id, { name: p.full_name || p.display_name || "（未命名）", phone: p.phone });
+        }
       }
 
       /*
@@ -233,40 +247,47 @@ export default async function AdminEventRosterPage({
        * migration 未貼時整支查詢會報 42703：退回只查 payment_status，
        * 名單照常可用（方案欄顯示「—」），不要整頁 500。
        */
-      const regQuery = (columns: string) =>
+      const regQuery = (batch: string[], columns: string) =>
         supabase
           .from("event_registrations")
           .select(columns)
           .eq("event_id", currentId)
-          .in("user_id", ids);
+          .in("user_id", batch);
 
-      let regResult = await regQuery(
-        "user_id, payment_status, selected_tier_label, payment_amount_cents, custom_answers"
-      );
-      if (regResult.error) {
-        regResult = await regQuery("user_id, payment_status");
-      }
-      for (const r of (regResult.data ?? []) as unknown as {
-        user_id: string;
-        payment_status: string | null;
-        selected_tier_label?: string | null;
-        payment_amount_cents?: number | null;
-        custom_answers?: unknown;
-      }[]) {
-        payments.set(r.user_id, {
-          status: r.payment_status,
-          tierLabel:
-            typeof r.selected_tier_label === "string" &&
-            r.selected_tier_label.trim() !== ""
-              ? r.selected_tier_label
-              : null,
-          amountCents:
-            typeof r.payment_amount_cents === "number" &&
-            Number.isFinite(r.payment_amount_cents)
-              ? Math.trunc(r.payment_amount_cents)
-              : null,
-          answers: readAnswerEntries(r.custom_answers),
-        });
+      let useBasicRegColumns = false;
+      for (const batch of idBatches) {
+        let regResult = useBasicRegColumns
+          ? await regQuery(batch, "user_id, payment_status")
+          : await regQuery(
+              batch,
+              "user_id, payment_status, selected_tier_label, payment_amount_cents, custom_answers"
+            );
+        if (!useBasicRegColumns && regResult.error) {
+          useBasicRegColumns = true;
+          regResult = await regQuery(batch, "user_id, payment_status");
+        }
+        for (const r of (regResult.data ?? []) as unknown as {
+          user_id: string;
+          payment_status: string | null;
+          selected_tier_label?: string | null;
+          payment_amount_cents?: number | null;
+          custom_answers?: unknown;
+        }[]) {
+          payments.set(r.user_id, {
+            status: r.payment_status,
+            tierLabel:
+              typeof r.selected_tier_label === "string" &&
+              r.selected_tier_label.trim() !== ""
+                ? r.selected_tier_label
+                : null,
+            amountCents:
+              typeof r.payment_amount_cents === "number" &&
+              Number.isFinite(r.payment_amount_cents)
+                ? Math.trunc(r.payment_amount_cents)
+                : null,
+            answers: readAnswerEntries(r.custom_answers),
+          });
+        }
       }
     }
 

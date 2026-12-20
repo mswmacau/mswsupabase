@@ -17,6 +17,7 @@
 
 /** 0–1 → 「21%」 */
 export function fmtPct(rate: number): string {
+  if (!Number.isFinite(rate)) return "—";
   return `${Math.round(rate * 100)}%`;
 }
 
@@ -30,12 +31,14 @@ export function fmtPct(rate: number): string {
  * 兩支並存是刻意的：改 fmtPct 語意會波及活動、優惠、頁面流量等既有區塊。
  */
 export function pct1(value: number): string {
+  if (!Number.isFinite(value)) return "—";
   const rounded = Math.round(value * 10) / 10;
   return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)}%`;
 }
 
 /** 毫秒 → 「14 秒」／「1 分 30 秒」 */
 export function fmtDwell(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "—";
   const totalSec = Math.round(ms / 1000);
   if (totalSec < 60) return `${totalSec} 秒`;
   const min = Math.floor(totalSec / 60);
@@ -293,10 +296,10 @@ export function BarRows({
 
   return (
     <ul className="space-y-2.5" aria-label={ariaLabel}>
-      {rows.map((r) => {
+      {rows.map((r, i) => {
         const pct = (r.value / max) * 100;
         return (
-          <li key={r.label} className="flex items-center gap-3">
+          <li key={`${r.label}-${i}`} className="flex items-center gap-3">
             <span
               className="w-28 shrink-0 truncate text-xs text-white/70"
               title={r.label}

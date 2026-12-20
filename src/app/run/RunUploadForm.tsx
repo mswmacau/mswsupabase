@@ -283,7 +283,7 @@ export function RunUploadForm({
           id="screenshot"
           name="screenshot"
           type="file"
-          accept={RULES.ALLOWED_IMAGE_TYPES.filter((t) => t !== "image/heic").join(",")}
+          accept={RULES.ALLOWED_IMAGE_TYPES.join(",")}
           /*
             ISSUE-71 的真正原因：這個 input 是 hidden，卻又掛了 required。
             瀏覽器驗證失敗時要對它顯示提示氣泡，但 hidden 元素無法聚焦，
