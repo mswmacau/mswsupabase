@@ -1,19 +1,25 @@
 /**
  * src/app/races/[slug]/page.tsx — 單場 HYROX 賽事公開頁（Server Component）
  *
- * 狀態機（資料來自 events.status，賽事以 series='race' 標記）：
+ * 狀態機（資料來自 events.status，賽事以 series='race' 標記；§4.D 賽後模式）：
  *   open     → 報名資訊 ＋「報名」按鈕（/races/[slug]/register）
- *   closed   → 「報名已截止」＋ 交通住宿說明（不顯示報名按鈕）
- *   photos   → 大按鈕「睇比賽相片」（外鏈新視窗，站內不嵌圖）
+ *   closed   → 未完賽：「報名已截止」；已完賽：「賽事已結束」（＋未有相簿時「相片整理中，稍後公佈」）
+ *   photos   → 管理員提前公開相簿 override（相片回顧區）
  *   draft / archived → notFound()
+ *   status='open' 但已過截止或已完賽 → _data.ts 的 toStatus 已轉 closed
  *
- * 文案規則：頁面骨架用中性文字（日程與組別／交通與住宿／費用說明／注意事項），
+ * 文案規則：頁面骨架用中性文字（日程與組別／攝影收費服務說明／費用說明／注意事項／資料來源），
  *   賽事名稱、日期、地點、組別名、費用、注意事項全部來自資料庫，
  *   這裡不發明任何賽事內容。
  *
- * 隱私紅線：本頁只渲染彙總數字（人數／人次／座位數），
- *   不存在姓名、email、電話、user_id。資料層 src/app/races/_data.ts
- *   只白名單 select 彙總欄位，拿不到就整塊隱藏（絕不顯示 0）。
+ * 【§12 公開頁零數字】本頁唔再渲染任何統計數字（站主 2026-12-21 22:27 取消公開統計卡：
+ *   頂部三張統計卡、每組人數、「交通與住宿」區塊全部唔出；
+ *   `_data.ts` 仍然讀 race_summary 但 JSX 唔顯示，日後要復原只需加返 JSX）。
+ *
+ * 【§14 我的賽事進度】`RaceStagesCard` 只收 props、唔自己查：
+ *   登入者才用帶 cookie 的 server client 查自己那一筆（getMyRaceRegistrations 已帶 user_id + RLS）；
+ *   訪客一律唔查 race_registrations，HTML 內只有「登入後查看你的報名」。
+ *   摘要只顯示 4 行（參賽組別／隊友／攝影收費服務／報名狀態），唔顯示姓名、電話、email、admin_note。
  *
  * 手機 390 為設計基準；桌面才把「日程與組別」分成三欄。
  */
@@ -24,7 +30,6 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
   ArrowRight,
-  Bus,
   CalendarDays,
   Camera,
   ChevronLeft,
@@ -32,12 +37,22 @@ import {
   ExternalLink,
   Info,
   MapPin,
-  Route,
-  Users,
   Wallet,
 } from "lucide-react";
-import { formatRaceDate, getRace, getRaceAlbumLinks } from "../_data";
+import {
+  formatRaceDate,
+  getRace,
+  getRaceAlbumLinks,
+  raceHasAlbum,
+  raceIsOver,
+  raceShowsAlbum,
+} from "../_data";
 import { RaceStatusPill } from "../_components/RaceStatusPill";
+import { RaceStagesCard } from "../_components/RaceStagesCard";
+import { RaceAlbumLinks } from "../_components/RaceAlbumLinks";
+import { getCurrentUser } from "@/lib/supabase/server";
+import { getMyRaceRegistrations } from "@/lib/races";
+import { publicAssetUrl } from "@/lib/assets";
 /* 公開頁視覺語彙（觸控 44 / 卡片三級 / 白圈 focus） */
 import "../../public-ui.css";
 
@@ -64,16 +79,21 @@ function dayLabel(iso: string): string {
 
 /** 區塊抬頭（骨架文字，內容全部由資料庫來） */
 function Section({
+  id,
   title,
   icon,
   children,
 }: {
+  id?: string;
   title: string;
   icon: ReactNode;
   children: ReactNode;
 }) {
   return (
-    <section className="mt-10 border-t border-white/10 pt-6 md:mt-12 md:pt-8">
+    <section
+      id={id}
+      className="mt-10 scroll-mt-24 border-t border-white/10 pt-6 md:mt-12 md:pt-8"
+    >
       <h2 className="flex items-center gap-2 text-sm font-bold text-white/50">
         <span className="flex-shrink-0" aria-hidden>
           {icon}
@@ -132,12 +152,29 @@ export async function generateMetadata({
 export default async function RacePage({ params }: PageProps) {
   const { slug } = await params;
   const race = await getRace(slug);
-  const albumLinks = race ? await getRaceAlbumLinks(race.id) : [];
   if (!race) notFound();
 
+  const albumLinks = await getRaceAlbumLinks(race.id);
+
+  /*
+   * §14.2.1：登入者才查自己那一筆（user.id 由 session 來，冇任何 query param 可指定別人）；
+   * getMyRaceRegistrations 內部再 .eq("user_id", uid)，RLS 只放行本人。
+   * 訪客（user === null）唔發任何 race_registrations 查詢。
+   * 只取本場：getMyRaceRegistrations 回傳上限 50 筆，本地按 event_id 篩選
+   * （唔依賴 lib/races 的額外 params，日後它加了 eventId 選項都照兼容）。
+   */
+  const user = await getCurrentUser();
+  const myRegistrations = user ? await getMyRaceRegistrations(user.id) : [];
+  const myRegistration = user
+    ? (myRegistrations.find((r) => r.event_id === race.id) ?? null)
+    : null;
+
   const dateLabel = formatRaceDate(race);
-  const stats = race.stats;
   const feeText = race.feeNote ?? race.body;
+  const coverUrl = publicAssetUrl(race.coverPath);
+  const over = raceIsOver(race);
+  const hasAlbum = raceHasAlbum(race, albumLinks);
+  const showAlbum = raceShowsAlbum(race, albumLinks) && hasAlbum;
 
   return (
     <main className="pub-shell container-msw pt-24 pb-16 md:pt-32 md:pb-20">
@@ -150,6 +187,21 @@ export default async function RacePage({ params }: PageProps) {
           <ChevronLeft size={16} aria-hidden />
           所有賽事
         </Link>
+
+        {/* 封面圖（events.cover_path；有就出，冇就整塊唔渲染） */}
+        {coverUrl && (
+          <div className="mt-3 overflow-hidden border border-white/10 bg-white/[0.03]">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={coverUrl}
+              alt={`${race.title} 封面圖`}
+              width={1600}
+              height={900}
+              decoding="async"
+              className="aspect-[16/9] w-full object-cover"
+            />
+          </div>
+        )}
 
         {/* 1. 標題區 */}
         <header className="mt-2">
@@ -176,46 +228,36 @@ export default async function RacePage({ params }: PageProps) {
           </div>
         </header>
 
-        {/* 2. 摘要數字：只讀彙總，拿不到整塊不顯示（絕不顯示 0） */}
-        {stats && (
-          <dl className="mt-8 grid grid-cols-3 gap-2.5 sm:gap-3">
-            {stats.registered !== null && (
-              <div className="border border-white/10 bg-white/[0.03] px-3 py-3">
-                <dt className="flex items-center gap-1.5 text-[11px] text-white/50">
-                  <Users size={12} aria-hidden className="flex-shrink-0" />
-                  報名人數
-                </dt>
-                <dd className="tnum mt-1 text-xl font-black leading-none text-white sm:text-2xl">
-                  {stats.registered}
-                </dd>
-              </div>
+        {/* 2. 我的賽事進度（§14 三段總覽：① 賽前統計 → ② 賽前準備 → ③ 賽後回顧） */}
+        <RaceStagesCard
+          race={race}
+          albumLinks={albumLinks}
+          signedIn={Boolean(user)}
+          registration={myRegistration}
+        />
+
+        {/* 3. 相片回顧（§4.D／§9.3；已完賽有相簿或管理員 photos override 才出） */}
+        {showAlbum && (
+          <Section id="album" title="相片回顧" icon={<Camera size={15} />}>
+            {race.albumUrl && (
+              <a
+                href={race.albumUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-base btn-vital btn-slab pub-press min-h-12 w-full !px-6 !py-3.5 text-[15px] sm:w-auto"
+              >
+                <Camera size={18} aria-hidden />
+                {race.albumLabel ?? "睇比賽相片"}
+                <ExternalLink size={15} aria-hidden />
+                <span className="sr-only">（另開新視窗）</span>
+              </a>
             )}
-            {stats.totalEntries !== null && (
-              <div className="border border-white/10 bg-white/[0.03] px-3 py-3">
-                <dt className="flex items-center gap-1.5 text-[11px] text-white/50">
-                  <Route size={12} aria-hidden className="flex-shrink-0" />
-                  總人次
-                </dt>
-                <dd className="tnum mt-1 text-xl font-black leading-none text-white sm:text-2xl">
-                  {stats.totalEntries}
-                </dd>
-              </div>
-            )}
-            {stats.busSeats !== null && (
-              <div className="border border-white/10 bg-white/[0.03] px-3 py-3">
-                <dt className="flex items-center gap-1.5 text-[11px] text-white/50">
-                  <Bus size={12} aria-hidden className="flex-shrink-0" />
-                  巴士座位
-                </dt>
-                <dd className="tnum mt-1 text-xl font-black leading-none text-white sm:text-2xl">
-                  {stats.busSeats}
-                </dd>
-              </div>
-            )}
-          </dl>
+            {/* 更多相簿（event_album_links；主相簿大按鈕下面的按鈕列，一律外開新視窗） */}
+            <RaceAlbumLinks links={albumLinks} />
+          </Section>
         )}
 
-        {/* 3. 日程與組別：手機分行清單、桌面三欄 */}
+        {/* 4. 日程與組別：手機分行清單、桌面三欄（§12：唔再顯示每組人數） */}
         {race.schedule && race.schedule.length > 0 && (
           <Section title="日程與組別" icon={<CalendarDays size={15} />}>
             <div className="grid gap-3 lg:grid-cols-3">
@@ -236,9 +278,6 @@ export default async function RacePage({ params }: PageProps) {
                         <span className="min-w-0 break-words text-[13px] text-white/80">
                           {d.name}
                         </span>
-                        <span className="tnum flex-shrink-0 text-[13px] font-bold text-white">
-                          {d.count} 人
-                        </span>
                       </li>
                     ))}
                   </ul>
@@ -248,28 +287,48 @@ export default async function RacePage({ params }: PageProps) {
           </Section>
         )}
 
-        {/* 4. 交通與住宿（closed 狀態也要看得到） */}
-        {race.logisticsNote && (
-          <Section title="交通與住宿" icon={<Bus size={15} />}>
-            <FreeText text={race.logisticsNote} />
+        {/* 5. 攝影收費服務說明（events.photographer_note；有值才出，§10.3／§12） */}
+        {race.photographerNote && (
+          <Section title="攝影收費服務說明" icon={<Camera size={15} />}>
+            <FreeText text={race.photographerNote} />
           </Section>
         )}
 
-        {/* 5. 費用說明 */}
+        {/* 6. 費用說明 */}
         {feeText && (
           <Section title="費用說明" icon={<Wallet size={15} />}>
             <FreeText text={feeText} />
           </Section>
         )}
 
-        {/* 6. 注意事項 */}
+        {/* 7. 注意事項 */}
         {race.notice && (
           <Section title="注意事項" icon={<Info size={15} />}>
             <FreeText text={race.notice} />
           </Section>
         )}
 
-        {/* 7. 底部 CTA：依狀態切換 */}
+        {/* 8. 資料來源（events.source_url／source_name；有來源連結才出） */}
+        {race.sourceUrl && (
+          <p
+            data-race-source
+            className="mt-10 border-t border-white/10 pt-6 text-xs leading-relaxed text-white/50"
+          >
+            資料來源：
+            <a
+              href={race.sourceUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-11 items-center gap-1 align-middle font-semibold text-white/70 underline-offset-4 transition hover:text-white hover:underline"
+            >
+              {race.sourceName ?? "官方網站"}
+              <ExternalLink size={12} aria-hidden />
+              <span className="sr-only">（另開新視窗）</span>
+            </a>
+          </p>
+        )}
+
+        {/* 9. 底部 CTA：依狀態切換（§4.D 賽後三態） */}
         <div className="mt-12 border-t border-white/10 pt-8">
           {race.status === "open" && (
             <>
@@ -286,52 +345,28 @@ export default async function RacePage({ params }: PageProps) {
             </>
           )}
 
-          {race.status === "closed" && (
+          {race.status === "closed" && !over && (
             <p className="inline-flex items-center gap-2 border border-white/10 bg-white/[0.03] px-4 py-3 text-sm font-bold text-white/70">
               <Info size={16} aria-hidden className="flex-shrink-0" />
               報名已截止
             </p>
           )}
 
-          {race.status === "photos" && race.albumUrl && (
-            <a
-              href={race.albumUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn-base btn-vital btn-slab pub-press min-h-12 w-full !px-6 !py-3.5 text-[15px] sm:w-auto"
-            >
-              <Camera size={18} aria-hidden />
-              {race.albumLabel ?? "睇比賽相片"}
-              <ExternalLink size={15} aria-hidden />
-              <span className="sr-only">（另開新視窗）</span>
-            </a>
-          )}
-
-          {/* 更多相簿（event_album_links；主相簿按鈕零改動，其下的按鈕列）。
-              一律外開新視窗——主流雲相簿的 X-Frame-Options 都擋 iframe，
-              嵌入只會得到空白框（方案 §3.1 定案）。無連結 → 整段零渲染。 */}
-          {race.status === "photos" && albumLinks.length > 0 && (
-            <div className="mt-4">
-              <p className="text-xs font-bold uppercase tracking-[0.18em] text-white/45">
-                更多相簿
+          {over && (
+            <>
+              <p
+                data-race-ended
+                className="inline-flex items-center gap-2 border border-white/10 bg-white/[0.03] px-4 py-3 text-sm font-bold text-white/70"
+              >
+                <Info size={16} aria-hidden className="flex-shrink-0" />
+                賽事已結束
               </p>
-              <ul className="mt-3 flex flex-wrap gap-2">
-                {albumLinks.map((link) => (
-                  <li key={link.id} className="min-w-0">
-                    <a
-                      href={link.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="slab inline-flex min-h-11 max-w-full items-center gap-1.5 border border-white/15 bg-white/[0.03] px-4 py-2 text-sm text-white/80 transition hover:border-white/40 hover:text-white"
-                    >
-                      <span className="min-w-0 truncate">{link.label}</span>
-                      <ExternalLink size={13} aria-hidden className="flex-none" />
-                      <span className="sr-only">（另開新視窗）</span>
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </div>
+              {!showAlbum && (
+                <p className="mt-3 text-sm font-semibold text-white/55">
+                  相片整理中，稍後公佈
+                </p>
+              )}
+            </>
           )}
         </div>
       </div>

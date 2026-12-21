@@ -38,6 +38,7 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
+  Camera,
   Check,
   CheckCircle2,
   Loader2,
@@ -70,12 +71,16 @@ export type RegisterInitial = {
   full_name: string;
   phone: string;
   gender: "male" | "female" | null;
+  /* §12（2026-12-21 22:27）：交通／住宿 5 欄本期唔收集（前台唔再送、API 唔再收）；
+     欄位留著對齊 DB 同 register/page.tsx 既有 initial（唔使跟改）。 */
   needs_bus: boolean;
   bus_seats: number;
   needs_lodging: boolean;
   lodging_people: number;
   lodging_nights: number;
   member_note: string;
+  /** 攝影收費服務（§12.1.7；a 檔未貼／舊資料 → false＝「不需要」預設） */
+  needs_photographer: boolean;
   entries: RegisterEntry[];
   /** 已有付款截圖（編輯模式顯示「已上載」） */
   hasProof: boolean;
@@ -95,6 +100,8 @@ type Props = {
   feeCents: number | null;
   /** 收款二維碼完整網址；null = 站主沒設 */
   qrUrl: string | null;
+  /** 攝影收費服務說明（events.photographer_note；有值才顯示，§10.3） */
+  photographerNote?: string | null;
 };
 
 type SuccessKind = "created" | "updated";
@@ -153,7 +160,7 @@ const PROOF_COMPRESS: CompressOptions = {
   maxBytes: PROOF_MAX_BYTES,
 };
 
-const STEP_TITLES = ["個人資料", "參賽項目", "交通與住宿"] as const;
+const STEP_TITLES = ["個人資料", "參賽項目", "攝影收費服務"] as const;
 
 /** 每個欄位屬於哪一步（後端回 fields 時要跳回正確的一步） */
 const FIELD_STEP: Record<string, 1 | 2 | 3> = {
@@ -161,11 +168,7 @@ const FIELD_STEP: Record<string, 1 | 2 | 3> = {
   phone: 1,
   gender: 1,
   entries: 2,
-  needs_bus: 3,
-  bus_seats: 3,
-  needs_lodging: 3,
-  lodging_people: 3,
-  lodging_nights: 3,
+  needs_photographer: 3,
   member_note: 3,
 };
 
@@ -189,48 +192,6 @@ function FieldError({ id, message }: { id: string; message?: string }) {
       <AlertCircle size={13} aria-hidden className="mt-0.5 flex-shrink-0" />
       <span className="min-w-0 break-words">{message}</span>
     </p>
-  );
-}
-
-/** toggle 開關：真的開關（role="switch"），不是 checkbox 造型 */
-function Toggle({
-  id,
-  checked,
-  label,
-  onChange,
-}: {
-  id: string;
-  checked: boolean;
-  label: string;
-  onChange: (next: boolean) => void;
-}) {
-  return (
-    <button
-      type="button"
-      id={id}
-      role="switch"
-      aria-checked={checked}
-      onClick={() => onChange(!checked)}
-      className="flex min-h-11 w-full items-center gap-3 text-left"
-    >
-      <span
-        aria-hidden
-        className={`relative flex h-7 w-12 flex-none items-center rounded-full border transition-colors ${
-          checked
-            ? "border-vital-bright bg-vital"
-            : "border-white/25 bg-white/10"
-        }`}
-      >
-        <span
-          className={`absolute h-5 w-5 rounded-full bg-white transition-all ${
-            checked ? "left-6" : "left-1"
-          }`}
-        />
-      </span>
-      <span className="min-w-0 break-words text-sm font-semibold text-white">
-        {label}
-      </span>
-    </button>
   );
 }
 
@@ -272,6 +233,7 @@ export function RaceRegisterForm({
   initial,
   feeCents,
   qrUrl,
+  photographerNote = null,
 }: Props) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
 
@@ -287,16 +249,9 @@ export function RaceRegisterForm({
     for (const e of initial.entries) map[e.category_id] = e.teammate_names ?? "";
     return map;
   });
-  const [needsBus, setNeedsBus] = useState(initial.needs_bus);
-  const [busSeats, setBusSeats] = useState(
-    String(initial.bus_seats > 0 ? initial.bus_seats : 1)
-  );
-  const [needsLodging, setNeedsLodging] = useState(initial.needs_lodging);
-  const [lodgingPeople, setLodgingPeople] = useState(
-    String(initial.lodging_people > 0 ? initial.lodging_people : 1)
-  );
-  const [lodgingNights, setLodgingNights] = useState(
-    String(initial.lodging_nights > 0 ? initial.lodging_nights : 1)
+  /* §12：交通／住宿 5 個 state 已移除（本期唔收集）；第 3 步只收攝影收費服務二選一 */
+  const [needsPhotographer, setNeedsPhotographer] = useState(
+    initial.needs_photographer
   );
   const [memberNote, setMemberNote] = useState(initial.member_note);
 
@@ -396,23 +351,11 @@ export function RaceRegisterForm({
 
   const validateStep3 = useCallback((): Record<string, string> => {
     const errs: Record<string, string> = {};
-    if (needsBus) {
-      const seats = Number(busSeats);
-      if (!Number.isInteger(seats) || seats < 1 || seats > 20)
-        errs.bus_seats = "座位數必須介於 1 到 20。";
-    }
-    if (needsLodging) {
-      const people = Number(lodgingPeople);
-      if (!Number.isInteger(people) || people < 1 || people > 20)
-        errs.lodging_people = "人數必須介於 1 到 20。";
-      const nights = Number(lodgingNights);
-      if (!Number.isInteger(nights) || nights < 1 || nights > 30)
-        errs.lodging_nights = "晚數必須介於 1 到 30。";
-    }
+    /* 攝影收費服務（needs_photographer）唔強制、唔加錯誤：預設 false＝「不需要」已選中 */
     if (cpLength(memberNote) > NOTE_MAX)
       errs.member_note = `備註最多 ${NOTE_MAX} 個字。`;
     return errs;
-  }, [needsBus, busSeats, needsLodging, lodgingPeople, lodgingNights, memberNote]);
+  }, [memberNote]);
 
   /** 把錯誤顯示出來並跳到「第一個錯誤所在的那一步」 */
   const showErrors = useCallback((errs: Record<string, string>) => {
@@ -530,11 +473,8 @@ export function RaceRegisterForm({
       full_name: fullName.trim(),
       phone: phone.trim(),
       gender,
-      needs_bus: needsBus,
-      bus_seats: needsBus ? Number(busSeats) : 0,
-      needs_lodging: needsLodging,
-      lodging_people: needsLodging ? Number(lodgingPeople) : 0,
-      lodging_nights: needsLodging ? Number(lodgingNights) : 0,
+      /* §12.3.2：needs_photographer 只認 boolean（API 白名單會再驗）；5 欄巴士／住宿唔再送 */
+      needs_photographer: needsPhotographer,
       member_note: memberNote.trim(),
       entries: selectedIds.map((id) => ({
         category_id: id,
@@ -545,11 +485,7 @@ export function RaceRegisterForm({
       fullName,
       phone,
       gender,
-      needsBus,
-      busSeats,
-      needsLodging,
-      lodgingPeople,
-      lodgingNights,
+      needsPhotographer,
       memberNote,
       selectedIds,
       selected,
@@ -676,34 +612,27 @@ export function RaceRegisterForm({
 
         <dl className="mt-5 space-y-2.5 border-t border-white/10 pt-4 text-sm">
           <div className="flex gap-3">
-            <dt className="w-16 flex-shrink-0 text-white/50">賽事</dt>
+            <dt className="w-24 flex-shrink-0 text-white/50">賽事</dt>
             <dd className="min-w-0 break-words font-semibold text-white">
               {eventTitle}
             </dd>
           </div>
           <div className="flex gap-3">
-            <dt className="w-16 flex-shrink-0 text-white/50">參賽項目</dt>
+            <dt className="w-24 flex-shrink-0 text-white/50">參賽項目</dt>
             <dd className="min-w-0 break-words text-white/85">
               {entryNames.length > 0 ? entryNames.join("、") : "—"}
             </dd>
           </div>
+          {/* §12.4.1 #61：攝影收費服務（取代原本「巴士」「住宿」兩行） */}
           <div className="flex gap-3">
-            <dt className="w-16 flex-shrink-0 text-white/50">巴士</dt>
+            <dt className="w-24 flex-shrink-0 text-white/50">攝影收費服務</dt>
             <dd className="min-w-0 break-words text-white/85">
-              {needsBus ? `${busSeats} 位` : "不需要"}
-            </dd>
-          </div>
-          <div className="flex gap-3">
-            <dt className="w-16 flex-shrink-0 text-white/50">住宿</dt>
-            <dd className="min-w-0 break-words text-white/85">
-              {needsLodging
-                ? `${lodgingPeople} 人 ${lodgingNights} 晚`
-                : "不需要"}
+              {needsPhotographer ? "需要" : "不需要"}
             </dd>
           </div>
           {needsPayment && (
             <div className="flex gap-3">
-              <dt className="w-16 flex-shrink-0 text-white/50">付款截圖</dt>
+              <dt className="w-24 flex-shrink-0 text-white/50">付款截圖</dt>
               <dd className="min-w-0 break-words text-white/85">
                 {proofDone
                   ? proofPurged
@@ -714,6 +643,11 @@ export function RaceRegisterForm({
             </div>
           )}
         </dl>
+
+        {/* §14.1.2／§14.5 #107：下一步（純文字一行，唔加連結、唔改標題） */}
+        <p className="mt-4 text-[13px] leading-relaxed text-white/60">
+          下一步：賽前準備會於賽前再在群組公佈連結，到時再填。
+        </p>
 
         {needsPayment && !proofDone && (
           <div className="mt-4 border-l-2 border-amber-400/60 bg-amber-400/[0.07] px-4 py-3">
@@ -1000,154 +934,88 @@ export function RaceRegisterForm({
         )}
       </section>
 
-      {/* ===== 第 3 步：交通與住宿 ===== */}
+      {/* ===== 第 3 步：攝影收費服務（§12.1.7 兩顆大掣二選一；交通／住宿 5 欄已撤回） ===== */}
       <section
         className="reg-step mt-6"
         hidden={step !== 3}
         aria-labelledby="reg-step3-title"
       >
         <h2 id="reg-step3-title" className="text-base font-black text-white">
-          交通與住宿
+          攝影收費服務
         </h2>
-        <p className="mt-1 text-[13px] leading-relaxed text-white/55">
-          由教練統一安排，不接受現場臨時加位。
-        </p>
 
-        <div className="mt-5 border border-white/12 bg-white/[0.03] px-3.5 py-3">
-          <Toggle
-            id="reg-needs_bus"
-            checked={needsBus}
-            label="需要來回巴士接送"
-            onChange={setNeedsBus}
-          />
-          {needsBus && (
-            <div className="mt-3 border-t border-white/10 pt-3">
-              <label htmlFor="reg-bus_seats" className="label">
-                座位數
-              </label>
+        <fieldset className="mt-5 border border-white/12 bg-white/[0.03] px-3.5 py-3">
+          <legend className="px-1 text-sm font-bold text-white">
+            攝影收費服務
+          </legend>
+          {/* 兩顆大掣（native radio + 大 label，唔用自製 JS toggle）：鍵盤／讀屏天生可用；
+              預設 false＝「不需要」已選中，唔強制、唔加錯誤（§12.1.7）。 */}
+          <div
+            role="radiogroup"
+            aria-label="攝影收費服務"
+            className="mt-1 grid gap-2 sm:grid-cols-2"
+          >
+            <label
+              data-photo-choice="need"
+              className={`flex min-h-14 cursor-pointer items-center gap-2.5 border px-3.5 py-3 transition-colors ${
+                needsPhotographer
+                  ? "border-vital-bright bg-vital/15"
+                  : "border-white/15 bg-white/[0.02] hover:border-white/30"
+              }`}
+            >
               <input
-                id="reg-bus_seats"
-                type="number"
-                inputMode="numeric"
-                min={1}
-                max={20}
-                step={1}
-                value={busSeats}
-                onChange={(e) => setBusSeats(e.target.value)}
-                onBlur={() => {
-                  const n = Number(busSeats);
-                  setBusSeats(
-                    String(
-                      Number.isInteger(n) && n >= 1 && n <= 20
-                        ? n
-                        : initial.bus_seats > 0
-                          ? initial.bus_seats
-                          : 1
-                    )
-                  );
-                }}
-                aria-invalid={Boolean(fieldErrors.bus_seats)}
-                aria-describedby={
-                  fieldErrors.bus_seats ? "reg-err-bus_seats" : undefined
-                }
-                className={inputCls("bus_seats")}
+                type="radio"
+                name="needs_photographer"
+                value="yes"
+                checked={needsPhotographer}
+                onChange={() => setNeedsPhotographer(true)}
+                className="h-5 w-5 flex-none accent-[var(--color-vital)]"
               />
-              <FieldError
-                id="reg-err-bus_seats"
-                message={fieldErrors.bus_seats}
+              <span className="min-w-0 break-words text-[15px] font-semibold text-white">
+                需要攝影收費服務
+              </span>
+            </label>
+            <label
+              data-photo-choice="no"
+              className={`flex min-h-14 cursor-pointer items-center gap-2.5 border px-3.5 py-3 transition-colors ${
+                !needsPhotographer
+                  ? "border-vital-bright bg-vital/15"
+                  : "border-white/15 bg-white/[0.02] hover:border-white/30"
+              }`}
+            >
+              <input
+                type="radio"
+                name="needs_photographer"
+                value="no"
+                checked={!needsPhotographer}
+                onChange={() => setNeedsPhotographer(false)}
+                className="h-5 w-5 flex-none accent-[var(--color-vital)]"
               />
-            </div>
-          )}
-        </div>
+              <span className="min-w-0 break-words text-[15px] font-semibold text-white">
+                不需要
+              </span>
+            </label>
+          </div>
+          <p className="mt-3 text-[13px] leading-relaxed text-white/55">
+            如需要，我們會安排攝影師到場，賽後於賽事頁公開相片連結。
+          </p>
+        </fieldset>
 
-        <div className="mt-3 border border-white/12 bg-white/[0.03] px-3.5 py-3">
-          <Toggle
-            id="reg-needs_lodging"
-            checked={needsLodging}
-            label="需要代訂住宿"
-            onChange={setNeedsLodging}
-          />
-          {needsLodging && (
-            <div className="mt-3 grid grid-cols-2 gap-3 border-t border-white/10 pt-3">
-              <div className="min-w-0">
-                <label htmlFor="reg-lodging_people" className="label">
-                  人數
-                </label>
-                <input
-                  id="reg-lodging_people"
-                  type="number"
-                  inputMode="numeric"
-                  min={1}
-                  max={20}
-                  step={1}
-                  value={lodgingPeople}
-                  onChange={(e) => setLodgingPeople(e.target.value)}
-                  onBlur={() => {
-                    const n = Number(lodgingPeople);
-                    setLodgingPeople(
-                      String(
-                        Number.isInteger(n) && n >= 1 && n <= 20
-                          ? n
-                          : initial.lodging_people > 0
-                            ? initial.lodging_people
-                            : 1
-                      )
-                    );
-                  }}
-                  aria-invalid={Boolean(fieldErrors.lodging_people)}
-                  aria-describedby={
-                    fieldErrors.lodging_people
-                      ? "reg-err-lodging_people"
-                      : undefined
-                  }
-                  className={inputCls("lodging_people")}
-                />
-                <FieldError
-                  id="reg-err-lodging_people"
-                  message={fieldErrors.lodging_people}
-                />
-              </div>
-              <div className="min-w-0">
-                <label htmlFor="reg-lodging_nights" className="label">
-                  晚數
-                </label>
-                <input
-                  id="reg-lodging_nights"
-                  type="number"
-                  inputMode="numeric"
-                  min={1}
-                  max={30}
-                  step={1}
-                  value={lodgingNights}
-                  onChange={(e) => setLodgingNights(e.target.value)}
-                  onBlur={() => {
-                    const n = Number(lodgingNights);
-                    setLodgingNights(
-                      String(
-                        Number.isInteger(n) && n >= 1 && n <= 30
-                          ? n
-                          : initial.lodging_nights > 0
-                            ? initial.lodging_nights
-                            : 1
-                      )
-                    );
-                  }}
-                  aria-invalid={Boolean(fieldErrors.lodging_nights)}
-                  aria-describedby={
-                    fieldErrors.lodging_nights
-                      ? "reg-err-lodging_nights"
-                      : undefined
-                  }
-                  className={inputCls("lodging_nights")}
-                />
-                <FieldError
-                  id="reg-err-lodging_nights"
-                  message={fieldErrors.lodging_nights}
-                />
-              </div>
-            </div>
-          )}
-        </div>
+        {/* 攝影收費服務說明（events.photographer_note；有值才顯示，§10.3） */}
+        {photographerNote && (
+          <div
+            data-photographer-note
+            className="mt-4 border border-white/12 bg-white/[0.03] px-3.5 py-3"
+          >
+            <h3 className="flex items-center gap-1.5 text-sm font-bold text-white">
+              <Camera size={15} aria-hidden className="flex-none text-white/70" />
+              攝影收費服務說明
+            </h3>
+            <p className="mt-2 max-w-3xl whitespace-pre-line break-words text-[13px] leading-relaxed text-white/70">
+              {photographerNote}
+            </p>
+          </div>
+        )}
 
         <div className="mt-4">
           <label htmlFor="reg-member_note" className="label">

@@ -47,6 +47,7 @@ import { publicAssetUrl } from "@/lib/assets";
 import { registrationRef } from "@/lib/ref-code";
 import { PaymentBadge } from "@/components/hyrox/PaymentBadge";
 import { loadPastEvents } from "@/components/hyrox/data";
+import { HyroxTabs } from "@/components/hyrox/HyroxTabs";
 import {
   HYROX_GROUP_OPTIONS,
   HYROX_STATIONS,
@@ -116,6 +117,11 @@ export default async function HyroxPage() {
 
   return (
     <div className="pub-shell pb-16 pt-20 md:pb-20 md:pt-24">
+      {/* HYROX hub 分頁條（§2.2／§14）：戶外 HYROX 訓練（本頁）／HYROX 比賽場次（/races） */}
+      <div className="container-msw relative z-10 pt-4 md:pt-6">
+        <HyroxTabs active="training" />
+      </div>
+
       {/* ===== 0. 輪播（需求 5）：沒有 HYROX 輪播圖時整塊不渲染 =====
           手機 4:3、桌面 16:9；有手機版圖走 <picture>，沒有就回退桌面圖。 */}
       {hyroxSlides.length > 0 && (

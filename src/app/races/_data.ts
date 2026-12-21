@@ -64,6 +64,8 @@ export type Race = {
   slug: string;
   title: string;
   location: string | null;
+  /** 封面圖在 site-assets 內的相對路徑（events.cover_path；有就出） */
+  coverPath: string | null;
   /** "YYYY-MM-DD" */
   dateStart: string;
   /** "YYYY-MM-DD"，單日賽事為 null */
@@ -76,6 +78,11 @@ export type Race = {
   feeNote: string | null;
   notice: string | null;
   body: string | null;
+  /** 攝影收費服務說明（events.photographer_note；a 檔未貼 → null，整塊唔出） */
+  photographerNote: string | null;
+  /** 官方資料來源（events.source_url／source_name；有 source_url 才出） */
+  sourceUrl: string | null;
+  sourceName: string | null;
   /** null = promo_on_home 欄位不存在（DDL 未執行） */
   promoOnHome: boolean | null;
   stats: RaceStats | null;
@@ -166,14 +173,54 @@ function devFakeRaces(): Race[] {
     if (!Array.isArray(parsed)) return [];
     return parsed.filter(isRace).map((r) => ({
       ...r,
+      coverPath: r.coverPath ?? null,
       stats: r.stats ?? null,
       schedule: r.schedule ?? null,
       albumLabel: r.albumLabel ?? null,
       promoOnHome: r.promoOnHome ?? true,
+      photographerNote: r.photographerNote ?? null,
+      sourceUrl: r.sourceUrl ?? null,
+      sourceName: r.sourceName ?? null,
     }));
   } catch {
     return [];
   }
+}
+
+/** 賽後自動相簿（§4.D／§9.3 單一事實來源）：比賽最後一日的翌日開始算「已完賽」 */
+export function raceIsOver(race: {
+  dateStart: string;
+  dateEnd?: string | null;
+}): boolean {
+  const last = race.dateEnd ?? race.dateStart;
+  if (!last) return false;
+  return last < macauToday();
+}
+
+/** 別名（規格用語 raceOver；同一個判斷） */
+export const raceOver = raceIsOver;
+
+/** 有冇相簿：主相簿（events.album_url）或「更多相簿」（event_album_links）任一有值 */
+export function raceHasAlbum(
+  race: Pick<Race, "albumUrl">,
+  albumLinks: readonly unknown[] | number = 0
+): boolean {
+  const n = typeof albumLinks === "number" ? albumLinks : albumLinks.length;
+  return Boolean(race.albumUrl) || n > 0;
+}
+
+/**
+ * 賽後模式判定（§4.D）：
+ *   status === 'photos'（管理員提前公開 override）→ 出
+ *   已完賽（raceIsOver）而且有相簿 → 出
+ */
+export function raceShowsAlbum(
+  race: Pick<Race, "status" | "albumUrl" | "dateStart" | "dateEnd">,
+  albumLinks: readonly unknown[] | number = 0
+): boolean {
+  return (
+    race.status === "photos" || (raceIsOver(race) && raceHasAlbum(race, albumLinks))
+  );
 }
 
 function isRace(v: unknown): v is Race {
@@ -241,7 +288,11 @@ function formatFeeCents(cents: number | null): string | null {
  * 只有 series='race' 才是賽事，不能靠標題猜。
  * ===================================================================== */
 
-const FULL_COLUMNS = [
+/**
+ * 舊 FULL（migration-races 已貼、a 檔未貼）＋ cover_path（base schema 已有）。
+ * §10.3.3：a 檔未貼時查 FULL 會 42703 → 退呢組（其餘欄位齊全，只少幾個新說明／來源欄）。
+ */
+const LEGACY_COLUMNS = [
   "id",
   "title",
   "body",
@@ -257,7 +308,11 @@ const FULL_COLUMNS = [
   "promo_on_home",
   "registration_deadline",
   "logistics_note",
+  "cover_path",
 ].join(",");
+
+/** migration-20261221a 的 3 個新欄：photographer_note／source_url／source_name */
+const FULL_COLUMNS = `${LEGACY_COLUMNS},photographer_note,source_url,source_name`;
 
 const MID_COLUMNS = [
   "id",
@@ -297,6 +352,10 @@ async function loadRaces(supabase: SupabaseClient): Promise<Loaded> {
   const full = await selectRows(supabase, FULL_COLUMNS);
   if (full) return { rows: full, seriesKnown: true };
 
+  // a 檔未貼：退 LEGACY（唔可以直接退 MID，否則 logistics_note／album_url 一齊消失）
+  const legacy = await selectRows(supabase, LEGACY_COLUMNS);
+  if (legacy) return { rows: legacy, seriesKnown: true };
+
   const mid = await selectRows(supabase, MID_COLUMNS);
   if (mid) return { rows: mid, seriesKnown: true };
 
@@ -311,15 +370,23 @@ async function loadRaces(supabase: SupabaseClient): Promise<Loaded> {
  *   open / closed / photos → 原樣
  *   published             → open（舊資料相容）
  *   draft / archived / 其他 → null（不公開）
- * 另外：status='open' 但已過 registration_deadline → 視為 closed
- *   （與 migration 的 race_event_accepting() 同口徑，避免顯示一顆報不了的按鈕）
+ * 另外：
+ *   · status='open' 但已過 registration_deadline → closed
+ *     （與 migration 的 race_event_accepting() 同口徑，避免顯示一顆報不了的按鈕）
+ *   · status='open' 但賽事已完賽（raceIsOver，§4.D）→ closed
+ *     （避免已完賽仍顯示「報名」按鈕；photos 一律照舊）
  */
-function toStatus(raw: unknown, deadlineRaw: unknown): RaceStatus | null {
+function toStatus(
+  raw: unknown,
+  deadlineRaw: unknown,
+  over: boolean
+): RaceStatus | null {
   const s = typeof raw === "string" ? raw.trim().toLowerCase() : "";
   if (s !== "open" && s !== "closed" && s !== "photos") {
     return s === "published" ? "open" : null;
   }
   if (s === "open") {
+    if (over) return "closed";
     const deadline = str(deadlineRaw);
     if (deadline) {
       const t = Date.parse(deadline);
@@ -336,15 +403,19 @@ function isRaceRow(row: Row, seriesKnown: boolean): boolean {
 }
 
 function mapRow(row: Row): Race | null {
-  const status = toStatus(row.status, row.registration_deadline);
-  if (!status) return null;
-
   const title = str(row.title);
   const dateStart = str(row.event_date)?.slice(0, 10) ?? null;
   const id = str(row.id);
   if (!title || !dateStart || !id) return null;
 
   const endRaw = str(row.end_date)?.slice(0, 10) ?? null;
+  const dateEnd = endRaw && endRaw >= dateStart ? endRaw : null;
+  const status = toStatus(
+    row.status,
+    row.registration_deadline,
+    raceIsOver({ dateStart, dateEnd })
+  );
+  if (!status) return null;
 
   return {
     id,
@@ -352,8 +423,9 @@ function mapRow(row: Row): Race | null {
     slug: id,
     title,
     location: str(row.location),
+    coverPath: str(row.cover_path),
     dateStart,
-    dateEnd: endRaw && endRaw >= dateStart ? endRaw : null,
+    dateEnd,
     status,
     albumUrl: safeUrl(row.album_url),
     albumLabel: str(row.album_label),
@@ -361,6 +433,9 @@ function mapRow(row: Row): Race | null {
     feeNote: formatFeeCents(num(row.fee_cents)),
     notice: str(row.registration_note),
     body: str(row.body),
+    photographerNote: str(row.photographer_note),
+    sourceUrl: safeUrl(row.source_url),
+    sourceName: str(row.source_name),
     promoOnHome:
       typeof row.promo_on_home === "boolean" ? row.promo_on_home : null,
     stats: null,

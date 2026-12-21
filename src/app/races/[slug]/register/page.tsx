@@ -41,6 +41,7 @@ import {
 } from "../../_components/RaceRegisterForm";
 import { getCurrentProfile } from "@/lib/supabase/server";
 import { getMyRaceRegistrations, getRaceCategories } from "@/lib/races";
+import { photographerFlag } from "@/lib/race-stages";
 import { publicAssetUrl } from "@/lib/assets";
 /* 公開頁視覺語彙（觸控 44 / 白圈 focus） */
 import "../../../public-ui.css";
@@ -246,6 +247,8 @@ export default async function RaceRegisterPage({ params }: PageProps) {
     lodging_people: registration?.lodging_people ?? 1,
     lodging_nights: registration?.lodging_nights ?? 1,
     member_note: registration?.member_note ?? "",
+    /* §12.1.7：編輯模式用 /me 的 needs_photographer 預填；非 boolean（a 檔未貼）→ false（不需要） */
+    needs_photographer: photographerFlag(registration) ?? false,
     entries: (registration?.entries ?? []).map((e) => ({
       category_id: e.category_id,
       teammate_names: e.teammate_names,
@@ -257,7 +260,9 @@ export default async function RaceRegisterPage({ params }: PageProps) {
 
   return (
     <Shell race={race} dateLabel={dateLabel}>
-      <h2 className="mt-6 text-base font-black text-white">
+      {/* §14.1.1：第 1 階段（賽前統計）連結＝本頁；頁頭階段標示 */}
+      <span className="eyebrow mt-6">第 1 步：賽前統計</span>
+      <h2 className="mt-1 text-base font-black text-white">
         {registration ? "修改報名" : "新增報名"}
       </h2>
       {registration && (
@@ -290,6 +295,7 @@ export default async function RaceRegisterPage({ params }: PageProps) {
         initial={initial}
         feeCents={meta.feeCents}
         qrUrl={qrUrl}
+        photographerNote={race.photographerNote}
       />
     </Shell>
   );

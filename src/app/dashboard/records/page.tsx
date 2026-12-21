@@ -28,6 +28,7 @@ import { isCancelTooLate } from "@/lib/cancel-window";
 import { formatFinish } from "@/lib/hyrox-format";
 import type { MyHyroxResultRow, RunSubmission } from "@/lib/types";
 import { CancelBookingButton } from "@/components/member/CancelBookingButton";
+import { entryLabels, photographerLine } from "@/lib/race-stages";
 import { HyroxResultEditDialog } from "./_components/HyroxResultEditDialog";
 import "../../public-ui.css";
 
@@ -169,17 +170,39 @@ export default async function RecordsPage({
 
   /* ---------------- 賽事報名 ---------------- */
   if (tab === "races") {
-    const { data, count } = await supabase
-      .from("race_registrations")
-      .select(
-        "id,event_id,full_name,status,payment_status,needs_bus,bus_seats," +
-          "needs_lodging,lodging_people,lodging_nights,created_at," +
-          "race_entries(id,category_id,teammate_names,race_categories(name))",
-        { count: "exact" }
-      )
-      .eq("user_id", profile.id)
-      .order("created_at", { ascending: false })
-      .range(from, to);
+    /*
+     * §14.3.3／§14.6 降級：needs_photographer 係 migration-20261221a 新欄。
+     * 未貼時 select 會整支 42703／PGRST204 → 剝走該欄用原字串重試一次
+     * （唔可以照抄 lib/races.ts，嗰邊係自己一支；呢度係 raw select，要自己退）。
+     */
+    const RACES_SELECT_BASE =
+      "id,event_id,full_name,status,payment_status,needs_bus,bus_seats," +
+      "needs_lodging,lodging_people,lodging_nights,created_at," +
+      "race_entries(id,category_id,teammate_names,race_categories(name,day))";
+    const RACES_SELECT_WITH_PHOTOGRAPHER =
+      "id,event_id,full_name,status,payment_status,needs_bus,bus_seats," +
+      "needs_lodging,lodging_people,lodging_nights,needs_photographer,created_at," +
+      "race_entries(id,category_id,teammate_names,race_categories(name,day))";
+    const isMissingColumn = (err: unknown): boolean => {
+      if (typeof err !== "object" || err === null) return false;
+      const code = (err as { code?: unknown }).code;
+      if (code === "42703" || code === "PGRST204") return true;
+      const msg = String((err as { message?: unknown }).message ?? "");
+      return /column .* does not exist|could not find the .*column/i.test(msg);
+    };
+    const runRaces = (cols: string) =>
+      supabase
+        .from("race_registrations")
+        .select(cols, { count: "exact" })
+        .eq("user_id", profile.id)
+        .order("created_at", { ascending: false })
+        .range(from, to);
+
+    let raceRes = await runRaces(RACES_SELECT_WITH_PHOTOGRAPHER);
+    if (raceRes.error && isMissingColumn(raceRes.error)) {
+      raceRes = await runRaces(RACES_SELECT_BASE);
+    }
+    const { data, count } = raceRes;
 
     total = count ?? 0;
 
@@ -194,11 +217,13 @@ export default async function RecordsPage({
       needs_lodging: boolean | null;
       lodging_people: number | null;
       lodging_nights: number | null;
+      /** a 檔未貼 → undefined（唔顯示「攝影收費服務」該行，唔顯示假「不需要」） */
+      needs_photographer?: boolean | null;
       created_at: string;
       race_entries?: Array<{
         id: string;
         teammate_names: string | null;
-        race_categories?: { name: string | null } | null;
+        race_categories?: { name: string | null; day?: string | null } | null;
       }>;
     };
     const rows = (data as unknown as Row[]) ?? [];
@@ -234,9 +259,15 @@ export default async function RecordsPage({
         {rows.map((r) => {
           const ev = titles.get(r.event_id) ?? null;
           const badge = STATUS[r.status] ?? { label: r.status, tone: "muted" as const };
-          const names = (r.race_entries ?? [])
-            .map((e) => e.race_categories?.name)
-            .filter((n): n is string => Boolean(n));
+          /* §14.3.3：參賽項目帶日期（name · 1 月 9 日）；攝影收費服務行用共用 helper 出字
+             （needs_photographer 非 boolean＝a 檔未貼 → 唔出該行，唔顯示假「不需要」） */
+          const mappedEntries = (r.race_entries ?? []).map((e) => ({
+            teammate_names: e.teammate_names,
+            category: e.race_categories ?? null,
+          }));
+          const entriesLabel =
+            mappedEntries.length > 0 ? entryLabels(mappedEntries) : "—";
+          const photoLine = photographerLine(r.needs_photographer);
           return (
             <Card key={r.id}>
               <div className="flex flex-wrap items-start justify-between gap-2">
@@ -258,23 +289,17 @@ export default async function RecordsPage({
                 <div className="flex min-w-0 gap-2 sm:col-span-2">
                   <dt className="flex-none text-white/45">參賽項目</dt>
                   <dd className="min-w-0 break-words text-white/80">
-                    {names.length ? names.join("、") : "—"}
+                    {entriesLabel}
                   </dd>
                 </div>
-                <div className="flex min-w-0 gap-2">
-                  <dt className="flex-none text-white/45">巴士</dt>
-                  <dd className="text-white/80">
-                    {r.needs_bus ? `${r.bus_seats ?? 1} 位` : "不需要"}
-                  </dd>
-                </div>
-                <div className="flex min-w-0 gap-2">
-                  <dt className="flex-none text-white/45">住宿</dt>
-                  <dd className="text-white/80">
-                    {r.needs_lodging
-                      ? `${r.lodging_people ?? 1} 人 ${r.lodging_nights ?? 1} 晚`
-                      : "不需要"}
-                  </dd>
-                </div>
+                {/* §12／§14.3.3：換走「巴士」「住宿」兩格 → 攝影收費服務（需要／不需要） */}
+                {photoLine && (
+                  <div className="flex min-w-0 gap-2 sm:col-span-2">
+                    <dd className="min-w-0 break-words text-white/80">
+                      {photoLine}
+                    </dd>
+                  </div>
+                )}
               </dl>
 
               {r.status !== "cancelled" && (

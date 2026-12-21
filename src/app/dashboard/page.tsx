@@ -30,6 +30,20 @@ import { IdLast4RemovedNotice } from "@/components/IdLast4RemovedNotice";
 import { shouldShowIdLast4Notice } from "@/lib/member-notices";
 import { RunSubmissionList } from "@/components/RunSubmissionList";
 import { CancelRegistrationButton } from "@/app/races/_components/CancelRegistrationButton";
+import { RaceStageNotice } from "@/components/RaceStageNotice";
+import { getPromoRace } from "@/app/races/_data";
+import {
+  RACE_REG_STATUS_LABEL,
+  RACE_STAGE1_CANCELLED,
+  RACE_STAGE2_NOTE,
+  RACE_STAGE2_STATUS,
+  RACE_STAGE3_ALBUM_CTA,
+  RACE_STAGE3_STATUS,
+  RACE_STAGE_LABELS,
+  RACE_STAGE_NOTICE_TEXT,
+  stage1Rows,
+} from "@/lib/race-stages";
+import type { RaceStageNoticeProps } from "@/components/RaceStageNotice";
 import { getMyRaceRegistrations } from "@/lib/races";
 import { getRewardsEnabled } from "@/lib/rewards";
 import { getPointRules } from "@/lib/queries";
@@ -146,6 +160,38 @@ export default async function DashboardPage() {
   // 2026-12-17：身份證後四位清理通知（只限清理當刻受影響、未填 IG、未關閉、已貼清理 SQL 嘅會員）
   const showIdLast4Notice = shouldShowIdLast4Notice(profile);
 
+  /*
+   * §14.1.4 登入後提示條（一條一次；唔可關、唔用 localStorage）：
+   *   P1 myRaces 有任何一場 needs_info → 「你的賽事報名需要補資料」→ /races/{event_id}/register
+   *   P2 冇 P1 ＋ getPromoRace() 回 open 賽事而本人未報名 → 「{賽事名稱} 現正接受報名」→ /races/{slug}
+   * 兩條都唔含姓名／電話（P2 用賽事名，公開資料）。
+   */
+  let raceNotice: RaceStageNoticeProps | null = null;
+  const needsInfoReg = myRaces.find((r) => r.status === "needs_info");
+  if (needsInfoReg) {
+    raceNotice = {
+      kind: "needs_info",
+      message: RACE_STAGE_NOTICE_TEXT.needsInfo,
+      ctaLabel: RACE_STAGE_NOTICE_TEXT.needsInfoCta,
+      href: `/races/${needsInfoReg.event_id}/register`,
+    };
+  } else {
+    // getPromoRace()：站主標記要上主頁（promo_on_home）且仍在報名的最近一場（內部已 cache）
+    const promo = await getPromoRace();
+    if (
+      promo &&
+      promo.status === "open" &&
+      !myRaces.some((r) => r.event_id === promo.id)
+    ) {
+      raceNotice = {
+        kind: "open",
+        message: RACE_STAGE_NOTICE_TEXT.openMessage(promo.title),
+        ctaLabel: RACE_STAGE_NOTICE_TEXT.openCta,
+        href: `/races/${promo.slug}`,
+      };
+    }
+  }
+
   return (
     <section className="relative overflow-hidden pb-20 pt-24 md:pt-28">
       {/* 單側光暈（只在右上，刻意不對稱） */}
@@ -194,6 +240,7 @@ export default async function DashboardPage() {
 
         {needsProfileCompletion && <ProfileCompletionNotice />}
         {showIdLast4Notice && <IdLast4RemovedNotice />}
+        {raceNotice && <RaceStageNotice {...raceNotice} />}
 
         {/* ===== 不對稱 Bento：積分／里程用超大數字主導 ===== */}
         <div className="mt-10 grid gap-4 lg:grid-cols-12">
@@ -468,15 +515,20 @@ export default async function DashboardPage() {
                     ? `${formatDate(ev.event_date)}–${formatDate(ev.end_date)}`
                     : formatDate(ev.event_date)
                   : null;
-                const entryNames = r.entries
-                  .map((e) => e.category?.name)
-                  .filter((n): n is string => Boolean(n));
                 const badge =
                   RACE_REG_BADGE[r.status] ?? {
                     label: r.status,
                     cls: "border-white/20 text-white/60",
                   };
+                const statusLabel = RACE_REG_STATUS_LABEL[r.status] ?? r.status;
                 const cancelled = r.status === "cancelled";
+                /* §14.3.2：賽事已完賽（最後一日 < 澳門今日）→ 段③ 出「相片回顧」連結；
+                   唔查 album_url（實際有冇相簿由賽事頁講） */
+                const lastDay = ev ? (ev.end_date ?? ev.event_date) : null;
+                const eventOver = Boolean(lastDay && lastDay < todayISO());
+                const rows = stage1Rows(r);
+                const stageNo =
+                  "inline-flex h-[22px] w-[22px] flex-none items-center justify-center rounded-full border border-white/25 text-[11px] font-extrabold leading-none text-white/80";
 
                 return (
                   <li
@@ -495,34 +547,91 @@ export default async function DashboardPage() {
                       <span
                         className={`slab inline-flex flex-none items-center border px-2.5 py-1 text-xs font-semibold ${badge.cls}`}
                       >
-                        {badge.label}
+                        {statusLabel}
                       </span>
                     </div>
 
-                    <dl className="mt-3 grid gap-x-5 gap-y-1.5 text-sm sm:grid-cols-2">
-                      <div className="flex min-w-0 gap-2 sm:col-span-2">
-                        <dt className="flex-none text-white/45">參賽項目</dt>
-                        <dd className="min-w-0 break-words text-white/80">
-                          {entryNames.length > 0
-                            ? entryNames.join("、")
-                            : "組別資料暫不可用"}
-                        </dd>
+                    {/* §14.3.2：三段總覽（① 已提交結果摘要 ② 賽前準備：未開放 ③ 賽後回顧）
+                        摘要只顯示參賽組別／隊友／攝影收費服務／報名狀態＋提交時間，唔顯示姓名電話。 */}
+                    <div className="mt-3 grid gap-2.5 md:grid-cols-3">
+                      <div className="slab flex min-w-0 flex-col border border-white/10 bg-white/[0.02] p-3">
+                        <div className="flex items-center gap-1.5">
+                          <span className={stageNo} aria-hidden>
+                            ①
+                          </span>
+                          <h3 className="min-w-0 text-sm font-black text-white">
+                            {RACE_STAGE_LABELS[1]}
+                          </h3>
+                        </div>
+                        <dl className="mt-2 flex flex-col gap-1">
+                          {rows.map((row) => (
+                            <div
+                              key={row.label}
+                              className="flex min-w-0 gap-2 text-[13px] leading-relaxed"
+                            >
+                              <dt className="flex-none text-white/45">
+                                {row.label}
+                              </dt>
+                              <dd className="min-w-0 break-words font-bold text-white/85">
+                                {row.value}
+                              </dd>
+                            </div>
+                          ))}
+                          <div className="flex min-w-0 gap-2 text-[13px] leading-relaxed">
+                            <dt className="flex-none text-white/45">提交時間</dt>
+                            <dd className="tnum min-w-0 break-words font-bold text-white/85">
+                              報名於 {formatDate(r.created_at)}
+                            </dd>
+                          </div>
+                        </dl>
+                        {cancelled && (
+                          <p className="mt-2 text-[12px] leading-relaxed text-white/55">
+                            {RACE_STAGE1_CANCELLED}
+                          </p>
+                        )}
                       </div>
-                      <div className="flex min-w-0 gap-2">
-                        <dt className="flex-none text-white/45">巴士</dt>
-                        <dd className="min-w-0 break-words text-white/80">
-                          {r.needs_bus ? `${r.bus_seats} 位` : "不需要"}
-                        </dd>
+
+                      <div className="slab flex min-w-0 flex-col border border-white/10 bg-white/[0.02] p-3">
+                        <div className="flex items-center gap-1.5">
+                          <span className={stageNo} aria-hidden>
+                            ②
+                          </span>
+                          <h3 className="min-w-0 text-sm font-black text-white">
+                            {RACE_STAGE_LABELS[2]}
+                          </h3>
+                        </div>
+                        <p className="mt-2 text-[13px] font-extrabold leading-relaxed text-white/45">
+                          {`${RACE_STAGE_LABELS[2]}：${RACE_STAGE2_STATUS}`}
+                        </p>
+                        <p className="mt-1 text-[11.5px] leading-relaxed text-white/45">
+                          {RACE_STAGE2_NOTE}
+                        </p>
                       </div>
-                      <div className="flex min-w-0 gap-2">
-                        <dt className="flex-none text-white/45">住宿</dt>
-                        <dd className="min-w-0 break-words text-white/80">
-                          {r.needs_lodging
-                            ? `${r.lodging_people} 人 ${r.lodging_nights} 晚`
-                            : "不需要"}
-                        </dd>
+
+                      <div className="slab flex min-w-0 flex-col border border-white/10 bg-white/[0.02] p-3">
+                        <div className="flex items-center gap-1.5">
+                          <span className={stageNo} aria-hidden>
+                            ③
+                          </span>
+                          <h3 className="min-w-0 text-sm font-black text-white">
+                            {RACE_STAGE_LABELS[3]}
+                          </h3>
+                        </div>
+                        {eventOver ? (
+                          <Link
+                            href={`/races/${r.event_id}`}
+                            className="mt-2 inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-vital-bright transition hover:text-white"
+                          >
+                            {RACE_STAGE3_ALBUM_CTA}
+                            <ArrowRight size={14} aria-hidden />
+                          </Link>
+                        ) : (
+                          <p className="mt-2 text-[13px] font-extrabold leading-relaxed text-white/45">
+                            {RACE_STAGE3_STATUS.early}
+                          </p>
+                        )}
                       </div>
-                    </dl>
+                    </div>
 
                     {!cancelled && (
                       <div className="mt-3 flex flex-wrap items-start gap-2">
@@ -530,7 +639,7 @@ export default async function DashboardPage() {
                           href={`/races/${r.event_id}/register`}
                           className="btn-base btn-ghost btn-slab min-h-11 px-4 text-sm"
                         >
-                          修改
+                          查看／修改報名
                         </Link>
                         <CancelRegistrationButton
                           eventId={r.event_id}

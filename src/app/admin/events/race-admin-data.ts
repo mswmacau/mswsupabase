@@ -10,12 +10,16 @@
  *
  * 【降級是硬規則】
  * 站主把 SQL 貼進 Supabase 的時機不一定，程式碼可能比資料庫先上線。
- * migration-races.sql §4 的四個檢視（race_summary / race_category_summary /
- * race_logistics）可能不存在。這裡每一支查詢都「回空值 + 一行 server log」，
- * 不 throw、不整頁 500：
+ *   · migration-races.sql §4 的四個檢視（race_summary / race_category_summary /
+ *     race_logistics）可能不存在。
+ *   · migration-20261221a（§10.3／§12）的三個新欄（photographer_note／source_url／
+ *     source_name）、race_categories.division_code、race_summary.photographer_people
+ *     亦可能未存在 → 每支查詢各退一次（剝走新欄重試），唔可以一失敗就當成空資料。
+ * 這裡每一支查詢都「回空值 + 一行 server log」，不 throw、不整頁 500：
  *   · events / race_categories 讀不到 → 列表空（表一定存在，因為 series 欄位已上線）
  *   · 彙總檢視讀不到 → summaryAvailable=false，UI 顯示「—」而不是 0
  *     （0 會被誤讀成「真的沒有人報名」，這是比缺資料更糟的假象）
+ *   · supervisor 數字缺失（未貼 a 檔）→ photographer_people = null → UI 顯示「—」。
  */
 
 import { createClient } from "@/lib/supabase/server";
@@ -28,6 +32,14 @@ import type {
 
 /** 與 src/lib/races.ts 的 RACE_COLUMNS 一致；明確列出，不用 select("*") */
 const RACE_COLUMNS =
+  "id,title,subtitle,body,event_date,end_date,start_time,end_time,location,capacity," +
+  "registration_url,registration_note,cover_path,status,sort_order,fee_cents," +
+  "album_url,album_label,promo_on_home,promo_note,registration_deadline," +
+  "logistics_note,created_at,updated_at," +
+  "photographer_note,source_url,source_name";
+
+/** a 檔未貼時的降級清單（＝原 25 欄，唔含 photographer_note／source_url／source_name） */
+const RACE_COLUMNS_LEGACY =
   "id,title,subtitle,body,event_date,end_date,start_time,end_time,location,capacity," +
   "registration_url,registration_note,cover_path,status,sort_order,fee_cents," +
   "album_url,album_label,promo_on_home,promo_note,registration_deadline," +
@@ -51,6 +63,8 @@ type SummaryRow = {
   bus_seats: number | null;
   lodging_people: number | null;
   lodging_nights: number | null;
+  /** a 檔新增；舊檢視讀唔到時 undefined */
+  photographer_people?: number | null;
 };
 
 type LogisticsRow = {
@@ -72,6 +86,19 @@ function num(value: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+/** 欄位／檢視不存在（42703／PGRST204／42P01／PGRST205）→ 需要降級重試 */
+function isMissingSchema(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const code = String((error as { code?: unknown }).code ?? "");
+  if (code === "42703" || code === "PGRST204" || code === "42P01" || code === "PGRST205") {
+    return true;
+  }
+  const message = String((error as { message?: unknown }).message ?? "");
+  return /column .* does not exist|could not find the .*column|does not exist|schema cache/i.test(
+    message
+  );
+}
+
 /**
  * 取回全部賽事（含 draft / archived）、每個賽事的組別、彙總數字與日期×組別明細。
  *
@@ -85,17 +112,31 @@ export async function getAdminRaces(): Promise<{
   const supabase = await createClient();
   if (!supabase) return { races: [], summaryAvailable: false };
 
-  /* ── 1. 賽事本體 ─────────────────────────────────────────── */
-  const { data: raceData, error: raceErr } = await supabase
-    .from("events")
-    .select(RACE_COLUMNS)
-    .eq("series", "race")
-    .order("event_date", { ascending: false })
-    .limit(RACE_LIMIT);
+  /* ── 1. 賽事本體（a 檔未貼 → 退 LEGACY 清單重試一次）──────────────── */
+  const readRaces = (cols: string) =>
+    supabase
+      .from("events")
+      .select(cols)
+      .eq("series", "race")
+      .order("event_date", { ascending: false })
+      .limit(RACE_LIMIT);
+
+  let raceRes = await readRaces(RACE_COLUMNS);
+  let racesDegraded = false;
+  if (raceRes.error && isMissingSchema(raceRes.error)) {
+    raceRes = await readRaces(RACE_COLUMNS_LEGACY);
+    racesDegraded = !raceRes.error;
+  }
+  const { data: raceData, error: raceErr } = raceRes;
 
   if (raceErr) {
     console.warn("[admin-races] 賽事列表讀取失敗：", raceErr.message);
     return { races: [], summaryAvailable: false };
+  }
+  if (racesDegraded) {
+    console.warn(
+      "[admin-races] 賽事新欄（photographer_note／source_url／source_name）讀取失敗，已用 LEGACY 清單（請確認已執行 migration-20261221a-race-extras.sql）"
+    );
   }
 
   const rows = (raceData as unknown as RaceRow[]) ?? [];
@@ -103,29 +144,59 @@ export async function getAdminRaces(): Promise<{
 
   const ids = rows.map((r) => r.id);
 
-  /* ── 2. 組別（一次批次查詢，避免 N+1）─────────────────────── */
-  const { data: catData, error: catErr } = await supabase
-    .from("race_categories")
-    .select("id,event_id,day,name,team_size,fee_cents,sort_order")
-    .in("event_id", ids)
-    .order("day", { ascending: true })
-    .order("sort_order", { ascending: true })
-    .limit(CATEGORY_LIMIT);
+  /* ── 2. 組別（一次批次查詢，避免 N+1；division_code 未存在 → 退一次）── */
+  const readCategories = (cols: string) =>
+    supabase
+      .from("race_categories")
+      .select(cols)
+      .in("event_id", ids)
+      .order("day", { ascending: true })
+      .order("sort_order", { ascending: true })
+      .limit(CATEGORY_LIMIT);
 
-  if (catErr) console.warn("[admin-races] 組別讀取失敗：", catErr.message);
-  const categories = (catData as unknown as AdminRaceCategory[]) ?? [];
+  let catRes = await readCategories(
+    "id,event_id,day,name,team_size,fee_cents,sort_order,division_code"
+  );
+  if (catRes.error && isMissingSchema(catRes.error)) {
+    catRes = await readCategories(
+      "id,event_id,day,name,team_size,fee_cents,sort_order"
+    );
+  }
+  if (catRes.error) console.warn("[admin-races] 組別讀取失敗：", catRes.error.message);
+  const categories = (
+    ((catRes.data as unknown as AdminRaceCategory[]) ?? []).map((c) => ({
+      ...c,
+      division_code: c.division_code ?? null,
+    }))
+  );
 
-  /* ── 3. 彙總數字（檢視；缺檢視 → summary 一律 null）────────── */
-  const { data: sumData, error: sumErr } = await supabase
-    .from("race_summary")
-    .select("event_id,registrations,entries,bus_seats,lodging_people,lodging_nights")
-    .limit(SUMMARY_LIMIT);
+  /* ── 3. 彙總數字（檢視；缺檢視 → summary 一律 null）──────────
+        race_summary.photographer_people 係 a 檔新欄：讀唔到 → 退原 7 欄，
+        該格回 null（UI 顯示「—」，唔顯示假 0）。 */
+  const readSummary = (cols: string) =>
+    supabase.from("race_summary").select(cols).limit(SUMMARY_LIMIT);
+
+  let sumRes = await readSummary(
+    "event_id,registrations,entries,bus_seats,lodging_people,lodging_nights,photographer_people"
+  );
+  let photographerPeopleAvailable = !sumRes.error;
+  if (sumRes.error && isMissingSchema(sumRes.error)) {
+    sumRes = await readSummary(
+      "event_id,registrations,entries,bus_seats,lodging_people,lodging_nights"
+    );
+    photographerPeopleAvailable = false;
+  }
+  const { data: sumData, error: sumErr } = sumRes;
 
   const summaryAvailable = !sumErr;
   if (sumErr) {
     console.warn(
       "[admin-races] race_summary 讀取失敗（列表改為不顯示人數，請確認已執行 supabase/migration-races.sql）：",
       sumErr.message
+    );
+  } else if (!photographerPeopleAvailable) {
+    console.warn(
+      "[admin-races] race_summary.photographer_people 讀取失敗，統計格改顯示「—」（請確認已執行 migration-20261221a-race-extras.sql）"
     );
   }
 
@@ -188,12 +259,21 @@ export async function getAdminRaces(): Promise<{
           bus_seats: num(s.bus_seats),
           lodging_people: num(s.lodging_people),
           lodging_nights: num(s.lodging_nights),
+          // a 檔新欄：未貼 → null（UI 顯示「—」，唔可以寫 0）
+          photographer_people:
+            photographerPeopleAvailable && typeof s.photographer_people === "number"
+              ? s.photographer_people
+              : null,
         }
       : null;
 
     return {
       ...row,
       promo_on_home: Boolean(row.promo_on_home),
+      // LEGACY 路徑回傳列冇呢三欄 → 正規化成 null（表單用 ?? "" 預填）
+      photographer_note: row.photographer_note ?? null,
+      source_url: row.source_url ?? null,
+      source_name: row.source_name ?? null,
       categories: catByEvent.get(row.id) ?? [],
       summary,
       categoryCounts: (countByEvent.get(row.id) ?? []).sort((a, b) =>

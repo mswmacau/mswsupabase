@@ -19,7 +19,7 @@
 
 import type { CSSProperties } from "react";
 import Link from "next/link";
-import { ArrowRight, CalendarDays, MapPin, Users } from "lucide-react";
+import { ArrowRight, CalendarDays, MapPin } from "lucide-react";
 import { formatRaceDateCompact, type Race } from "../_data";
 
 type Props = { race: Race | null };
@@ -34,7 +34,8 @@ export function RacePromoBand({ race }: Props) {
   if (!race) return null;
 
   const dateLabel = formatRaceDateCompact(race);
-  const registered = race.stats?.registered ?? null;
+  // §12（2026-12-21 22:27）：公開頁零統計數字——原本的公開人數 chip（race.stats.registered）已移除，
+  // 賽事帶只保留日期／地點／「報名」掣；stats 欄位仍然由 _data.ts 讀，日後要復原只需加返 chip。
   // 賽事名若本身已以「HYROX」開頭（站主命名習慣），左邊的小標已經寫了 HYROX，
   // 這裡只為顯示去重、不動資料；去完變空字串就照原樣顯示。
   const displayTitle = race.title.replace(/^hyrox\s*/i, "").trim() || race.title;
@@ -69,12 +70,6 @@ export function RacePromoBand({ race }: Props) {
               <span className="inline-flex min-w-0 items-center gap-1">
                 <MapPin size={12} aria-hidden className="flex-shrink-0" />
                 <span className="min-w-0 break-words">{race.location}</span>
-              </span>
-            )}
-            {registered !== null && (
-              <span className="inline-flex items-center gap-1">
-                <Users size={12} aria-hidden className="flex-shrink-0" />
-                <span className="tnum">已報 {registered} 人</span>
               </span>
             )}
           </div>

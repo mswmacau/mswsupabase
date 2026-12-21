@@ -90,6 +90,11 @@ export interface AdminRaceCategory {
   /** 報名費（分） */
   fee_cents: number;
   sort_order: number;
+  /**
+   * 完賽榜組別代碼（hyrox_divisions.code；NULL＝自訂名稱）。
+   * migration-20261221a 新欄：未貼時資料層回 null（表單下拉顯示「自訂名稱」）。
+   */
+  division_code: string | null;
 }
 
 /** 名單彙總的數字（來源：race_summary + race_logistics 檢視） */
@@ -106,6 +111,11 @@ export interface RaceSummaryNumbers {
   lodging_people: number;
   /** 需要住宿的晚數 */
   lodging_nights: number;
+  /**
+   * 需要攝影收費服務的人數（race_summary.photographer_people，a 檔新欄）。
+   * null＝檢視讀唔到該欄（未貼 SQL）→ UI 顯示「—」，唔顯示 0。
+   */
+  photographer_people: number | null;
 }
 
 /** 日期 × 組別的人數／人次（來源：race_category_summary 檢視，含 0 人的組別） */
@@ -142,6 +152,11 @@ export interface AdminRace {
   promo_note: string | null;
   registration_deadline: string | null;
   logistics_note: string | null;
+  /** 攝影收費服務說明（≤1000 字；前台賽事頁／報名表第 3 步有值才顯示，§10.3） */
+  photographer_note: string | null;
+  /** 官方資料來源連結（https，≤500）／來源名稱（≤40）；前台「資料來源：」用 */
+  source_url: string | null;
+  source_name: string | null;
   created_at: string | null;
   updated_at: string | null;
   /** 該賽事全部組別（依 day、sort_order 排好） */
@@ -228,6 +243,30 @@ export function teamSizeLabel(teamSize: number): string {
   if (n === 2) return "雙人";
   if (n === 4) return "接力 4 人";
   return `${n} 人一組`;
+}
+
+/** 澳門時區的今天（"YYYY-MM-DD"）；同 src/app/races/_data.ts macauToday() 同口徑 */
+function macauToday(): string {
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Macau",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+  } catch {
+    return new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+  }
+}
+
+/**
+ * 賽事已過比賽日：`(end_date ?? event_date) < 澳門今日`（§4.D raceOver 同一判斷）。
+ * 後台列表警示用（client component 唔 import server 模組 _data.ts，所以放呢度一份純函式）。
+ */
+export function raceDatePassed(start: string, end: string | null): boolean {
+  if (!start) return false;
+  const last = end && end >= start ? end : start;
+  return last < macauToday();
 }
 
 /** 報名截止時間：null → 不限（前台仍受 status 管制） */

@@ -41,12 +41,13 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { deleteJson, patchJson, postJson } from "@/lib/fetch-json";
+import { deleteJson, patchJson, postJson, requestJson } from "@/lib/fetch-json";
 import {
   validateEndNotBeforeStart,
   validateStartDate,
   validateTitle,
 } from "@/lib/admin-form-validation";
+import { AssetUploader } from "@/components/AssetUploader";
 import { AlbumLinksEditor } from "./AlbumLinksEditor";
 import {
   RACE_STATUS_OPTIONS,
@@ -77,9 +78,15 @@ interface FormState {
   /** 報名費，單位「元」（送 API 時 ×100 成 fee_cents） */
   fee: string;
   logistics: string;
+  /** 攝影收費服務說明（events.photographer_note，≤1000；前台有值才顯示） */
+  photographerNote: string;
   notice: string;
   albumUrl: string;
   albumLabel: string;
+  /** 官方資料（§4.E／§10.1）：來源連結（https）／來源名稱／封面圖路徑 */
+  sourceUrl: string;
+  sourceName: string;
+  coverPath: string;
 }
 
 function emptyForm(): FormState {
@@ -95,9 +102,13 @@ function emptyForm(): FormState {
     assembly: "",
     fee: "",
     logistics: "",
+    photographerNote: "",
     notice: "",
     albumUrl: "",
     albumLabel: "",
+    sourceUrl: "",
+    sourceName: "",
+    coverPath: "",
   };
 }
 
@@ -114,9 +125,13 @@ function formFromRace(race: AdminRace): FormState {
     assembly: race.start_time ?? "",
     fee: race.fee_cents ? String(race.fee_cents / 100) : "",
     logistics: race.logistics_note ?? "",
+    photographerNote: race.photographer_note ?? "",
     notice: race.registration_note ?? "",
     albumUrl: race.album_url ?? "",
     albumLabel: race.album_label ?? "",
+    sourceUrl: race.source_url ?? "",
+    sourceName: race.source_name ?? "",
+    coverPath: race.cover_path ?? "",
   };
 }
 
@@ -135,6 +150,9 @@ function advancedFilledCount(form: FormState): number {
     form.notice,
     form.albumUrl,
     form.albumLabel,
+    form.sourceUrl,
+    form.sourceName,
+    form.coverPath,
   ];
   return values.filter((v) => v.trim() !== "").length;
 }
@@ -183,11 +201,17 @@ export function RaceForm({ mode, race, onClose, onSaved }: RaceFormProps) {
       fee_cents: feeToCents(form.fee),
       logistics_note:
         form.logistics.trim() === "" ? null : form.logistics.trim(),
+      photographer_note:
+        form.photographerNote.trim() === "" ? null : form.photographerNote.trim(),
       registration_note:
         form.notice.trim() === "" ? null : form.notice.trim(),
       album_url: form.albumUrl.trim() === "" ? null : form.albumUrl.trim(),
       album_label:
         form.albumLabel.trim() === "" ? null : form.albumLabel.trim(),
+      /* §4.E／§10.1：官方資料來源與封面（走後台白名單；空字串 → null） */
+      source_url: form.sourceUrl.trim() === "" ? null : form.sourceUrl.trim(),
+      source_name: form.sourceName.trim() === "" ? null : form.sourceName.trim(),
+      cover_path: form.coverPath.trim() === "" ? null : form.coverPath.trim(),
     };
   }
 
@@ -216,8 +240,18 @@ export function RaceForm({ mode, race, onClose, onSaved }: RaceFormProps) {
     if (form.logistics.trim().length > 2000) {
       out.logistics_note = "交通與住宿安排最多 2000 個字。";
     }
+    if (form.photographerNote.trim().length > 1000) {
+      out.photographer_note = "攝影收費服務說明最多 1000 個字。";
+    }
     if (form.assembly.trim().length > 20) {
       out.start_time = "集合與出發最多 20 個字。";
+    }
+    /* 官方資料（§4.E）：來源連結只收 https（對齊 DB check）；來源名稱 ≤40 */
+    if (form.sourceUrl.trim() !== "" && !/^https:\/\/\S+$/i.test(form.sourceUrl.trim())) {
+      out.source_url = "來源連結必須是 https:// 開頭。";
+    }
+    if (form.sourceName.trim().length > 40) {
+      out.source_name = "來源名稱最多 40 個字。";
     }
     return out;
   }
@@ -235,7 +269,10 @@ export function RaceForm({ mode, race, onClose, onSaved }: RaceFormProps) {
         clientErrors.album_label ||
         clientErrors.logistics_note ||
         clientErrors.registration_note ||
-        clientErrors.start_time
+        clientErrors.start_time ||
+        clientErrors.source_url ||
+        clientErrors.source_name ||
+        clientErrors.cover_path
       ) {
         setAdvancedOpen(true);
       }
@@ -492,6 +529,26 @@ export function RaceForm({ mode, race, onClose, onSaved }: RaceFormProps) {
               </p>
               <FieldError message={fields.logistics_note} />
             </div>
+
+            {/* 攝影收費服務說明（§10.3／§12：後台可編輯；前台有值才顯示） */}
+            <div>
+              <label className="label" htmlFor="rf-photographer-note">
+                攝影收費服務說明（最多 1000 字，可留空）
+              </label>
+              <textarea
+                id="rf-photographer-note"
+                data-field="photographer_note"
+                className="field min-h-28 resize-y"
+                value={form.photographerNote}
+                onChange={(e) => setField("photographerNote", e.target.value)}
+                maxLength={1000}
+                placeholder="例如：攝影師會沿賽道拍攝，賽後可到相片回顧頁查看；如需要攝影收費服務，請在報名時選擇「需要攝影收費服務」。"
+              />
+              <p className="mt-1 text-xs text-white/50">
+                會顯示在賽事頁與報名表第 3 步。
+              </p>
+              <FieldError message={fields.photographer_note} />
+            </div>
           </section>
 
           {/* ───────────── 第三段：進階（預設收合）───────────── */}
@@ -624,6 +681,66 @@ export function RaceForm({ mode, race, onClose, onSaved }: RaceFormProps) {
                     </p>
                   )}
                 </div>
+
+                {/* 官方資料（§4.E／§10.1）：來源連結、來源名稱、封面圖 */}
+                <div
+                  data-section="official"
+                  className="rounded-xl border border-ink-line bg-ink-soft p-4"
+                >
+                  <p className="text-xs font-semibold uppercase tracking-[0.14em] text-white/55">
+                    官方資料
+                  </p>
+
+                  <div className="mt-3">
+                    <label className="label" htmlFor="rf-source-url">
+                      來源連結（https）
+                    </label>
+                    <input
+                      id="rf-source-url"
+                      data-field="source_url"
+                      className="field"
+                      type="url"
+                      inputMode="url"
+                      autoComplete="url"
+                      value={form.sourceUrl}
+                      onChange={(e) => setField("sourceUrl", e.target.value)}
+                      maxLength={500}
+                      placeholder="https://hyrox.com/event/hyrox-hong-kong/"
+                    />
+                    <p className="mt-1 text-xs leading-relaxed text-white/50">
+                      賽事頁底部會顯示「資料來源：來源名稱」外開連結；留空＝唔顯示。
+                    </p>
+                    <FieldError message={fields.source_url} />
+                  </div>
+
+                  <div className="mt-3">
+                    <label className="label" htmlFor="rf-source-name">
+                      來源名稱（最多 40 字）
+                    </label>
+                    <input
+                      id="rf-source-name"
+                      data-field="source_name"
+                      className="field"
+                      value={form.sourceName}
+                      onChange={(e) => setField("sourceName", e.target.value)}
+                      maxLength={40}
+                      placeholder="HYROX 官方網站"
+                    />
+                    <FieldError message={fields.source_name} />
+                  </div>
+
+                  <div className="mt-3">
+                    <span className="label">封面圖（建議 16:9）</span>
+                    <AssetUploader
+                      kind="event"
+                      value={form.coverPath === "" ? null : form.coverPath}
+                      onChange={(next) => setField("coverPath", next ?? "")}
+                      aspect="16/9"
+                      hint="賽事列表卡與詳情頁封面；上載後自動輸出 WebP。"
+                    />
+                    <FieldError message={fields.cover_path} />
+                  </div>
+                </div>
               </div>
             )}
           </section>
@@ -746,6 +863,15 @@ function CategoryEditor({
   const [newName, setNewName] = useState("");
   const [newTeamSize, setNewTeamSize] = useState("1");
   const [newFee, setNewFee] = useState("");
+  /**
+   * 完賽榜組別下拉（§9.4／§10.2）：讀 GET /api/admin/hyrox/divisions
+   * （12 個固定組別；選後自動帶 name／team_size，可再手改）；「自訂名稱」＝ division_code null。
+   */
+  const [divisions, setDivisions] = useState<
+    Array<{ code: string; label: string; team_size: number; is_active: boolean }> | null
+  >(null);
+  const [divisionsError, setDivisionsError] = useState<string | null>(null);
+  const [newDivisionCode, setNewDivisionCode] = useState("");
 
   /* 編輯 */
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -766,6 +892,46 @@ function CategoryEditor({
 
   function replaceCategory(next: AdminRaceCategory) {
     onChange(categories.map((c) => (c.id === next.id ? next : c)));
+  }
+
+  /** 開啟「新增組別」並按需要載入完賽榜組別（只載一次；失敗唔擋自訂名稱） */
+  async function openAdd() {
+    onError(null);
+    onMessage(null);
+    setAdding(true);
+    if (divisions !== null) return;
+    try {
+      const res = await requestJson<{
+        ok: true;
+        divisions: Array<{
+          code: string;
+          label: string;
+          team_size: number;
+          is_active: boolean;
+        }>;
+      }>("/api/admin/hyrox/divisions", { method: "GET" });
+      setDivisions((res.divisions ?? []).filter((d) => d.is_active));
+      setDivisionsError(null);
+    } catch (e) {
+      setDivisions([]);
+      setDivisionsError(
+        e instanceof Error ? e.message : "讀取完賽榜組別失敗，可改用手動輸入名稱。"
+      );
+    }
+  }
+
+  /** 揀完賽榜組別 → 自動帶入組別名稱與每組人數（可再手改） */
+  function applyDivision(code: string) {
+    if (code === "" || code === "__custom__") {
+      setNewDivisionCode("");
+      return;
+    }
+    const hit = (divisions ?? []).find((d) => d.code === code);
+    setNewDivisionCode(code);
+    if (hit) {
+      setNewName(hit.label);
+      setNewTeamSize(String(hit.team_size));
+    }
   }
 
   async function addCategory() {
@@ -791,13 +957,15 @@ function CategoryEditor({
           name: newName.trim(),
           team_size: teamSize,
           fee_cents: feeToCents(newFee),
+          division_code: newDivisionCode === "" ? null : newDivisionCode,
         }
       );
-      onChange([...categories, res.category]);
+      onChange([...categories, { ...res.category, division_code: res.category.division_code ?? null }]);
       onMessage(`已加入組別「${res.category.name}」。`);
       setNewName("");
       setNewFee("");
       setNewTeamSize("1");
+      setNewDivisionCode("");
       setAdding(false);
     } catch (e) {
       onError(e instanceof Error ? e.message : "加入組別失敗，請稍後再試。");
@@ -839,7 +1007,10 @@ function CategoryEditor({
           fee_cents: feeToCents(editFee),
         }
       );
-      replaceCategory(res.category);
+      replaceCategory({
+        ...res.category,
+        division_code: res.category.division_code ?? null,
+      });
       onMessage(`已更新組別「${res.category.name}」。`);
       setEditingId(null);
     } catch (e) {
@@ -1046,6 +1217,32 @@ function CategoryEditor({
             </select>
           </div>
           <div>
+            <label className="label" htmlFor="new-cat-division">
+              完賽榜組別
+            </label>
+            <select
+              id="new-cat-division"
+              className="field"
+              value={newDivisionCode}
+              onChange={(e) => applyDivision(e.target.value)}
+            >
+              <option value="">請選擇組別</option>
+              {(divisions ?? []).map((d) => (
+                <option key={d.code} value={d.code}>
+                  {d.label}
+                </option>
+              ))}
+              <option value="__custom__">自訂名稱</option>
+            </select>
+            <p className="mt-1 text-xs leading-relaxed text-white/50">
+              {divisions === null
+                ? "讀取完賽榜組別中…"
+                : divisionsError
+                  ? divisionsError
+                  : "選完賽榜組別會自動帶入組別名稱與每組人數，可再手改；選「自訂名稱」則自行填寫。"}
+            </p>
+          </div>
+          <div>
             <label className="label" htmlFor="new-cat-name">
               組別名稱 *
             </label>
@@ -1114,11 +1311,7 @@ function CategoryEditor({
         <button
           type="button"
           data-act="add-category"
-          onClick={() => {
-            setAdding(true);
-            onError(null);
-            onMessage(null);
-          }}
+          onClick={() => void openAdd()}
           className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-white/25 px-3 text-xs font-semibold text-white/75 transition hover:border-white/45 hover:bg-white/5 sm:w-auto"
         >
           <Plus size={14} aria-hidden /> 新增組別

@@ -385,7 +385,7 @@ export const DEFAULT_NAV: SiteNav = {
       label: "活動",
       visible: true,
       children: [
-        { href: "/hyrox", label: "戶外 HYROX 訓練", visible: true },
+        { href: "/hyrox", label: "HYROX", visible: true },
         { href: "/training", label: "定期訓練", visible: true },
         { href: "/run", label: "月度跑步累積", visible: true },
       ],

@@ -31,8 +31,14 @@ const CUT_MD = { "--cut": "14px" } as CSSProperties;
 
 /** 選單項目是否處於「當前頁」：本身或其子項命中即算（子項在子選單內仍要標示父項） */
 function isNavActive(link: NavLink, pathname: string): boolean {
+  // 2026-12-21 §2.1：HYROX 分頁拆成 /hyrox（訓練）＋ /races（比賽場次）兩條 URL，
+  // /races 前綴一律當 /hyrox 計，令「活動 → HYROX」子項在賽事列表／詳情／報名頁都高亮。
+  const path =
+    pathname === "/races" || pathname.startsWith("/races/")
+      ? "/hyrox"
+      : pathname;
   const hit = (href: string) =>
-    pathname === href || pathname.startsWith(`${href}/`);
+    path === href || path.startsWith(`${href}/`);
   if (hit(link.href)) return true;
   return (link.children ?? []).some((c) => hit(c.href));
 }

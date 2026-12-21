@@ -24,7 +24,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Download, Loader2, Phone, X } from "lucide-react";
+import { Camera, Download, Loader2, Phone, X } from "lucide-react";
 import { useOverlay } from "../members/useOverlay";
 import { patchJson, requestJson } from "@/lib/fetch-json";
 import {
@@ -59,6 +59,13 @@ interface RosterRegistration {
   lodging_nights: number;
   payment_status: string;
   status: string;
+  /**
+   * 需要攝影收費服務（migration-20261221a）。a 檔未貼時 API 會省略該 key
+   *（undefined）→ 當「無值」：唔標籤、唔當 false。
+   */
+  needs_photographer?: boolean | null;
+  /** 付款審核時間（approved／rejected 才有值） */
+  payment_reviewed_at?: string | null;
   member_note: string | null;
   admin_note: string | null;
   created_at: string;
@@ -85,6 +92,8 @@ interface RosterResponse {
     bus_seats: number;
     lodging_people: number;
     lodging_nights: number;
+    /** 需要攝影收費服務人數（a 檔未貼 → null，UI 顯示「—」唔顯示 0） */
+    photographer_people?: number | null;
     by_status: Record<string, number>;
     by_payment: Record<string, number>;
   };
@@ -107,6 +116,21 @@ const PAYMENT_STATUS_LABEL: Record<string, string> = {
 };
 
 const GENDER_LABEL: Record<string, string> = { male: "男", female: "女" };
+
+/** 付款審核時間（澳門時區，例：2026/12/21 22:40）；解析失敗回空字串 */
+function reviewedLabel(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return new Intl.DateTimeFormat("zh-Hant", {
+    timeZone: "Asia/Macau",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(d);
+}
 
 export function RaceRoster({ race, onClose, onReviewed }: RaceRosterProps) {
   const [page, setPage] = useState(1);
@@ -202,6 +226,47 @@ export function RaceRoster({ race, onClose, onReviewed }: RaceRosterProps) {
     }
   }
 
+  /**
+   * 付款審核（§12.1.8：只做「賽事報名」付款，唔涉選手包）：
+   * PATCH /api/admin/races/registrations/[id] 白名單收 payment_status
+   *（not_required／pending／approved／rejected）＋可選 admin_note；API 已寫 admin_audit_log。
+   * 成功後重抓同一頁（唔自己猜狀態；徽章／統計／audit 都由伺服器為準）。
+   */
+  async function reviewPayment(
+    row: RosterRegistration,
+    paymentStatus: "pending" | "approved" | "rejected",
+    note?: string
+  ) {
+    setReviewing(row.id);
+    setActionError(null);
+    setMessage(null);
+    try {
+      await patchJson<{ ok: true }>(`/api/admin/races/registrations/${row.id}`, {
+        payment_status: paymentStatus,
+        ...(note !== undefined && note.trim() !== ""
+          ? { admin_note: note.trim() }
+          : {}),
+      });
+
+      const text =
+        paymentStatus === "approved"
+          ? `已標記「${row.full_name}」的賽事報名付款為已收款。`
+          : paymentStatus === "rejected"
+            ? `已退回「${row.full_name}」的賽事報名付款。`
+            : `已將「${row.full_name}」的賽事報名付款改回待審。`;
+
+      setMessage(text);
+      onReviewed(text);
+      await load(page);
+    } catch (e) {
+      setActionError(
+        e instanceof Error ? e.message : "付款審核失敗，請稍後再試。"
+      );
+    } finally {
+      setReviewing(null);
+    }
+  }
+
   const total = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const summary = data?.summary ?? null;
@@ -288,33 +353,56 @@ export function RaceRoster({ race, onClose, onReviewed }: RaceRosterProps) {
                 </button>
               </div>
             ) : summary ? (
-              <div className="grid grid-cols-2 gap-2.5">
-                <SummaryCell
-                  label="報名人數（去重）"
-                  value={String(summary.registrations)}
-                  unit="人"
-                />
-                <SummaryCell
-                  label="總人次"
-                  value={String(summary.entries)}
-                  unit="人次"
-                />
-                <SummaryCell
-                  label="巴士"
-                  value={String(summary.bus_seats)}
-                  unit="座位"
-                  hint={
-                    race.summary
-                      ? `需搭車 ${race.summary.bus_people} 人`
-                      : undefined
-                  }
-                />
-                <SummaryCell
-                  label="住宿"
-                  value={`${summary.lodging_people} 人 · ${summary.lodging_nights} 晚`}
-                  unit=""
-                />
-              </div>
+              <>
+                {/*
+                  §12.1.6：本期只統計兩項 ——「報名人數（去重）」＋「需要攝影收費服務」。
+                  其餘三格（總人次／巴士／住宿）用註解收起（唔刪代碼、唔改 API）；
+                  交通／住宿本期無處收集，數字永遠 0，掛出嚟只會誤導。
+                */}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <SummaryCell
+                    label="報名人數（去重）"
+                    value={String(summary.registrations)}
+                    unit="人"
+                  />
+                  <SummaryCell
+                    label="需要攝影收費服務"
+                    value={
+                      typeof summary.photographer_people === "number"
+                        ? String(summary.photographer_people)
+                        : "—"
+                    }
+                    unit={
+                      typeof summary.photographer_people === "number" ? "人" : ""
+                    }
+                  />
+                  {/*
+                  <SummaryCell
+                    label="總人次"
+                    value={String(summary.entries)}
+                    unit="人次"
+                  />
+                  <SummaryCell
+                    label="巴士"
+                    value={String(summary.bus_seats)}
+                    unit="座位"
+                    hint={
+                      race.summary
+                        ? `需搭車 ${race.summary.bus_people} 人`
+                        : undefined
+                    }
+                  />
+                  <SummaryCell
+                    label="住宿"
+                    value={`${summary.lodging_people} 人 · ${summary.lodging_nights} 晚`}
+                    unit=""
+                  />
+                  */}
+                </div>
+                <p className="mt-2 text-[11px] leading-relaxed text-white/45">
+                  交通／住宿本期未向會員收集，數字已收起。
+                </p>
+              </>
             ) : null}
 
             {data?.summary_source === "computed" && (
@@ -403,26 +491,77 @@ export function RaceRoster({ race, onClose, onReviewed }: RaceRosterProps) {
               </div>
             </div>
 
+            {/*
+              §13.4：匯出選單分三段（賽前統計／賽前準備／賽後回顧）；每種資料獨立一個 CSV。
+              賽前準備本期未開放（灰字、唔出按鈕）；每次匯出由 API 寫 admin_audit_log。
+            */}
             {exportOpen && (
-              <div id="roster-export" className="mb-3 grid gap-2 sm:grid-cols-3">
-                <ExportLink
-                  raceId={race.id}
-                  type="detail"
-                  label="匯出全部名單"
-                  hint="每人一列 · 對帳用"
-                />
-                <ExportLink
-                  raceId={race.id}
-                  type="logistics"
-                  label="匯出交通住宿"
-                  hint="巴士與酒店用"
-                />
-                <ExportLink
-                  raceId={race.id}
-                  type="summary"
-                  label="匯出彙總"
-                  hint="日期 × 組別"
-                />
+              <div id="roster-export" className="mb-3 grid gap-3">
+                <div role="group" aria-labelledby="roster-export-pre">
+                  <p
+                    id="roster-export-pre"
+                    className="mb-1.5 text-[11px] font-bold uppercase tracking-[0.18em] text-white/45"
+                  >
+                    賽前統計
+                  </p>
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    <ExportLink
+                      raceId={race.id}
+                      type="detail"
+                      label="匯出全部報名名單"
+                      hint="每人一列 · 對帳用"
+                    />
+                    <ExportLink
+                      raceId={race.id}
+                      type="photographer"
+                      label="匯出需要攝影收費服務名單"
+                      hint="只列需要者 · 排班用"
+                    />
+                    <ExportLink
+                      raceId={race.id}
+                      type="summary"
+                      label="匯出彙總統計"
+                      hint="日期 × 組別"
+                    />
+                  </div>
+                </div>
+
+                <div role="group" aria-labelledby="roster-export-prep">
+                  <p
+                    id="roster-export-prep"
+                    className="mb-1.5 text-[11px] font-bold uppercase tracking-[0.18em] text-white/45"
+                  >
+                    賽前準備
+                  </p>
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    <ExportLink
+                      raceId={race.id}
+                      type="logistics"
+                      label="匯出交通住宿"
+                      hint="巴士與酒店用"
+                    />
+                  </div>
+                  <p className="mt-1.5 text-[11px] text-white/40">
+                    其他賽前準備項目暫未開放
+                  </p>
+                </div>
+
+                <div role="group" aria-labelledby="roster-export-post">
+                  <p
+                    id="roster-export-post"
+                    className="mb-1.5 text-[11px] font-bold uppercase tracking-[0.18em] text-white/45"
+                  >
+                    賽後回顧
+                  </p>
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    <ExportLink
+                      raceId={race.id}
+                      type="album-links"
+                      label="匯出相簿連結清單"
+                      hint="主相簿＋更多相簿"
+                    />
+                  </div>
+                </div>
               </div>
             )}
 
@@ -449,6 +588,7 @@ export function RaceRoster({ race, onClose, onReviewed }: RaceRosterProps) {
                     row={row}
                     pending={reviewing === row.id}
                     onReview={review}
+                    onReviewPayment={reviewPayment}
                   />
                 ))}
               </ul>
@@ -527,7 +667,7 @@ function ExportLink({
   hint,
 }: {
   raceId: string;
-  type: "detail" | "logistics" | "summary";
+  type: "detail" | "photographer" | "summary" | "logistics" | "album-links";
   label: string;
   hint: string;
 }) {
@@ -548,6 +688,7 @@ function RegistrationCard({
   row,
   pending,
   onReview,
+  onReviewPayment,
 }: {
   row: RosterRegistration;
   pending: boolean;
@@ -556,12 +697,20 @@ function RegistrationCard({
     status: "confirmed" | "needs_info" | "cancelled",
     note?: string
   ) => Promise<void>;
+  onReviewPayment: (
+    row: RosterRegistration,
+    paymentStatus: "pending" | "approved" | "rejected",
+    note?: string
+  ) => Promise<void>;
 }) {
   const [noteOpen, setNoteOpen] = useState<null | "needs_info" | "cancelled">(
     null
   );
   const [note, setNote] = useState("");
   const [noteError, setNoteError] = useState<string | null>(null);
+  /* 付款審核（§12.1.8）：退回原因可留空；按「付款退回」才展開呢個細面板 */
+  const [payRejectOpen, setPayRejectOpen] = useState(false);
+  const [payRejectNote, setPayRejectNote] = useState("");
 
   const statusMeta =
     REG_STATUS_LABEL[row.status] ?? {
@@ -624,6 +773,16 @@ function RegistrationCard({
             ? `${row.lodging_people} 人 / ${row.lodging_nights} 晚`
             : "不需要"}
         </span>
+        {/* §12.4.1 #63：名單標籤（只認 boolean true；a 檔未貼 → 鍵省略 → 唔出） */}
+        {row.needs_photographer === true && (
+          <span
+            data-reg-tag="photographer"
+            className="inline-flex items-center gap-1 rounded-full border border-white/20 bg-white/[0.05] px-2 py-0.5 text-[11px] font-semibold text-white/80"
+          >
+            <Camera size={12} aria-hidden className="shrink-0" />
+            需要攝影收費服務
+          </span>
+        )}
       </div>
 
       <div className="mt-1.5 text-xs text-white/60">
@@ -679,6 +838,106 @@ function RegistrationCard({
           <span className="text-xs text-white/45">付款截圖：未上載或連結失效</span>
         )}
       </div>
+
+      {/* 賽事報名付款審核（§12.1.8）：只做賽事報名；not_required 唔出掣 */}
+      {row.payment_status !== "not_required" && (
+        <div
+          data-payment-review={row.payment_status}
+          className="mt-2.5 flex flex-wrap items-center gap-2"
+        >
+          {row.payment_status === "pending" ? (
+            <>
+              <button
+                type="button"
+                data-act="payment-approve"
+                disabled={pending}
+                onClick={() => void onReviewPayment(row, "approved")}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-emerald-500/40 px-3 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/10 disabled:opacity-40"
+              >
+                {pending ? (
+                  <Loader2 size={13} className="animate-spin" aria-hidden />
+                ) : null}
+                付款通過
+              </button>
+              <button
+                type="button"
+                data-act="payment-reject"
+                disabled={pending}
+                onClick={() => {
+                  setPayRejectOpen((v) => !v);
+                }}
+                className="inline-flex min-h-11 items-center rounded-lg border border-red-500/40 px-3 text-xs font-semibold text-red-300 transition hover:bg-red-500/10 disabled:opacity-40"
+              >
+                付款退回
+              </button>
+            </>
+          ) : (
+            <>
+              {row.payment_reviewed_at && (
+                <span className="text-[11px] text-white/45">
+                  審核時間 {reviewedLabel(row.payment_reviewed_at)}
+                </span>
+              )}
+              <button
+                type="button"
+                data-act="payment-pending"
+                disabled={pending}
+                onClick={() => void onReviewPayment(row, "pending")}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-white/20 px-3 text-xs font-semibold text-white/80 transition hover:border-white/40 disabled:opacity-40"
+              >
+                {pending ? (
+                  <Loader2 size={13} className="animate-spin" aria-hidden />
+                ) : null}
+                改回待審
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {row.payment_status === "pending" && payRejectOpen && (
+        <div className="mt-2 rounded-lg border border-ink-line bg-ink p-3">
+          <label className="label" htmlFor={`pay-note-${row.id}`}>
+            退回原因（可留空，最多 1000 字）
+          </label>
+          <textarea
+            id={`pay-note-${row.id}`}
+            className="field min-h-20 resize-y"
+            value={payRejectNote}
+            maxLength={1000}
+            placeholder="退回原因（可留空，最多 1000 字）"
+            onChange={(e) => setPayRejectNote(e.target.value)}
+          />
+          <div className="mt-2 flex items-center gap-2">
+            <button
+              type="button"
+              data-act="payment-reject-confirm"
+              disabled={pending}
+              onClick={() => {
+                void onReviewPayment(row, "rejected", payRejectNote);
+                setPayRejectOpen(false);
+                setPayRejectNote("");
+              }}
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-red-500/40 px-3 text-xs font-semibold text-red-300 transition hover:bg-red-500/10 disabled:opacity-40"
+            >
+              {pending ? (
+                <Loader2 size={13} className="animate-spin" aria-hidden />
+              ) : null}
+              確認退回
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPayRejectOpen(false);
+                setPayRejectNote("");
+              }}
+              className="inline-flex min-h-11 items-center rounded-lg border border-white/20 px-3 text-xs font-semibold text-white/70 transition hover:border-white/40"
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 審核操作 */}
       <div className="mt-2.5 flex flex-wrap items-center gap-2">

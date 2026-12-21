@@ -25,6 +25,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useOverlay } from "../members/useOverlay";
 import {
+  AlertTriangle,
   Archive,
   ArrowRight,
   Copy,
@@ -35,11 +36,13 @@ import {
   Users,
 } from "lucide-react";
 import { patchJson, postJson } from "@/lib/fetch-json";
+import { publicAssetUrl } from "@/lib/assets";
 import { RaceForm } from "./RaceForm";
 import { RaceRoster } from "./RaceRoster";
 import {
   RACE_STATUS_META,
   deadlineLabel,
+  raceDatePassed,
   raceDateRange,
   raceFeeLabel,
   toRaceStatus,
@@ -286,6 +289,9 @@ function RaceCard({
    */
   const willPublish = isArchived || status === "draft";
   const showCount = summaryAvailable && race.summary !== null;
+  /** §4.D／§4.F #22：已過比賽日但仍標記「報名中」→ 列表警示（建議改為已截止／相片模式） */
+  const staleOpen = status === "open" && raceDatePassed(race.event_date, race.end_date);
+  const coverUrl = publicAssetUrl(race.cover_path);
 
   async function toggleStatus() {
     const next = willPublish ? "open" : "archived";
@@ -323,6 +329,20 @@ function RaceCard({
       data-race-status={status}
       className="card-dark flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:gap-5"
     >
+      {coverUrl && (
+        <div className="hidden h-16 w-28 flex-none overflow-hidden border border-white/10 sm:block">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={coverUrl}
+            alt=""
+            width={160}
+            height={90}
+            loading="lazy"
+            decoding="async"
+            className="h-full w-full object-cover"
+          />
+        </div>
+      )}
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span
@@ -357,6 +377,27 @@ function RaceCard({
           </span>
           <span>截止：{deadlineLabel(race.registration_deadline)}</span>
         </div>
+
+        {/* 官方來源細字（§4.E：有 source_url 才出「來源：來源名稱」） */}
+        {race.source_url && (
+          <div className="mt-1 break-words text-xs text-white/45">
+            來源：{race.source_name ?? race.source_url}
+          </div>
+        )}
+
+        {/* §4.D／§4.F #22 列表警示：已過比賽日但仍標記為「報名中」 */}
+        {staleOpen && (
+          <p
+            role="status"
+            data-race-warning="stale-open"
+            className="mt-2 inline-flex items-start gap-1.5 border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs font-semibold text-amber-200"
+          >
+            <AlertTriangle size={13} aria-hidden className="mt-0.5 flex-none" />
+            <span className="min-w-0 break-words">
+              已過比賽日，建議改為已截止／相片模式
+            </span>
+          </p>
+        )}
       </div>
 
       <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto lg:shrink-0">
