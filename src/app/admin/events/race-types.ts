@@ -229,10 +229,10 @@ export function raceDayLabel(day: string): string {
   return wd ? `${md} · 週${wd}` : md;
 }
 
-/** 報名費：0 或空 → 「免費」；單位沿用前台寫法（MOP） */
+/** 報名費：0 或空 → 「MOP 0」；單位沿用前台寫法（MOP） */
 export function raceFeeLabel(cents: number | null | undefined): string {
   const n = Number(cents ?? 0);
-  if (!Number.isFinite(n) || n <= 0) return "免費";
+  if (!Number.isFinite(n) || n <= 0) return "MOP 0";
   return `MOP ${(n / 100).toLocaleString("en-US")}`;
 }
 

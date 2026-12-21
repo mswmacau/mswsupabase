@@ -135,7 +135,7 @@ function formFromRace(race: AdminRace): FormState {
   };
 }
 
-/** 「元」輸入 → 分（整數）。空白／非數字 → 0（0 = 免費） */
+/** 「元」輸入 → 分（整數）。空白／非數字 → 0（0 即無報名費） */
 function feeToCents(value: string): number {
   const n = Number(value.trim());
   if (!Number.isFinite(n) || n <= 0) return 0;
@@ -600,7 +600,7 @@ export function RaceForm({ mode, race, onClose, onSaved }: RaceFormProps) {
 
                 <div>
                   <label className="label" htmlFor="rf-fee">
-                    報名費（MOP，留空或 0 = 免費）
+                    報名費（MOP，可留空）
                   </label>
                   <input
                     id="rf-fee"

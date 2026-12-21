@@ -123,9 +123,9 @@ function dayLabel(iso: string): string {
   return `${m} 月 ${d} 日 · 週${weekday}`;
 }
 
-/** 分 → 「MOP 1,280」；0 → 「免費」 */
+/** 分 → 「MOP 1,280」；0 或以下 → 空字串（唔顯示費用，亦唔出「免費」字） */
 export function feeLabel(cents: number): string {
-  if (!cents || cents <= 0) return "免費";
+  if (!cents || cents <= 0) return "";
   const amount = cents / 100;
   const text = Number.isInteger(amount)
     ? amount.toLocaleString("en-US")
@@ -894,8 +894,10 @@ export function RaceRegisterForm({
                             <span className="mt-0.5 block text-xs text-white/55">
                               {c.team_size > 1
                                 ? `${c.team_size} 人一組`
-                                : "個人項目"}{" "}
-                              · {feeLabel(c.fee_cents)}
+                                : "個人項目"}
+                              {feeLabel(c.fee_cents)
+                                ? ` · ${feeLabel(c.fee_cents)}`
+                                : ""}
                             </span>
                           </span>
                         </button>
