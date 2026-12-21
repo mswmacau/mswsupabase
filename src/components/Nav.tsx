@@ -178,8 +178,11 @@ function DesktopNavItem({
             className="clip-notch-br min-w-52 border border-ink-line bg-ink-soft py-1.5 shadow-2xl backdrop-blur-xl"
           >
             {children.map((c) => {
-              const childActive =
-                pathname === c.href || pathname.startsWith(`${c.href}/`);
+              /* 重用 isNavActive（含 /races → /hyrox 映射），桌面下拉子項同父項同一套判定 */
+              const childActive = isNavActive(
+                { href: c.href, label: c.label, visible: true },
+                pathname
+              );
               return (
                 <li key={c.href}>
                   <Link
