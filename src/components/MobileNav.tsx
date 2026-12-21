@@ -197,11 +197,17 @@ export function MobileNav({
               沒有任何可見提示說那個小圖示才是入口。
             */}
             {links.map((l, i) => {
+              /* 2026-12-21 §2.1：/races 前綴視為 /hyrox（與桌面 Nav.tsx isNavActive 一致）→
+                 HYROX 分頁含賽事列表／詳情／報名頁時，「活動 → HYROX」子項高亮。 */
+              const activePath =
+                pathname === "/races" || pathname.startsWith("/races/")
+                  ? "/hyrox"
+                  : pathname;
               const active =
-                pathname === l.href ||
-                pathname.startsWith(l.href + "/") ||
+                activePath === l.href ||
+                activePath.startsWith(l.href + "/") ||
                 (l.children ?? []).some(
-                  (c) => pathname === c.href || pathname.startsWith(c.href + "/")
+                  (c) => activePath === c.href || activePath.startsWith(c.href + "/")
                 );
               const children = l.children ?? [];
 
@@ -295,8 +301,8 @@ export function MobileNav({
                       <ul className="pb-2 pl-9">
                         {children.map((c) => {
                           const childActive =
-                            pathname === c.href ||
-                            pathname.startsWith(c.href + "/");
+                            activePath === c.href ||
+                            activePath.startsWith(c.href + "/");
                           return (
                             <li key={c.href}>
                               <Link

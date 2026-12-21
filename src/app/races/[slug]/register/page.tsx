@@ -41,7 +41,7 @@ import {
 } from "../../_components/RaceRegisterForm";
 import { getCurrentProfile } from "@/lib/supabase/server";
 import { getMyRaceRegistrations, getRaceCategories } from "@/lib/races";
-import { photographerFlag } from "@/lib/race-stages";
+import { photographerFlag, photographerLine } from "@/lib/race-stages";
 import { publicAssetUrl } from "@/lib/assets";
 /* 公開頁視覺語彙（觸控 44 / 白圈 focus） */
 import "../../../public-ui.css";
@@ -369,6 +369,9 @@ function RegistrationSummary({
       mate: e.teammate_names,
     };
   });
+  /* §12：唯讀摘要唔再顯示「巴士」「住宿」兩行；改為攝影收費服務
+     （非 boolean＝a 檔未貼／舊資料 → 整行唔出，唔顯示假「不需要」） */
+  const photoLine = photographerLine(registration);
 
   return (
     <div
@@ -415,14 +418,12 @@ function RegistrationSummary({
             )}
           </dd>
         </div>
-        <Row label="巴士">
-          {registration.needs_bus ? `${registration.bus_seats} 位` : "不需要"}
-        </Row>
-        <Row label="住宿">
-          {registration.needs_lodging
-            ? `${registration.lodging_people} 人 ${registration.lodging_nights} 晚`
-            : "不需要"}
-        </Row>
+        {photoLine && (
+          <div className="flex gap-3">
+            <dt className="sr-only">攝影收費服務</dt>
+            <dd className="min-w-0 break-words text-white/85">{photoLine}</dd>
+          </div>
+        )}
         {registration.member_note && (
           <Row label="備註">{registration.member_note}</Row>
         )}
