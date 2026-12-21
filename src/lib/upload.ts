@@ -9,8 +9,24 @@
 
 import { createClient } from "./supabase/client";
 import { compressImage, extFromMime, ImgError } from "./image-compress";
+import type { CompressOptions } from "./image-compress";
 import type { AssetKind } from "./assets";
 import { RULES } from "./config";
+
+/**
+ * 付款／成績截圖的壓縮參數（2026-12-21 §9.2.2 改點 3）。
+ *
+ * 【為什麼唔用 compressImage 預設（1600／0.82／1.2MB）】
+ * 截圖入面有二維碼、轉帳金額、交易編號，站主要用嚟人手審核；
+ * 壓到睇唔清就等於冇上載。所以長邊 2000、品質 0.92，
+ * 體積上限放寬到 5MB（＝賽事報名付款截圖的後端上限
+ * src/app/api/races/_shared.ts PROOF_MAX_BYTES，前後端對齊）。
+ */
+const PAYMENT_COMPRESS: CompressOptions = {
+  maxEdge: 2000,
+  quality: 0.92,
+  maxBytes: 5 * 1024 * 1024,
+};
 
 /**
  * 上傳上限的**唯一來源**（2026-12-01 D-04）。
@@ -100,10 +116,16 @@ function buildPath(kind: UploadKind, ext: string, uid?: string): string {
 /**
  * 壓縮後直傳 Storage，回傳內部 path（不是完整網址）。
  * path 會送給 Route Handler，再由後端做存在性檢查後寫 DB。
+ *
+ * @param opts 額外壓縮參數（可選）。唔傳＝各 kind 的預設：
+ *   - `"payment"`（HYROX 報名付款／成績截圖）→ 高畫質 2000／0.92／5MB；
+ *   - 其餘 → `compressImage` 預設（1600／0.82／1.2MB）。
+ *   輸出格式一律 WebP（瀏覽器唔支援時自動回退 PNG／JPEG，見 image-compress.ts）。
  */
 export async function uploadImageFile(
   file: File,
-  kind: UploadKind
+  kind: UploadKind,
+  opts?: CompressOptions
 ): Promise<string> {
   const supabase = createClient();
   if (!supabase) {
@@ -115,7 +137,10 @@ export async function uploadImageFile(
     throw new ImgError(uploadTooLargeMessage(file.size));
   }
 
-  const blob = await compressImage(file);
+  const blob = await compressImage(
+    file,
+    kind === "payment" ? { ...PAYMENT_COMPRESS, ...opts } : opts
+  );
 
   let uid: string | undefined;
   if (kind === "run" || kind === "payment") {

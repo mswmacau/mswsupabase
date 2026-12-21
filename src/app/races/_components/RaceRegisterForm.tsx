@@ -23,6 +23,11 @@
  *   · 新增模式 → 先 POST 建報名，成功後才上載；上載失敗不影響報名成立，
  *     成功畫面上保留「重新上載」入口（不假裝成功）
  *
+ * 【圖片格式】2026-12-21 拍板 2A（§9.2）：全站圖片上載統一輸出 WebP，
+ *   這支是本檔唯一「未經壓縮就送出原檔」的入口，所以在送出前補一次
+ *   compressImage（高畫質 2000／0.92／5MB，因為截圖要人手核對二維碼／金額）。
+ *   瀏覽器唔支援 WebP 編碼時 compressImage 會自動回退 PNG／JPEG，唔會失敗。
+ *
  * 無 JS 保護：三步全部渲染在 DOM，非當前步用 hidden；<noscript> 內把 hidden
  *   還原，所以 JS 失效時內容不會整塊隱形（站主硬要求）。
  */
@@ -40,6 +45,8 @@ import {
 } from "lucide-react";
 import { useSmartNav } from "@/components/fx/useSmartNav";
 import { fireConfettiFrom } from "@/components/fx/confetti";
+import { compressImage, extFromMime, ImgError } from "@/lib/image-compress";
+import type { CompressOptions } from "@/lib/image-compress";
 
 /* =====================================================================
  * 型別（由 page.tsx 傳入）
@@ -132,6 +139,19 @@ const PHONE_RE = /^[0-9+\- ]+$/;
 const NOTE_MAX = 1000;
 const MATE_MAX = 200;
 const ENTRIES_MAX = 8;
+
+/**
+ * 付款截圖：大小上限與壓縮參數（2026-12-21 §9.2.2 改點 3）。
+ * `PROOF_MAX_BYTES` 與後端 `src/app/api/races/_shared.ts` 的
+ * `PROOF_MAX_BYTES` 同值（5MB）——前端只做預檢，後端仍是最終守門。
+ * 截圖要俾人手核對二維碼／金額，所以 maxEdge 2000、quality 0.92。
+ */
+const PROOF_MAX_BYTES = 5 * 1024 * 1024;
+const PROOF_COMPRESS: CompressOptions = {
+  maxEdge: 2000,
+  quality: 0.92,
+  maxBytes: PROOF_MAX_BYTES,
+};
 
 const STEP_TITLES = ["個人資料", "參賽項目", "交通與住宿"] as const;
 
@@ -426,8 +446,33 @@ export function RaceRegisterForm({
       const ac = new AbortController();
       proofAbortRef.current = ac;
       try {
+        /*
+         * 2026-12-21 §9.2：全站圖片上載統一輸出 WebP。
+         * 這支是本檔唯一「未經 compressImage 就把原檔送上去」的入口，
+         * 所以在送出前補一次壓縮。付款截圖要俾人手審核（二維碼／金額／
+         * 交易編號），故用高畫質參數（2000／0.92／5MB），不要用預設 0.82。
+         * 壓縮失敗（解碼不到／HEIC／瀏覽器冇 canvas）→ 顯示原因就停，
+         * 唔把原檔硬送（後端只認檔頭魔數，壞圖送了也是白送，站主睇唔到）。
+         */
+        let payload: Blob = file;
+        let payloadName = file.name;
+        try {
+          payload = await compressImage(file, PROOF_COMPRESS);
+          payloadName = `proof.${extFromMime(payload.type || "image/jpeg")}`;
+        } catch (err) {
+          setProofError(
+            err instanceof ImgError ? err.message : "圖片處理失敗，請換一張再試。"
+          );
+          return false;
+        }
+        // 壓縮後仍超過後端上限 → 唔送（後端 PROOF_MAX_BYTES 一樣會回 413）
+        if (payload.size > PROOF_MAX_BYTES) {
+          setProofError("圖片不可超過 5MB，請壓縮後再上載。");
+          return false;
+        }
+
         const fd = new FormData();
-        fd.append("file", file);
+        fd.append("file", payload, payloadName);
         const res = await fetch(
           `/api/races/${eventId}/registrations/proof`,
           { method: "POST", body: fd, signal: ac.signal }
@@ -465,7 +510,7 @@ export function RaceRegisterForm({
         setProofError("只接受 JPG／PNG／WebP 圖片。");
         return;
       }
-      if (file.size > 5 * 1024 * 1024) {
+      if (file.size > PROOF_MAX_BYTES) {
         setProofError("圖片不可超過 5MB，請壓縮後再上載。");
         return;
       }

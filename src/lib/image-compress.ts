@@ -3,8 +3,9 @@
  *
  * Owner：方砚。只在瀏覽器（client component）呼叫，會使用 document / canvas。
  *
- * 契約：SPEC-R6.md §3.2
+ * 契約：SPEC-R6.md §3.2（2026-12-21 拍板 2A：全站輸出統一改 WebP，見 §9.2）
  *  - 長邊 ≤ 1600、初始品質 0.82
+ *  - **輸出格式一律 `image/webp`**；瀏覽器唔支援 WebP 編碼時回退 PNG／JPEG，唔 throw
  *  - 結果 > 1.2MB（MAX_UPLOAD_BYTES）時降品質重試（最多 3 次），仍過大則長邊改 1280 再壓
  *  - HEIC / HEIF 直接拋出可顯示的中文錯誤
  *  - 原檔 > MAX_UPLOAD_SOURCE_MB 直接擋（不壓縮、不上傳）
@@ -101,12 +102,17 @@ class DrawSource {
     return this.current.height;
   }
 
-  async toBlob(
+  /**
+   * 繪到 canvas 再編碼。**回傳 null 唔代表失敗**——部分瀏覽器唔認得請求的 mime
+   * （例如舊 Safari 的 `image/webp`）會照回 PNG 或直接回 null，
+   * 所以要由呼叫端驗 `blob.type` 並自行回退（見 encode()），呢層唔 throw。
+   */
+  async toBlobOrNull(
     width: number,
     height: number,
     mime: string,
     quality?: number
-  ): Promise<Blob> {
+  ): Promise<Blob | null> {
     if (this.disposed) {
       throw new ImgError("圖片處理已結束，請重新上傳。");
     }
@@ -131,15 +137,8 @@ class DrawSource {
       }
     }
 
-    return await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob(
-        (b) =>
-          b
-            ? resolve(b)
-            : reject(new ImgError("圖片壓縮失敗，請重新上傳。")),
-        mime,
-        quality
-      );
+    return await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob((b) => resolve(b), mime, quality);
     });
   }
 
@@ -157,8 +156,55 @@ class DrawSource {
   }
 }
 
+/* =====================================================================
+ * 編碼：全站統一輸出 WebP（2026-12-21 拍板 2A，見 §9.2）
+ * ===================================================================== */
+
+/** 目標輸出格式。改呢一行＝改全站所有上載入口的輸出格式 */
+const OUTPUT_MIME = "image/webp";
+
+/**
+ * 先試 WebP；唔支援時回退 PNG／JPEG，**絕不 throw**。
+ *
+ * 【為什麼要驗 blob.type，唔可以只驗非 null】
+ * `canvas.toBlob(cb, "image/webp")` 在唔認得 webp 的瀏覽器（舊 Safari、
+ * 部分 Android WebView）唔會報錯：佢會照回 PNG（spec 的預設 fallback），
+ * 甚至回 null。只驗非 null 就會把 PNG 當成 WebP 上傳——Storage 的
+ * contentType 講 webp、實際位元組係 PNG，舊機／部分 CDN 會拒。
+ *
+ * 【為什麼唔 throw】
+ * 編碼格式退讓係「降級」而唔係「失敗」：寧願上傳一張 JPEG，
+ * 都唔可以令使用者上載唔到（尤其付款截圖）。
+ */
+async function encode(
+  source: DrawSource,
+  width: number,
+  height: number,
+  quality: number,
+  alpha: boolean
+): Promise<Blob> {
+  const webp = await source.toBlobOrNull(width, height, OUTPUT_MIME, quality);
+  if (webp && webp.type.toLowerCase() === OUTPUT_MIME) return webp;
+
+  // 回退：PNG 來源（可能帶透明）→ PNG 保住 alpha；其餘 → JPEG
+  const fallbackMime = alpha ? "image/png" : "image/jpeg";
+  const fallback = await source.toBlobOrNull(
+    width,
+    height,
+    fallbackMime,
+    alpha ? undefined : quality // PNG 唔接受 quality 參數
+  );
+  if (fallback) return fallback;
+
+  // 連回退都回 null（canvas 繪製失敗等）才算真失敗
+  throw new ImgError("圖片壓縮失敗，請重新上傳。");
+}
+
 /**
  * 壓縮圖片。回傳的 Blob 其 type 與副檔名對應（呼叫端用 extFromMime 推算副檔名）。
+ *
+ * 輸出格式：一律 `image/webp`；瀏覽器唔支援 WebP 編碼時回退 PNG／JPEG
+ * （回傳的 blob.type 會如實反映，呼叫端照 `blob.type` 推算副檔名即可）。
  */
 export async function compressImage(
   file: File,
@@ -188,33 +234,23 @@ export async function compressImage(
       throw new ImgError("無法讀取圖片尺寸，請換一張再試。");
     }
 
-    // PNG 保留透明度；其餘（含 JPEG）輸出 JPEG 以利壓縮
+    // PNG 來源視為「可能帶透明」：WebP 支援 alpha，所以仍然輸出 WebP，
+    // 但用較高品質（0.92）保住透明邊緣與細字
     const inputType = file.type || "image/jpeg";
-    const keepPng = inputType === "image/png";
-    const mime = keepPng ? "image/png" : "image/jpeg";
+    const hasAlpha = inputType === "image/png";
 
     const baseScale = Math.min(1, maxEdge / longEdge);
     const w = Math.max(1, Math.round(source.width * baseScale));
     const h = Math.max(1, Math.round(source.height * baseScale));
 
-    if (keepPng) {
-      // PNG 不接受 quality 參數；logo 通常極小，resize 已足夠
-      const blob = await source.toBlob(w, h, "image/png");
-      if (blob.size > maxBytes) {
-        // 仍過大 → 退為 JPEG
-        return await source.toBlob(w, h, "image/jpeg", startQuality);
-      }
-      return blob;
-    }
-
-    let quality = startQuality;
-    let blob = await source.toBlob(w, h, mime, quality);
+    let quality = hasAlpha ? 0.92 : startQuality;
+    let blob = await encode(source, w, h, quality, hasAlpha);
 
     // 降品質重試（最多 3 次）
     let attempt = 0;
     while (blob.size > maxBytes && attempt < 3) {
       quality = Math.max(0.4, quality - 0.12);
-      blob = await source.toBlob(w, h, "image/jpeg", quality);
+      blob = await encode(source, w, h, quality, hasAlpha);
       attempt++;
     }
 
@@ -223,7 +259,7 @@ export async function compressImage(
       const scale2 = Math.min(1, 1280 / longEdge);
       const w2 = Math.max(1, Math.round(source.width * scale2));
       const h2 = Math.max(1, Math.round(source.height * scale2));
-      blob = await source.toBlob(w2, h2, "image/jpeg", quality);
+      blob = await encode(source, w2, h2, quality, hasAlpha);
     }
 
     return blob;
