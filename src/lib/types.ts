@@ -558,6 +558,11 @@ export interface RaceCategory {
   fee_cents: number;
   sort_order: number;
   created_at: string;
+  /**
+   * 完賽榜組別代碼（hyrox_divisions.code）；NULL＝自訂名稱。
+   * migration-20261221a-race-extras.sql；未貼時 undefined。
+   */
+  division_code?: string | null;
 }
 
 /** 賽事報名狀態（race_registrations.status） */
@@ -606,6 +611,12 @@ export interface RaceEvent {
   created_by: string | null;
   created_at: string;
   updated_at: string;
+  /** 官方資料來源連結（https；migration-20261221a；未貼時 undefined） */
+  source_url?: string | null;
+  /** 來源名稱（≤40，例：HYROX 官方網站；migration-20261221a；未貼時 undefined） */
+  source_name?: string | null;
+  /** 攝影師服務說明（≤1000；migration-20261221a；未貼時 undefined） */
+  photographer_note?: string | null;
 }
 
 /**
@@ -629,6 +640,12 @@ export interface RaceRegistration {
   needs_lodging: boolean;
   lodging_people: number;
   lodging_nights: number;
+  /**
+   * 是否需要攝影收費服務（migration-20261221a-race-extras.sql）。
+   * optional：a 檔未貼（降級路徑／後台名單 LEGACY 清單）→ undefined（鍵可省略），
+   * 前端要當「無值」而唔係 false。
+   */
+  needs_photographer?: boolean;
   /** 付款截圖的私有桶路徑（run-screenshots） */
   payment_proof_path: string | null;
   payment_status: RacePaymentStatus;
@@ -663,6 +680,8 @@ export interface RaceSummaryRow {
   bus_seats: number;
   lodging_people: number;
   lodging_nights: number;
+  /** 需要攝影收費服務人數（migration-20261221a 尾欄；未貼時 undefined） */
+  photographer_people?: number;
 }
 
 /** 賽事 × 日期彙總（檢視 race_day_summary） */

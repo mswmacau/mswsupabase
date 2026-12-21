@@ -1,26 +1,28 @@
 /**
  * /api/admin/races/[id]/registrations/export — 賽事名單 CSV 匯出（管理員限定）
  *
- * GET ?type=detail|logistics|summary（預設 detail）
+ * GET ?type=detail|photographer|summary|logistics|album-links（預設 detail）
  *   → 200 text/csv; charset=utf-8（開頭帶 UTF-8 BOM）
  *      Content-Disposition: attachment; filename="race-…csv"; filename*=UTF-8''<RFC5987>
  *      cache-control: no-store
  *
- * 【三種檔案，各有唯一用途】
- *   · detail（預設）：每位報名者一列。對帳、聯絡、核對付款狀態用。
- *   · logistics    ：只列「需要巴士或需要住宿」的人。直接寄給巴士公司／酒店。
- *   · summary      ：按「日期 × 組別」彙總，末列總計。給站主核對總數用。
+ * 【五種檔案，各有唯一用途】（§13.2；三段＝賽前統計／賽前準備／賽後回顧，只係 UI 分組）
+ *   · detail（預設）：每位報名者一列（含 cancelled）。對帳、聯絡、核對付款狀態用。**本期零改動**。
+ *   · photographer  ：只列 needs_photographer=true 且非 cancelled 的人。交攝影師排班用。
+ *   · summary       ：按「日期 × 組別」彙總，末列總計；第 8 欄＝需要攝影收費服務人數。
+ *   · logistics     ：只列「需要巴士或需要住宿」的人。直接寄給巴士公司／酒店。**保留唔擴充**。
+ *   · album-links   ：主相簿＋event_album_links（零 PII）。賽後回顧用。
  *
  * 【為什麼不用前端 fetch + blob】
  *   正式做法是 <a href="…" download>：瀏覽器自己下載，iOS Safari 不會吃掉檔案、
  *   也不會把幾千列的字串塞進 JS 記憶體。所以這一支必須是「GET 就能拿檔」。
  *
  * 【四個必查安全項】
- *   · 越權：authorizeAdmin()（未設定 400／未登入 401／非管理員 403）。
- *           匯出檔含姓名與電話，是全站最敏感的下載，權限一定在第一行擋。
+ *   · 越權：authorizeModule("events", { write: false })（未設定 400／未登入 401／非管理員 403
+ *           ／events 模組 none 403）。匯出檔含姓名與電話，是全站最敏感的下載。
  *   · IDOR：id 先 isUuid，再 loadRace() 確認 series='race'；不存在或屬於別的
  *           系列一律 404（不揭露別的模組的 id）。
- *   · 參數：type 只接受三個列舉值，其餘一律 400 且有可讀訊息（不會 500）。
+ *   · 參數：type 只接受 5 個列舉值（大小寫敏感），其餘一律 400 且有可讀訊息（不會 500）。
  *   · 分頁：**匯出必須自己翻頁**。名單端點單次上限 200 且超量只回 truncated:true，
  *           所以這裡直接對資料表以 range() 分批 500 列迴圈取到拿不滿一批為止
  *           （PostgREST 預設 1000 列上限之下），並有 MAX_ROWS 硬上限與迴圈保險。
@@ -34,6 +36,14 @@
  *   status='cancelled'，本檔的彙總與合計同樣排除，所以 summary 的總計列
  *   與後台彙總卡片對得上。detail 則保留 cancelled 並在「狀態」欄標明，
  *   讓站主看得到「誰被拒了」。
+ *
+ * 【降級（migration-20261221a 未貼）】
+ *   · REGISTRATION_COLUMNS 唔加 needs_photographer（加咗會令 detail／logistics／summary 一齊爆）；
+ *     只有 photographer／summary 經 extraColumns 臨時加該欄。
+ *   · photographer：needs_photographer 欄不存在 → fail-closed 400 中文訊息（唔出空名單）。
+ *   · summary：欄不存在 → 第 8 欄標題「需要攝影收費服務（未啟用）」、每行／總計 `—`。
+ *   · album-links：events.album_url／album_label 或 event_album_links 讀唔到 → 當冇 → 出
+ *     「（此賽事未設定相簿連結）」一行（唔 500）。
  *
  * Owner：白客（backend-engineer）
  */
@@ -57,7 +67,12 @@ import {
   textCell,
   toCsv,
 } from "@/lib/csv-export";
-import { RACE_NOT_FOUND_MSG, dbFail, loadRace } from "@/app/api/admin/races/_shared";
+import {
+  RACE_NOT_FOUND_MSG,
+  dbFail,
+  isMissingColumnError,
+  loadRace,
+} from "@/app/api/admin/races/_shared";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -65,13 +80,41 @@ type Ctx = { params: Promise<{ id: string }> };
  * 常數
  * ============================================================= */
 
-const EXPORT_TYPES = ["detail", "logistics", "summary"] as const;
+/**
+ * 本期 5 個 type（§13.2；順序＝白名單錯誤訊息與 UI 分組的展示次序）：
+ * 賽前統計 detail／photographer／summary；賽前準備 logistics；賽後回顧 album-links。
+ */
+const EXPORT_TYPES = ["detail", "photographer", "summary", "logistics", "album-links"] as const;
 type ExportType = (typeof EXPORT_TYPES)[number];
 
 const TYPE_LABEL: Record<ExportType, string> = {
   detail: "名單",
-  logistics: "交通住宿",
+  photographer: "攝影收費服務",
   summary: "彙總",
+  logistics: "交通住宿",
+  "album-links": "相簿連結",
+};
+
+/** photographer 專用：淨係呢個 type 先額外選 needs_photographer（唔改 REGISTRATION_COLUMNS） */
+const PHOTOGRAPHER_EXTRA = ",needs_photographer";
+/** 攝影收費服務未啟用（migration-20261221a 未貼）→ fail-closed 400（§13.4 #78 逐字） */
+const PHOTOGRAPHER_DISABLED_MSG =
+  "需要攝影收費服務名單尚未啟用（請先執行 migration-20261221a）。";
+/** summary 第 8 欄降級表頭（§13.4 #79 逐字）／未啟用時的值 */
+const PHOTOGRAPHER_COLUMN = "需要攝影收費服務";
+const PHOTOGRAPHER_COLUMN_OFF = "需要攝影收費服務（未啟用）";
+const NOT_AVAILABLE = "—";
+/** album-links 完全冇資料時嘅一行（§13.4 #80 逐字） */
+const NO_ALBUM_LINKS_MSG = "（此賽事未設定相簿連結）";
+
+/** album-links 賽事狀態（用詞對齊 RaceStatusPill：draft／published／archived 三個既有字） */
+const RACE_STATUS_LABEL: Record<string, string> = {
+  draft: "草稿",
+  published: "已發佈",
+  open: "報名中",
+  closed: "報名已截止",
+  photos: "相片已上載",
+  archived: "已封存",
 };
 
 /** 每批抓幾列（PostgREST 預設上限 1000，留一半餘裕，避免被截斷） */
@@ -117,6 +160,8 @@ type RawRegistration = {
   member_note: string | null;
   admin_note: string | null;
   created_at: string;
+  /** migration-20261221a（只有 photographer／summary 經 extraColumns 選；其餘 type undefined） */
+  needs_photographer?: boolean | null;
 };
 
 type RawEntry = {
@@ -132,6 +177,16 @@ type RawCategory = {
   name: string;
 };
 
+type RawAlbumLink = {
+  url: string;
+  label: string;
+  sort_order: number;
+};
+
+/**
+ * 注意：唔加 needs_photographer（一加，未貼 a 檔時 detail／logistics／summary 一齊爆）。
+ * photographer／summary 經 fetchAllRegistrations 的 extraColumns 臨時加該欄。
+ */
 const REGISTRATION_COLUMNS =
   "id,full_name,phone,gender,needs_bus,bus_seats,needs_lodging,lodging_people," +
   "lodging_nights,payment_proof_path,payment_status,status,member_note,admin_note,created_at";
@@ -174,7 +229,7 @@ export async function GET(request: Request, ctx: Ctx) {
     const eventId = (id ?? "").trim();
     if (!isUuid(eventId)) return jsonValidation({ id: "賽事編號格式錯誤。" });
 
-    /* ── 參數：type 只認三個列舉值 ───────────────────────── */
+    /* ── 參數：type 只認 5 個列舉值（大小寫敏感）──────────── */
     const params = new URL(request.url).searchParams;
     const rawType = (params.get("type") ?? "").trim();
     const type = (rawType === "" ? "detail" : rawType) as ExportType;
@@ -187,8 +242,50 @@ export async function GET(request: Request, ctx: Ctx) {
     if (guardErr) return dbFail("GET /api/admin/races/[id]/registrations/export guard", guardErr);
     if (!event) return jsonNotFound(RACE_NOT_FOUND_MSG);
 
+    /* ── album-links：零 PII，自己查 album 兩欄＋event_album_links（唔碰名單）── */
+    if (type === "album-links") {
+      const album = await buildAlbumLinksCsv(supabase, eventId, event);
+      const stamp = macauStamp(new Date());
+      const zhName = `${sanitizeFilePart(event.title, "賽事")}-${TYPE_LABEL[type]}-${stamp}.csv`;
+      const asciiName = `race-${type}-${stamp}.csv`;
+
+      await writeAuditLog(
+        auth.supabase,
+        auth.actorId,
+        "events",
+        "export_registrations",
+        `匯出賽事相簿連結（${event.title}）：${album.rowCount} 列`
+      );
+
+      return csvResponse({ csv: album.csv, filenameZh: zhName, filenameAscii: asciiName });
+    }
+
     /* ── 取數：自己翻頁（分批 500 直到拿不滿一批）─────────── */
-    const regsResult = await fetchAllRegistrations(supabase, eventId);
+    /*
+     * photographer／summary 先試帶 needs_photographer 的查詢：
+     *   · photographer 失敗（a 檔未貼）→ fail-closed 400（唔出空名單，見檔頭）
+     *   · summary 失敗 → 唔帶該欄再取一次，hasPhotographer=false → 第 8 欄降級「（未啟用）」＋「—」
+     * detail／logistics 完全唔掂 needs_photographer（REGISTRATION_COLUMNS 冇加）。
+     */
+    let hasPhotographer = false;
+    let regsResult: FetchResult<RawRegistration>;
+    if (type === "photographer" || type === "summary") {
+      regsResult = await fetchAllRegistrations(supabase, eventId, PHOTOGRAPHER_EXTRA);
+      if (regsResult.error) {
+        if (isMissingColumnError(regsResult.error)) {
+          if (type === "photographer") {
+            return jsonValidation({ type: PHOTOGRAPHER_DISABLED_MSG });
+          }
+          regsResult = await fetchAllRegistrations(supabase, eventId);
+        } else {
+          return dbFail("GET /api/admin/races/[id]/registrations/export list", regsResult.error);
+        }
+      } else {
+        hasPhotographer = true;
+      }
+    } else {
+      regsResult = await fetchAllRegistrations(supabase, eventId);
+    }
     if (regsResult.error) {
       return dbFail("GET /api/admin/races/[id]/registrations/export list", regsResult.error);
     }
@@ -207,23 +304,31 @@ export async function GET(request: Request, ctx: Ctx) {
     const entries = entryResult.rows;
 
     /* ── 組 CSV ───────────────────────────────────────────── */
-    const csv =
-      type === "detail"
-        ? buildDetailCsv(event, registrations, entries, categories)
-        : type === "logistics"
-          ? buildLogisticsCsv(registrations)
-          : buildSummaryCsv(registrations, entries, categories);
+    let csv: string;
+    let exportedCount = registrations.length;
+    if (type === "detail") {
+      csv = buildDetailCsv(event, registrations, entries, categories);
+    } else if (type === "logistics") {
+      csv = buildLogisticsCsv(registrations);
+    } else if (type === "photographer") {
+      const built = buildPhotographerCsv(event, registrations, entries, categories);
+      csv = built.csv;
+      exportedCount = built.count;
+    } else {
+      csv = buildSummaryCsv(registrations, entries, categories, hasPhotographer);
+    }
 
     const stamp = macauStamp(new Date());
     const zhName = `${sanitizeFilePart(event.title, "賽事")}-${TYPE_LABEL[type]}-${stamp}.csv`;
     const asciiName = `race-${type}-${stamp}.csv`;
 
+    // 既有 3 個 type 描述唔改；photographer 同一個模板但 N＝實際列出人數
     await writeAuditLog(
       auth.supabase,
       auth.actorId,
       "events",
       "export_registrations",
-      `匯出賽事報名名單（${event.title}｜${TYPE_LABEL[type]}）：${registrations.length} 列`
+      `匯出賽事報名名單（${event.title}｜${TYPE_LABEL[type]}）：${exportedCount} 列`
     );
 
     return csvResponse({ csv, filenameZh: zhName, filenameAscii: asciiName });
@@ -240,15 +345,17 @@ type FetchResult<T> = { rows: T[]; error: unknown };
 
 async function fetchAllRegistrations(
   supabase: Parameters<typeof loadRace>[0],
-  eventId: string
+  eventId: string,
+  extraColumns = ""
 ): Promise<FetchResult<RawRegistration>> {
   const out: RawRegistration[] = [];
+  const columns = `${REGISTRATION_COLUMNS}${extraColumns}`;
 
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const from = page * BATCH;
     const { data, error } = await supabase
       .from("race_registrations")
-      .select(REGISTRATION_COLUMNS)
+      .select(columns)
       .eq("event_id", eventId)
       // created_at 可能同秒，補 id 排序才不會有列在分頁邊界被跳過／重複
       .order("created_at", { ascending: true })
@@ -466,12 +573,15 @@ function buildLogisticsCsv(registrations: RawRegistration[]): string {
 
 /* =============================================================
  * summary：日期 × 組別，末列總計
+ *   §13.2.3：第 8 欄「需要攝影收費服務」（每人只計最早組別；總計列同步）。
+ *   hasPhotographer=false（a 檔未貼）→ 表頭寫「（未啟用）」、每行／總計寫 `—`（唔寫 0）。
  * ============================================================= */
 
 function buildSummaryCsv(
   registrations: RawRegistration[],
   entries: RawEntry[],
-  categories: RawCategory[]
+  categories: RawCategory[],
+  hasPhotographer: boolean
 ): string {
   const alive = new Map(
     registrations.filter((r) => r.status !== "cancelled").map((r) => [r.id, r])
@@ -492,6 +602,8 @@ function buildSummaryCsv(
     busSeats: number;
     lodgingPeople: number;
     lodgingNights: number;
+    /** 需要攝影收費服務人數（同巴士／住宿口徑：計落最早組別，每人一次） */
+    photographers: number;
   };
 
   const aggs = new Map<string, Agg>();
@@ -503,10 +615,11 @@ function buildSummaryCsv(
       busSeats: 0,
       lodgingPeople: 0,
       lodgingNights: 0,
+      photographers: 0,
     });
   }
 
-  /* 每人一次：把他的巴士／住宿記到最早的組別上 */
+  /* 每人一次：把他的巴士／住宿／攝影需求記到最早的組別上 */
   for (const [regId, reg] of alive) {
     const list = byReg.get(regId) ?? [];
     const first = list[0]; // groupEntries 已依 (day, name) 排好
@@ -518,6 +631,7 @@ function buildSummaryCsv(
       agg.lodgingPeople += Number(reg.lodging_people ?? 0);
       agg.lodgingNights += Number(reg.lodging_nights ?? 0);
     }
+    if (hasPhotographer && reg.needs_photographer === true) agg.photographers += 1;
   }
 
   /* 人次與人數：組別層（與 race_category_summary 同口徑） */
@@ -532,7 +646,16 @@ function buildSummaryCsv(
   }
 
   const rows: string[][] = [
-    ["日期", "組別", "人數", "人次", "巴士座位", "住宿人數", "住宿晚數"],
+    [
+      "日期",
+      "組別",
+      "人數",
+      "人次",
+      "巴士座位",
+      "住宿人數",
+      "住宿晚數",
+      hasPhotographer ? PHOTOGRAPHER_COLUMN : PHOTOGRAPHER_COLUMN_OFF,
+    ],
   ];
 
   const ordered = Array.from(aggs.values()).sort((a, b) => {
@@ -551,6 +674,7 @@ function buildSummaryCsv(
       csvCell(String(agg.busSeats)),
       csvCell(String(agg.lodgingPeople)),
       csvCell(String(agg.lodgingNights)),
+      csvCell(hasPhotographer ? String(agg.photographers) : NOT_AVAILABLE),
     ]);
   }
 
@@ -558,12 +682,14 @@ function buildSummaryCsv(
   let totalBusSeats = 0;
   let totalLodgingPeople = 0;
   let totalLodgingNights = 0;
+  let totalPhotographers = 0;
   for (const reg of alive.values()) {
     if (reg.needs_bus) totalBusSeats += Number(reg.bus_seats ?? 0);
     if (reg.needs_lodging) {
       totalLodgingPeople += Number(reg.lodging_people ?? 0);
       totalLodgingNights += Number(reg.lodging_nights ?? 0);
     }
+    if (hasPhotographer && reg.needs_photographer === true) totalPhotographers += 1;
   }
   const totalEntries = Array.from(aggs.values()).reduce((s, a) => s + a.entries, 0);
 
@@ -575,9 +701,162 @@ function buildSummaryCsv(
     csvCell(String(totalBusSeats)),
     csvCell(String(totalLodgingPeople)),
     csvCell(String(totalLodgingNights)),
+    csvCell(hasPhotographer ? String(totalPhotographers) : NOT_AVAILABLE),
   ]);
 
   return toCsv(rows);
+}
+
+/* =============================================================
+ * photographer：需要攝影收費服務名單（§13.2.2；交攝影師排班用）
+ *   只列 needs_photographer === true 且 status !== 'cancelled'。
+ *   備註只帶 member_note（唔帶 admin_note）。
+ * ============================================================= */
+
+function buildPhotographerCsv(
+  event: { event_date: string; end_date: string | null },
+  registrations: RawRegistration[],
+  entries: RawEntry[],
+  categories: RawCategory[]
+): { csv: string; count: number } {
+  const catMap = new Map(categories.map((c) => [c.id, c]));
+  const byReg = groupEntries(entries, catMap);
+
+  const rows: string[][] = [
+    ["日期", "姓名", "性別", "電話", "參賽項目", "隊友", "備註"],
+  ];
+
+  const list = registrations.filter(
+    (r) => r.needs_photographer === true && r.status !== "cancelled"
+  );
+
+  for (const r of list) {
+    const entryList = byReg.get(r.id) ?? [];
+
+    // 參賽項目：11/21 Men Open；11/22 Women Open（同 detail；已含組別日期，排班夠用）
+    const items = entryList
+      .map((e) => {
+        const cat = catMap.get(e.category_id);
+        if (!cat) return "（組別已刪除）";
+        return `${mdOf(cat.day)} ${cat.name}`;
+      })
+      .join("；");
+
+    const teammates =
+      entryList
+        .map((e) => (e.teammate_names ?? "").trim())
+        .filter((s) => s !== "")
+        .join("；") || "";
+
+    rows.push([
+      csvCell(dateRangeLabel(event.event_date, event.end_date)),
+      csvCell(r.full_name),
+      csvCell(r.gender ? (GENDER_LABEL[r.gender] ?? r.gender) : "未填"),
+      phoneCell(r.phone),
+      csvCell(items),
+      csvCell(teammates),
+      // 對外文件只帶參賽者自己的備註，不帶站主的內部備註（同 logistics 口徑）
+      csvCell(r.member_note ?? ""),
+    ]);
+  }
+
+  rows.push([csvCell("合計"), csvCell(`${list.length} 人`), "", "", "", "", ""]);
+
+  return { csv: toCsv(rows), count: list.length };
+}
+
+/* =============================================================
+ * album-links：相簿連結清單（§13.2.4；零 PII）
+ *   主相簿（events.album_url／album_label）＋ event_album_links（每場最多 5 筆）。
+ *   唔改 loadRace（加咗 album 欄，未貼適合 SQL 時全部 admin races 路由會失敗）→ 自己查。
+ *   兩邊都讀唔到／完全冇設定 → 出一行「（此賽事未設定相簿連結）」。
+ * ============================================================= */
+
+async function buildAlbumLinksCsv(
+  supabase: Parameters<typeof loadRace>[0],
+  eventId: string,
+  event: { title: string; event_date: string; end_date: string | null; status: string }
+): Promise<{ csv: string; rowCount: number }> {
+  let albumUrl: string | null = null;
+  let albumLabel: string | null = null;
+
+  const { data: albumData, error: albumErr } = await supabase
+    .from("events")
+    .select("album_url,album_label")
+    .eq("id", eventId)
+    .maybeSingle();
+
+  if (albumErr) {
+    // 欄未存在（42703）→ 當 null（唔出主相簿行）；其他錯誤只寫 log，唔 500
+    if (!isMissingColumnError(albumErr)) {
+      console.warn("[api] 賽事相簿欄讀取失敗（降級為空）：", albumErr.message);
+    }
+  } else if (albumData) {
+    const row = albumData as unknown as { album_url?: unknown; album_label?: unknown };
+    albumUrl =
+      typeof row.album_url === "string" && row.album_url.trim() !== ""
+        ? row.album_url.trim()
+        : null;
+    albumLabel =
+      typeof row.album_label === "string" && row.album_label.trim() !== ""
+        ? row.album_label.trim()
+        : null;
+  }
+
+  let links: RawAlbumLink[] = [];
+  const { data: linkData, error: linkErr } = await supabase
+    .from("event_album_links")
+    .select("url,label,sort_order")
+    .eq("event_id", eventId)
+    .order("sort_order", { ascending: true })
+    .order("created_at", { ascending: true })
+    .limit(20);
+
+  if (linkErr) {
+    // 表未存在（42P01／PGRST205）或其他錯誤 → 當冇更多相簿
+    console.warn("[api] 賽事更多相簿讀取失敗（降級為空）：", linkErr.message);
+  } else {
+    links = ((linkData as unknown as RawAlbumLink[] | null) ?? []).filter(
+      (l) => typeof l.url === "string" && l.url.trim() !== ""
+    );
+  }
+
+  const rows: string[][] = [
+    ["賽事名稱", "賽事日期", "賽事狀態", "類型", "名稱", "連結", "排序"],
+  ];
+  const dateLabel = dateRangeLabel(event.event_date, event.end_date);
+  const statusLabel = RACE_STATUS_LABEL[event.status] ?? event.status;
+
+  if (albumUrl) {
+    rows.push([
+      csvCell(event.title),
+      csvCell(dateLabel),
+      csvCell(statusLabel),
+      csvCell("主相簿"),
+      csvCell(albumLabel ?? "主相簿"),
+      csvCell(albumUrl),
+      csvCell("0"),
+    ]);
+  }
+
+  for (const link of links) {
+    rows.push([
+      csvCell(event.title),
+      csvCell(dateLabel),
+      csvCell(statusLabel),
+      csvCell("更多相簿"),
+      csvCell(link.label ?? ""),
+      csvCell(link.url),
+      csvCell(String(link.sort_order ?? 0)),
+    ]);
+  }
+
+  // 完全冇相簿（連主相簿都冇）→ 一行中文註記（唔好出「只有表頭」的檔）
+  if (rows.length === 1) {
+    rows.push([csvCell(NO_ALBUM_LINKS_MSG), "", "", "", "", "", ""]);
+  }
+
+  return { csv: toCsv(rows), rowCount: rows.length - 1 };
 }
 
 /* =============================================================

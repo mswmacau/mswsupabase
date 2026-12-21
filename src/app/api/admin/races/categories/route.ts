@@ -54,20 +54,73 @@ import {
   TEAM_SIZE_MIN,
   dbFail,
   isDateOnly,
+  isMissingColumnError,
   loadRace,
 } from "@/app/api/admin/races/_shared";
 
-/** 依日期、再依 sort_order */
-const CATEGORY_COLUMNS = "id,event_id,day,name,team_size,fee_cents,sort_order,created_at";
+/**
+ * 依日期、再依 sort_order。
+ * division_code＝migration-20261221a-race-extras.sql（完賽榜組別代碼）；
+ * 未貼時查詢／寫入會 42703／PGRST204 → 剝走 division_code 用 LEGACY 清單重試一次。
+ */
+const CATEGORY_COLUMNS =
+  "id,event_id,day,name,team_size,fee_cents,sort_order,division_code,created_at";
+
+/** 舊欄位清單（division_code 欄未存在時降級用） */
+const CATEGORY_COLUMNS_LEGACY =
+  "id,event_id,day,name,team_size,fee_cents,sort_order,created_at";
 
 /** 同一 event+day 新增時的排序間隔 */
 const SORT_STEP = 10;
+
+/** 完賽榜組別代碼（hyrox_divisions.code）長度上限（DB 為 text，取合理上限） */
+const DIVISION_CODE_MAX = 60;
 
 function cpLength(s: string): number {
   return Array.from(s).length;
 }
 
 type CategoryValues = Record<string, unknown>;
+
+/** 複製 values 並剝走 division_code（唔改原物件） */
+function withoutDivisionCode(values: CategoryValues): CategoryValues {
+  const copy: CategoryValues = { ...values };
+  delete copy.division_code;
+  return copy;
+}
+
+/**
+ * 驗 division_code 真係存在於 hyrox_divisions（完成榜 12 個固定組別）。
+ * @returns null＝存在或唔需要驗；字串＝要回 400 fields.division_code 的訊息
+ */
+async function divisionCodeError(
+  supabase: Parameters<typeof loadRace>[0],
+  code: unknown
+): Promise<string | null> {
+  if (typeof code !== "string" || code.trim() === "") return null;
+  const { data, error } = await supabase
+    .from("hyrox_divisions")
+    .select("code")
+    .eq("code", code.trim())
+    .maybeSingle();
+  // 查詢失敗（表未建等）→ 交由 FK／dbFail 路徑，不在呢度扮「找不到組別」
+  if (error) return null;
+  return data ? null : "找不到這個組別。";
+}
+
+/**
+ * 23505 撞唯一鍵 → 409 中文訊息（睇約束名分辨係「同日同名」定「同場同日同組別代碼」）。
+ */
+function conflictMessage(error: unknown): string {
+  const message =
+    typeof error === "object" && error !== null && "message" in error
+      ? String((error as { message?: unknown }).message ?? "")
+      : "";
+  if (message.includes("race_categories_event_day_division_uniq")) {
+    return "這場賽事已加入這個組別。";
+  }
+  return "同一天已經有同名組別。";
+}
 
 /** 組別欄位白名單解析（create 時 day / name 必填） */
 function parseCategoryFields(
@@ -124,6 +177,21 @@ function parseCategoryFields(
     } else values.sort_order = n;
   }
 
+  /* division_code（完賽榜組別代碼，migration-20261221a；可空 → null＝自訂名稱） */
+  if (has("division_code")) {
+    const raw = body.division_code;
+    if (raw === null || raw === undefined) {
+      values.division_code = null;
+    } else if (typeof raw !== "string") {
+      fields.division_code = "完賽榜組別格式錯誤。";
+    } else {
+      const code = raw.trim();
+      if (code === "") values.division_code = null;
+      else if (cpLength(code) > DIVISION_CODE_MAX) fields.division_code = "找不到這個組別。";
+      else values.division_code = code;
+    }
+  }
+
   if (Object.keys(fields).length > 0) return { ok: false, fields };
   return { ok: true, values };
 }
@@ -170,6 +238,12 @@ export async function POST(request: Request) {
     const rangeErr = dayRangeError(day, event);
     if (rangeErr) return jsonValidation({ day: rangeErr });
 
+    // division_code 必須存在於 hyrox_divisions（12 個完賽榜固定組別）
+    if (typeof parsed.values.division_code === "string") {
+      const codeErr = await divisionCodeError(supabase, parsed.values.division_code);
+      if (codeErr) return jsonValidation({ division_code: codeErr });
+    }
+
     // sort_order 未給：接在同一天現有最大值後面，留 SORT_STEP 間隔
     let sortOrder = parsed.values.sort_order as number | undefined;
     if (sortOrder === undefined) {
@@ -187,23 +261,32 @@ export async function POST(request: Request) {
       sortOrder = last + SORT_STEP;
     }
 
-    const { data, error } = await supabase
-      .from("race_categories")
-      .insert({
-        event_id: eventId,
-        day,
-        name: parsed.values.name,
-        team_size: parsed.values.team_size ?? 1,
-        fee_cents: parsed.values.fee_cents ?? 0,
-        sort_order: sortOrder,
-      })
-      .select(CATEGORY_COLUMNS)
-      .single();
+    const insertPayload: CategoryValues = {
+      event_id: eventId,
+      day,
+      name: parsed.values.name,
+      team_size: parsed.values.team_size ?? 1,
+      fee_cents: parsed.values.fee_cents ?? 0,
+      sort_order: sortOrder,
+    };
+    if (parsed.values.division_code !== undefined) {
+      insertPayload.division_code = parsed.values.division_code;
+    }
+
+    /* 降級：division_code 欄未存在（a 檔未貼）→ 42703／PGRST204 → 剝走再用 LEGACY 清單重試 */
+    const runInsert = (vals: CategoryValues, cols: string) =>
+      supabase.from("race_categories").insert(vals).select(cols).single();
+
+    let insRes = await runInsert(insertPayload, CATEGORY_COLUMNS);
+    if (insRes.error && isMissingColumnError(insRes.error)) {
+      insRes = await runInsert(withoutDivisionCode(insertPayload), CATEGORY_COLUMNS_LEGACY);
+    }
+    const { data, error } = insRes;
 
     if (error) {
-      if ((error as { code?: string }).code === "23505") {
-        return jsonConflict("同一天已經有同名組別。");
-      }
+      const code = (error as { code?: string }).code;
+      if (code === "23505") return jsonConflict(conflictMessage(error));
+      if (code === "23503") return jsonValidation({ division_code: "找不到這個組別。" });
       return dbFail("POST /api/admin/races/categories insert", error);
     }
 
@@ -264,18 +347,37 @@ export async function PATCH(request: Request) {
       if (rangeErr) return jsonValidation({ day: rangeErr });
     }
 
-    const { data, error } = await supabase
-      .from("race_categories")
-      .update(parsed.values)
-      .eq("id", categoryId)
-      .eq("event_id", currentRow.event_id)
-      .select(CATEGORY_COLUMNS)
-      .maybeSingle();
+    // division_code 必須存在於 hyrox_divisions（null＝清空＝自訂名稱，唔使驗）
+    if (typeof parsed.values.division_code === "string") {
+      const codeErr = await divisionCodeError(supabase, parsed.values.division_code);
+      if (codeErr) return jsonValidation({ division_code: codeErr });
+    }
+
+    /* 降級：division_code 欄未存在（a 檔未貼）→ 剝走再用 LEGACY 清單重試（剝完為空→原錯誤走 dbFail） */
+    const runUpdate = (vals: CategoryValues, cols: string) =>
+      supabase
+        .from("race_categories")
+        .update(vals)
+        .eq("id", categoryId)
+        .eq("event_id", currentRow.event_id)
+        .select(cols)
+        .maybeSingle();
+
+    let appliedValues = parsed.values;
+    let updRes = await runUpdate(appliedValues, CATEGORY_COLUMNS);
+    if (updRes.error && isMissingColumnError(updRes.error)) {
+      const legacyValues = withoutDivisionCode(parsed.values);
+      if (Object.keys(legacyValues).length > 0) {
+        appliedValues = legacyValues;
+        updRes = await runUpdate(appliedValues, CATEGORY_COLUMNS_LEGACY);
+      }
+    }
+    const { data, error } = updRes;
 
     if (error) {
-      if ((error as { code?: string }).code === "23505") {
-        return jsonConflict("同一天已經有同名組別。");
-      }
+      const code = (error as { code?: string }).code;
+      if (code === "23505") return jsonConflict(conflictMessage(error));
+      if (code === "23503") return jsonValidation({ division_code: "找不到這個組別。" });
       return dbFail("PATCH /api/admin/races/categories update", error);
     }
     if (!data) return jsonNotFound(CATEGORY_NOT_FOUND_MSG);
@@ -286,7 +388,7 @@ export async function PATCH(request: Request) {
       actorId,
       "races",
       "category-update",
-      `修改組別「${currentRow.name.slice(0, 30)}」（${Object.keys(parsed.values).join("、")}）`
+      `修改組別「${currentRow.name.slice(0, 30)}」（${Object.keys(appliedValues).join("、")}）`
     );
 
     return jsonOk({ category: data });

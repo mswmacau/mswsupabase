@@ -39,6 +39,15 @@ export const PROMO_NOTE_MAX = 120;
 export const ALBUM_LABEL_MAX = 20;
 export const LOGISTICS_MAX = 2000;
 
+/** migration-20261221a-race-extras.sql：攝影師服務說明（≤1000）、來源名稱（1–40） */
+export const PHOTOGRAPHER_NOTE_MAX = 1000;
+export const SOURCE_NAME_MAX = 40;
+
+/** 封面圖路徑（對齊 schema-r6.sql 的 events.cover_path check；site-assets bucket） */
+export const COVER_PATH_RE = /^events\/[A-Za-z0-9][A-Za-z0-9/_.-]*\.(jpg|jpeg|png|webp)$/i;
+/** 封面圖所在 bucket（與 AssetUploader／src/lib/upload.ts 一致） */
+const SITE_ASSETS_BUCKET = "site-assets";
+
 /** 數值上下界（schema-r6.sql:26 與 migration-races.sql §2） */
 export const CAPACITY_MIN = 1;
 export const CAPACITY_MAX = 99999;
@@ -74,12 +83,48 @@ export const SIZE_MIN = 1;
 export const SIZE_MAX = 200;
 export const SIZE_DEFAULT = 50;
 
-/** 賽事列要回給前端的欄位（與 src/lib/races.ts 的 RACE_COLUMNS 必須一致） */
+/**
+ * 賽事列要回給前端的欄位（與 src/lib/races.ts 的 RACE_COLUMNS 必須一致）
+ * 尾三欄（photographer_note／source_url／source_name）＝ migration-20261221a-race-extras.sql；
+ * 未貼 SQL 時查詢會 42703／PGRST204 → 呼叫端剝走 RACE_NEW_COLUMNS 改用 LEGACY 清單重試。
+ */
 export const RACE_EVENT_COLUMNS =
   "id,title,subtitle,body,event_date,end_date,start_time,end_time,location," +
   "capacity,registration_url,registration_note,cover_path,status,series,sort_order," +
   "fee_cents,album_url,album_label,promo_on_home,promo_note,registration_deadline," +
+  "logistics_note,created_by,created_at,updated_at," +
+  "photographer_note,source_url,source_name";
+
+/** 舊欄位清單（migration-20261221a 未貼時的降級用；＝RACE_EVENT_COLUMNS 原本 26 欄） */
+export const RACE_EVENT_COLUMNS_LEGACY =
+  "id,title,subtitle,body,event_date,end_date,start_time,end_time,location," +
+  "capacity,registration_url,registration_note,cover_path,status,series,sort_order," +
+  "fee_cents,album_url,album_label,promo_on_home,promo_note,registration_deadline," +
   "logistics_note,created_by,created_at,updated_at";
+
+/** migration-20261221a 新增的 events 欄（降級時由 values 剝走） */
+export const RACE_NEW_COLUMNS = ["photographer_note", "source_url", "source_name"] as const;
+
+/** 由 values 複本剝走 migration-20261221a 的 3 個新欄（唔改原物件） */
+export function withoutNewRaceColumns(
+  values: Record<string, unknown>
+): Record<string, unknown> {
+  const copy: Record<string, unknown> = { ...values };
+  for (const key of RACE_NEW_COLUMNS) delete copy[key];
+  return copy;
+}
+
+/**
+ * 只認「欄位不存在」（42703／PGRST204，或訊息講明 column 唔存在）。
+ * 比 isSchemaMissing 窄：降級重試唔想因「表唔存在」而白試一次。
+ */
+export function isMissingColumnError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const code = (error as ErrorLike).code;
+  if (code === "42703" || code === "PGRST204") return true;
+  const message = typeof (error as ErrorLike).message === "string" ? String((error as ErrorLike).message) : "";
+  return /column .* does not exist|could not find the .*column/i.test(message);
+}
 
 /** 付款截圖私有桶（與 hryox 共用 run-screenshots；見 src/app/api/hyrox/_shared/contract.ts） */
 export const PROOF_BUCKET = "run-screenshots";
@@ -187,7 +232,7 @@ function takeText(
   max: number,
   fields: Record<string, string>,
   label: string,
-  opts: { required?: boolean; url?: boolean } = {}
+  opts: { required?: boolean; url?: boolean; httpsOnly?: boolean } = {}
 ): TextResult {
   if (!has(body, key)) return { provided: false, value: null };
 
@@ -209,7 +254,12 @@ function takeText(
     fields[key] = `${label}最多 ${max} 個字。`;
     return { provided: true, value: null };
   }
-  if (opts.url && !/^https?:\/\//i.test(trimmed)) {
+  if (opts.httpsOnly) {
+    if (!/^https:\/\//i.test(trimmed)) {
+      fields[key] = `${label}必須是 https:// 開頭的網址。`;
+      return { provided: true, value: null };
+    }
+  } else if (opts.url && !/^https?:\/\//i.test(trimmed)) {
     fields[key] = `${label}必須是 http／https 開頭的網址。`;
     return { provided: true, value: null };
   }
@@ -304,6 +354,33 @@ export function parseRaceFields(
   put("album_label", takeText(body, "album_label", ALBUM_LABEL_MAX, fields, "相簿按鈕文字"));
   put("album_url", takeText(body, "album_url", URL_MAX, fields, "相簿網址", { url: true }));
   put("logistics_note", takeText(body, "logistics_note", LOGISTICS_MAX, fields, "後勤說明"));
+  /* migration-20261221a：攝影師服務說明、官方資料來源（連結只收 https，對齊 DB check） */
+  put(
+    "photographer_note",
+    takeText(body, "photographer_note", PHOTOGRAPHER_NOTE_MAX, fields, "攝影師服務說明")
+  );
+  put(
+    "source_url",
+    takeText(body, "source_url", URL_MAX, fields, "來源連結", { httpsOnly: true })
+  );
+  put("source_name", takeText(body, "source_name", SOURCE_NAME_MAX, fields, "來源名稱"));
+
+  /* 封面圖 cover_path（重用既有欄；格式對齊 DB check，存在性由呼叫端查 bucket） */
+  if (has(body, "cover_path")) {
+    const raw = body.cover_path;
+    if (raw === null || raw === undefined || (typeof raw === "string" && raw.trim() === "")) {
+      values.cover_path = null;
+    } else if (
+      typeof raw === "string" &&
+      raw.trim().length <= URL_MAX &&
+      !raw.includes("..") &&
+      COVER_PATH_RE.test(raw.trim())
+    ) {
+      values.cover_path = raw.trim();
+    } else {
+      fields.cover_path = "封面圖片格式錯誤，請重新上傳。";
+    }
+  }
 
   /* 日期 */
   if (has(body, "start_date")) {
@@ -426,4 +503,23 @@ export async function loadRace(
   const row = (data as unknown as RaceGuardRow | null) ?? null;
   if (!row || row.series !== "race") return { row: null, error: null };
   return { row, error: null };
+}
+
+/**
+ * 封面圖路徑存在於 site-assets bucket？（與 admin/events 的 storageExists 同一做法）
+ * 只在 cover_path 有提供且格式合法時呼叫；list 失敗一律當唔存在。
+ */
+export async function coverPathExists(
+  supabase: SupabaseClient,
+  path: string
+): Promise<boolean> {
+  const idx = path.lastIndexOf("/");
+  const dir = idx === -1 ? "" : path.slice(0, idx);
+  const base = path.slice(idx + 1);
+  const { data, error } = await supabase.storage.from(SITE_ASSETS_BUCKET).list(dir, {
+    search: base,
+    limit: 20,
+  });
+  if (error || !data?.length) return false;
+  return data.some((o) => o.name === base);
 }

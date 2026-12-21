@@ -18,6 +18,8 @@
  *
  * 【降級】events 的 6 個新欄位還沒加時，PostgREST 回 PGRST204 / Postgres 42703
  * → _shared.dbFail() 轉成 400 SCHEMA_OUTDATED 並提示要跑的 SQL 檔，不是 500。
+ * migration-20261221a 的 3 個新欄（photographer_note／source_url／source_name）
+ * 未存在時：剝走新欄改用 LEGACY 欄位清單重試一次，賽事照建立（唔會因未貼 SQL 而失敗）。
  *
  * Owner：白客（backend-engineer）
  */
@@ -35,8 +37,12 @@ import {
 } from "@/lib/api";
 import {
   RACE_EVENT_COLUMNS,
+  RACE_EVENT_COLUMNS_LEGACY,
+  coverPathExists,
   dbFail,
+  isMissingColumnError,
   parseRaceFields,
+  withoutNewRaceColumns,
 } from "@/app/api/admin/races/_shared";
 
 export function GET() {
@@ -55,6 +61,14 @@ export async function POST(request: Request) {
     const parsed = parseRaceFields(body, "create");
     if (!parsed.ok) return jsonValidation(parsed.fields);
 
+    // 封面圖：有給路徑就必須真實存在於 site-assets（沿用 admin/events 的驗法）
+    if (
+      typeof parsed.values.cover_path === "string" &&
+      !(await coverPathExists(supabase, parsed.values.cover_path))
+    ) {
+      return jsonValidation({ cover_path: "封面圖片不存在，請重新上傳。" });
+    }
+
     const values: Record<string, unknown> = {
       ...parsed.values,
       series: RACE_SERIES,
@@ -63,11 +77,18 @@ export async function POST(request: Request) {
     // status 沒給就一定是草稿：新建的賽事不該預設就開始收報名
     if (typeof values.status !== "string") values.status = "draft";
 
-    const { data, error } = await supabase
-      .from("events")
-      .insert(values)
-      .select(RACE_EVENT_COLUMNS)
-      .single();
+    /*
+     * migration-20261221a 未貼（photographer_note／source_url／source_name 欄未存在）
+     * → 42703／PGRST204：剝走 3 個新欄、改用 LEGACY 欄位清單重試一次，建立照成功。
+     */
+    const runInsert = (vals: Record<string, unknown>, cols: string) =>
+      supabase.from("events").insert(vals).select(cols).single();
+
+    let insRes = await runInsert(values, RACE_EVENT_COLUMNS);
+    if (insRes.error && isMissingColumnError(insRes.error)) {
+      insRes = await runInsert(withoutNewRaceColumns(values), RACE_EVENT_COLUMNS_LEGACY);
+    }
+    const { data, error } = insRes;
 
     if (error) return dbFail("POST /api/admin/races insert", error);
 

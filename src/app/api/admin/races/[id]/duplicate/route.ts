@@ -45,6 +45,7 @@ import {
 } from "@/lib/api";
 import {
   RACE_EVENT_COLUMNS,
+  RACE_EVENT_COLUMNS_LEGACY,
   RACE_NOT_FOUND_MSG,
   TITLE_MAX,
   addDays,
@@ -52,7 +53,9 @@ import {
   dbFail,
   diffDays,
   isDateOnly,
+  isMissingColumnError,
   loadRace,
+  withoutNewRaceColumns,
 } from "@/app/api/admin/races/_shared";
 
 export function GET() {
@@ -81,6 +84,10 @@ type SourceEvent = {
   album_label: string | null;
   promo_note: string | null;
   logistics_note: string | null;
+  /** migration-20261221a（未貼時 undefined → 唔複製、唔寫） */
+  photographer_note?: string | null;
+  source_url?: string | null;
+  source_name?: string | null;
   sort_order: number | null;
   series: string | null;
 };
@@ -123,12 +130,15 @@ export async function POST(request: Request, ctx: Ctx) {
     if (guardErr) return dbFail("POST /api/admin/races/[id]/duplicate guard", guardErr);
     if (!guard) return jsonNotFound(RACE_NOT_FOUND_MSG);
 
-    const { data: sourceData, error: sourceErr } = await supabase
-      .from("events")
-      .select(RACE_EVENT_COLUMNS)
-      .eq("id", sourceId)
-      .eq("series", RACE_SERIES)
-      .maybeSingle();
+    // 降級：migration-20261221a 未貼（3 個新欄未存在）→ 讀 LEGACY 清單
+    const runSourceRead = (cols: string) =>
+      supabase.from("events").select(cols).eq("id", sourceId).eq("series", RACE_SERIES).maybeSingle();
+
+    let sourceRes = await runSourceRead(RACE_EVENT_COLUMNS);
+    if (sourceRes.error && isMissingColumnError(sourceRes.error)) {
+      sourceRes = await runSourceRead(RACE_EVENT_COLUMNS_LEGACY);
+    }
+    const { data: sourceData, error: sourceErr } = sourceRes;
 
     if (sourceErr) return dbFail("POST /api/admin/races/[id]/duplicate source", sourceErr);
     if (!sourceData) return jsonNotFound(RACE_NOT_FOUND_MSG);
@@ -169,6 +179,14 @@ export async function POST(request: Request, ctx: Ctx) {
       album_label: source.album_label,
       promo_note: source.promo_note,
       logistics_note: source.logistics_note,
+      // migration-20261221a：來源／攝影師說明（欄未存在時 source 冇呢啲 key → 唔寫）
+      ...(Object.prototype.hasOwnProperty.call(source, "photographer_note")
+        ? {
+            photographer_note: source.photographer_note ?? null,
+            source_url: source.source_url ?? null,
+            source_name: source.source_name ?? null,
+          }
+        : {}),
       sort_order: source.sort_order ?? 0,
       series: RACE_SERIES,
       created_by: actorId,
@@ -178,11 +196,18 @@ export async function POST(request: Request, ctx: Ctx) {
       registration_deadline: null,
     };
 
-    const { data: createdData, error: createErr } = await supabase
-      .from("events")
-      .insert(insertPayload)
-      .select(RACE_EVENT_COLUMNS)
-      .single();
+    // 降級：新欄寫入／select 回 42703／PGRST204 → 剝走新欄 + LEGACY 清單重試一次
+    const runInsert = (vals: Record<string, unknown>, cols: string) =>
+      supabase.from("events").insert(vals).select(cols).single();
+
+    let insertRes = await runInsert(insertPayload, RACE_EVENT_COLUMNS);
+    if (insertRes.error && isMissingColumnError(insertRes.error)) {
+      insertRes = await runInsert(
+        withoutNewRaceColumns(insertPayload),
+        RACE_EVENT_COLUMNS_LEGACY
+      );
+    }
+    const { data: createdData, error: createErr } = insertRes;
 
     if (createErr) return dbFail("POST /api/admin/races/[id]/duplicate insert", createErr);
     if (!createdData) return jsonInternal("duplicate insert returned no row");

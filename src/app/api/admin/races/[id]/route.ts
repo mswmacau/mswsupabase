@@ -41,11 +41,15 @@ import {
 } from "@/lib/api";
 import {
   RACE_EVENT_COLUMNS,
+  RACE_EVENT_COLUMNS_LEGACY,
   RACE_NOT_FOUND_MSG,
   checkDateRange,
+  coverPathExists,
   dbFail,
+  isMissingColumnError,
   loadRace,
   parseRaceFields,
+  withoutNewRaceColumns,
 } from "@/app/api/admin/races/_shared";
 
 const HARD_DELETE_MSG =
@@ -86,6 +90,14 @@ export async function PATCH(request: Request, ctx: Ctx) {
     if (guardErr) return dbFail("PATCH /api/admin/races/[id] guard", guardErr);
     if (!existing) return jsonNotFound(RACE_NOT_FOUND_MSG);
 
+    // 封面圖：有給路徑就必須真實存在於 site-assets（沿用 admin/events 的驗法）
+    if (
+      typeof parsed.values.cover_path === "string" &&
+      !(await coverPathExists(supabase, parsed.values.cover_path))
+    ) {
+      return jsonValidation({ cover_path: "封面圖片不存在，請重新上傳。" });
+    }
+
     const nextStart =
       typeof parsed.values.event_date === "string" ? parsed.values.event_date : existing.event_date;
     const nextEnd =
@@ -96,20 +108,36 @@ export async function PATCH(request: Request, ctx: Ctx) {
     const rangeErr = checkDateRange(nextStart, nextEnd);
     if (Object.keys(rangeErr).length > 0) return jsonValidation(rangeErr);
 
-    const { data, error } = await supabase
-      .from("events")
-      .update(parsed.values)
-      .eq("id", eventId)
-      .eq("series", "race")
-      .select(RACE_EVENT_COLUMNS)
-      .maybeSingle();
+    /*
+     * 降級：migration-20261221a 未貼（3 個新欄未存在）→ 42703／PGRST204：
+     * 剝走新欄改用 LEGACY 欄位清單重試一次；若本來只送新欄（剝完為空）就走 dbFail。
+     */
+    const runUpdate = (vals: Record<string, unknown>, cols: string) =>
+      supabase
+        .from("events")
+        .update(vals)
+        .eq("id", eventId)
+        .eq("series", "race")
+        .select(cols)
+        .maybeSingle();
+
+    let appliedValues: Record<string, unknown> = parsed.values;
+    let updateRes = await runUpdate(appliedValues, RACE_EVENT_COLUMNS);
+    if (updateRes.error && isMissingColumnError(updateRes.error)) {
+      const legacyValues = withoutNewRaceColumns(parsed.values);
+      if (Object.keys(legacyValues).length > 0) {
+        appliedValues = legacyValues;
+        updateRes = await runUpdate(appliedValues, RACE_EVENT_COLUMNS_LEGACY);
+      }
+    }
+    const { data, error } = updateRes;
 
     if (error) return dbFail("PATCH /api/admin/races/[id] update", error);
     if (!data) return jsonNotFound(RACE_NOT_FOUND_MSG);
 
     revalidateTag(RACES_TAG, { expire: 60 });
 
-    const changed = Object.keys(parsed.values).join("、");
+    const changed = Object.keys(appliedValues).join("、");
     await writeAuditLog(
       supabase,
       actorId,

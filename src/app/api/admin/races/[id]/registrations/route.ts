@@ -7,10 +7,12 @@
  *       event:{ id, title, start_date, end_date },
  *       page, size, total,
  *       summary:{ registrations, entries, bus_seats, lodging_people, lodging_nights,
- *                 by_status:{…}, by_payment:{…} },
+ *                 photographer_people, by_status:{…}, by_payment:{…} },
  *       summary_source:"view" | "computed",
- *       registrations:[{ …報名列, proof_url, entries:[{ id, category_id, category_name, day, teammate_names }] }]
+ *       registrations:[{ …報名列, needs_photographer?, proof_url, entries:[…] }]
  *     }
+ *   · photographer_people：migration-20261221a 未貼 → null（前端顯示「—」，唔係 0）。
+ *   · 每列 needs_photographer：未貼 → 鍵省略（前端當「無值」）。
  *
  * 【這是全站唯一會出現姓名的賽事端點】
  * 姓名／電話只在這裡回給已授權的管理員；server log 一律不印個資。
@@ -86,6 +88,8 @@ type RawRegistration = {
   proof_purged_at?: string | null;
   /** 付款審核決定時間（migration-20261219；未貼時 undefined） */
   payment_reviewed_at?: string | null;
+  /** 需要攝影收費服務（migration-20261221a；未貼時 undefined／null） */
+  needs_photographer?: boolean | null;
 };
 
 type RawEntry = {
@@ -101,13 +105,24 @@ type RawCategory = {
   day: string;
 };
 
+/**
+ * migration-20261221a 的 needs_photographer 放尾；未貼時整支查詢 42703／PGRST204
+ * → 既有降級改跑 REGISTRATION_COLUMNS_LEGACY（唔含 needs_photographer，每列省略該欄）。
+ */
 const REGISTRATION_COLUMNS =
+  "id,event_id,user_id,full_name,phone,gender,needs_bus,bus_seats," +
+  "needs_lodging,lodging_people,lodging_nights,payment_proof_path," +
+  "payment_status,status,member_note,admin_note,created_at,updated_at," +
+  "proof_purged_at,payment_reviewed_at,needs_photographer";
+
+/** 中間清單：只有 20261219 保留期兩欄、冇 needs_photographer（a 檔未貼時用） */
+const REGISTRATION_COLUMNS_NO_PHOTOGRAPHER =
   "id,event_id,user_id,full_name,phone,gender,needs_bus,bus_seats," +
   "needs_lodging,lodging_people,lodging_nights,payment_proof_path," +
   "payment_status,status,member_note,admin_note,created_at,updated_at," +
   "proof_purged_at,payment_reviewed_at";
 
-/** 舊欄位清單：migration-20261219-storage-retention.sql 未跑（42703）時降級用 */
+/** 舊欄位清單：migration-20261219／20261221a 未跑（42703）時降級用 */
 const REGISTRATION_COLUMNS_LEGACY =
   "id,event_id,user_id,full_name,phone,gender,needs_bus,bus_seats," +
   "needs_lodging,lodging_people,lodging_nights,payment_proof_path," +
@@ -191,7 +206,11 @@ export async function GET(request: Request, ctx: Ctx) {
 
     let listRes = await runListQuery(REGISTRATION_COLUMNS);
     if (listRes.error && isMissingColumn(listRes.error)) {
-      // migration-20261219 未跑 → 退回舊欄位清單（proof_purged_at／payment_reviewed_at 回 null）
+      // a 檔未貼（needs_photographer）→ 剝走該欄、保留 20261219 兩欄
+      listRes = await runListQuery(REGISTRATION_COLUMNS_NO_PHOTOGRAPHER);
+    }
+    if (listRes.error && isMissingColumn(listRes.error)) {
+      // 20261219 未跑 → 退回最舊欄位清單（proof_purged_at／payment_reviewed_at 回 null）
       listRes = await runListQuery(REGISTRATION_COLUMNS_LEGACY);
     }
     const { data: listData, error: listErr, count } = listRes;
@@ -287,6 +306,10 @@ export async function GET(request: Request, ctx: Ctx) {
         needs_lodging: Boolean(r.needs_lodging),
         lodging_people: Number(r.lodging_people ?? 0),
         lodging_nights: Number(r.lodging_nights ?? 0),
+        // migration-20261221a 未貼（LEGACY 降級）→ 鍵省略（前端當「無值」，唔好扮成 false）
+        ...(typeof r.needs_photographer === "boolean"
+          ? { needs_photographer: r.needs_photographer }
+          : {}),
         payment_status: r.payment_status,
         status: r.status,
         member_note: r.member_note ?? null,
@@ -326,6 +349,11 @@ type SummaryNumbers = {
   bus_seats: number;
   lodging_people: number;
   lodging_nights: number;
+  /**
+   * 需要攝影收費服務人數（migration-20261221a 的 race_summary.photographer_people）。
+   * null＝睇唔到（a 檔未貼／舊 6 欄檢視）→ 前端顯示「—」，唔好扮成 0。
+   */
+  photographer_people: number | null;
 };
 
 type AdminClient = Parameters<typeof loadRace>[0];
@@ -334,11 +362,16 @@ async function buildSummary(
   supabase: AdminClient,
   eventId: string
 ): Promise<{ summary: SummaryNumbers; summarySource: "view" | "computed" }> {
-  const { data, error } = await supabase
-    .from("race_summary")
-    .select("event_id,registrations,entries,bus_seats,lodging_people,lodging_nights")
-    .eq("event_id", eventId)
-    .maybeSingle();
+  const VIEW_BASE = "event_id,registrations,entries,bus_seats,lodging_people,lodging_nights";
+  const runView = (cols: string) =>
+    supabase.from("race_summary").select(cols).eq("event_id", eventId).maybeSingle();
+
+  // a 檔未貼：race_summary 仍然係舊 6 欄版本 → 剝走 photographer_people 再讀（該值回 null）
+  let viewRes = await runView(`${VIEW_BASE},photographer_people`);
+  if (viewRes.error && isMissingColumn(viewRes.error)) {
+    viewRes = await runView(VIEW_BASE);
+  }
+  const { data, error } = viewRes;
 
   if (!error && data) {
     const row = data as unknown as SummaryNumbers;
@@ -349,6 +382,8 @@ async function buildSummary(
         bus_seats: Number(row.bus_seats ?? 0),
         lodging_people: Number(row.lodging_people ?? 0),
         lodging_nights: Number(row.lodging_nights ?? 0),
+        photographer_people:
+          typeof row.photographer_people === "number" ? Number(row.photographer_people) : null,
       },
       summarySource: "view",
     };
@@ -359,12 +394,23 @@ async function buildSummary(
   }
 
   // 降級：檢視不存在 → 掃有上限的列數在 JS 加總（超過上限只會低估）
-  const { data: raw, error: rawErr } = await supabase
-    .from("race_registrations")
-    .select("needs_bus,bus_seats,needs_lodging,lodging_people,lodging_nights")
-    .eq("event_id", eventId)
-    .neq("status", "cancelled")
-    .limit(FALLBACK_SCAN_LIMIT);
+  const RAW_BASE = "needs_bus,bus_seats,needs_lodging,lodging_people,lodging_nights";
+  const runRaw = (cols: string) =>
+    supabase
+      .from("race_registrations")
+      .select(cols)
+      .eq("event_id", eventId)
+      .neq("status", "cancelled")
+      .limit(FALLBACK_SCAN_LIMIT);
+
+  let rawRes = await runRaw(`${RAW_BASE},needs_photographer`);
+  let photographerKnown = true;
+  if (rawRes.error && isMissingColumn(rawRes.error)) {
+    // a 檔未貼 → 唔選 needs_photographer，攝影人數回 null
+    photographerKnown = false;
+    rawRes = await runRaw(RAW_BASE);
+  }
+  const { data: raw, error: rawErr } = rawRes;
 
   if (rawErr) {
     console.error("[api] 賽事彙總降級計算失敗：", rawErr.message);
@@ -374,6 +420,7 @@ async function buildSummary(
   let busSeats = 0;
   let lodgingPeople = 0;
   let lodgingNights = 0;
+  let photographerPeople = 0;
   for (const r of (raw as unknown as Array<Record<string, unknown>>) ?? []) {
     registrations += 1;
     if (r.needs_bus) busSeats += Number(r.bus_seats ?? 0);
@@ -381,6 +428,7 @@ async function buildSummary(
       lodgingPeople += Number(r.lodging_people ?? 0);
       lodgingNights += Number(r.lodging_nights ?? 0);
     }
+    if (photographerKnown && r.needs_photographer === true) photographerPeople += 1;
   }
 
   // 人次：用 inner join 過濾到本場賽事，直接讓 PostgREST 給 count
@@ -401,6 +449,7 @@ async function buildSummary(
       bus_seats: busSeats,
       lodging_people: lodgingPeople,
       lodging_nights: lodgingNights,
+      photographer_people: photographerKnown ? photographerPeople : null,
     },
     summarySource: "computed",
   };

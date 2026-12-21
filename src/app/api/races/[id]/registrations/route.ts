@@ -24,6 +24,9 @@
  *     status in ('submitted','cancelled')，不帶 submitted 的更新在 'confirmed'
  *     的列上會被政策擋掉（42501）。
  *   · payment_status 觸發器會把非管理員寫的值還原，所以本檔**不送**這個欄位。
+ *   · 寫入白名單（§12.3.2）：needs_photographer／member_note／基本資料；
+ *     交通／住宿 5 欄（needs_bus 等）本期唔再收、唔再寫（舊 client 送了也忽略）。
+ *     needs_photographer 欄未存在（a 檔未貼）→ 剝欄重試一次。
  *
  * 【四個必查安全項】
  *   · 越權：requireMember() 401；所有查詢再以 user_id 明示。
@@ -57,6 +60,7 @@ import {
   REGISTRATION_NOT_FOUND_MSG,
   acceptingError,
   decidePaymentStatus,
+  isMissingColumnError,
   loadEventCategories,
   loadMemberRace,
   parseRegistrationBody,
@@ -143,26 +147,36 @@ export async function POST(request: Request, ctx: Ctx) {
 
     const paymentStatus = decidePaymentStatus(race, categories);
 
+    /*
+     * 寫入欄位＝明確白名單（§12.3.2）：
+     *   needs_photographer／member_note／status／payment_status ＋ 基本資料。
+     *   needs_bus／bus_seats／needs_lodging／lodging_people／lodging_nights 五欄
+     *   §12 起唔再寫（賽前準備第二階段推遲）；舊報名已填的值唔會被清走。
+     * 降級：migration-20261221a 未貼 → insert 回 42703／PGRST204（needs_photographer
+     *   欄唔存在）→ 剝走該欄重試一次，報名照成功（只係冇存呢個值）。
+     */
+    const insertPayload: Record<string, unknown> = {
+      event_id: eventId,
+      user_id: user.id,
+      full_name: parsed.value.full_name,
+      phone: parsed.value.phone,
+      gender: parsed.value.gender,
+      needs_photographer: parsed.value.needs_photographer,
+      member_note: parsed.value.member_note,
+      status: "submitted",
+      payment_status: paymentStatus,
+    };
+    const runInsert = (values: Record<string, unknown>) =>
+      supabase.from("race_registrations").insert(values).select("id").single();
+
     /* --- 第一段：registration --- */
-    const { data: created, error: insErr } = await supabase
-      .from("race_registrations")
-      .insert({
-        event_id: eventId,
-        user_id: user.id,
-        full_name: parsed.value.full_name,
-        phone: parsed.value.phone,
-        gender: parsed.value.gender,
-        needs_bus: parsed.value.needs_bus,
-        bus_seats: parsed.value.bus_seats,
-        needs_lodging: parsed.value.needs_lodging,
-        lodging_people: parsed.value.lodging_people,
-        lodging_nights: parsed.value.lodging_nights,
-        member_note: parsed.value.member_note,
-        status: "submitted",
-        payment_status: paymentStatus,
-      })
-      .select("id")
-      .single();
+    let insRes = await runInsert(insertPayload);
+    if (insRes.error && isMissingColumnError(insRes.error)) {
+      const legacyPayload: Record<string, unknown> = { ...insertPayload };
+      delete legacyPayload.needs_photographer;
+      insRes = await runInsert(legacyPayload);
+    }
+    const { data: created, error: insErr } = insRes;
 
     if (insErr) {
       const code = pgCode(insErr);
@@ -280,25 +294,35 @@ export async function PATCH(request: Request, ctx: Ctx) {
       teammate_names: e.teammate_names ?? null,
     }));
 
-    /* --- 更新 registration（不送 payment_status；status 強制回 submitted） --- */
-    const { data: updated, error: updErr } = await supabase
-      .from("race_registrations")
-      .update({
-        full_name: parsed.value.full_name,
-        phone: parsed.value.phone,
-        gender: parsed.value.gender,
-        needs_bus: parsed.value.needs_bus,
-        bus_seats: parsed.value.bus_seats,
-        needs_lodging: parsed.value.needs_lodging,
-        lodging_people: parsed.value.lodging_people,
-        lodging_nights: parsed.value.lodging_nights,
-        member_note: parsed.value.member_note,
-        status: "submitted",
-      })
-      .eq("id", registrationId)
-      .eq("user_id", user.id)
-      .select("id")
-      .maybeSingle();
+    /*
+     * 更新 registration（不送 payment_status；status 強制回 submitted）。
+     * 同樣唔寫交通／住宿 5 欄（§12.3.2）→ payload 冇呢 5 個鍵，舊報名已填的值唔會被清走。
+     * 降級：needs_photographer 欄未存在（a 檔未貼）→ 剝走再試一次。
+     */
+    const updatePayload: Record<string, unknown> = {
+      full_name: parsed.value.full_name,
+      phone: parsed.value.phone,
+      gender: parsed.value.gender,
+      needs_photographer: parsed.value.needs_photographer,
+      member_note: parsed.value.member_note,
+      status: "submitted",
+    };
+    const runUpdate = (values: Record<string, unknown>) =>
+      supabase
+        .from("race_registrations")
+        .update(values)
+        .eq("id", registrationId)
+        .eq("user_id", user.id)
+        .select("id")
+        .maybeSingle();
+
+    let updRes = await runUpdate(updatePayload);
+    if (updRes.error && isMissingColumnError(updRes.error)) {
+      const legacyPayload: Record<string, unknown> = { ...updatePayload };
+      delete legacyPayload.needs_photographer;
+      updRes = await runUpdate(legacyPayload);
+    }
+    const { data: updated, error: updErr } = updRes;
 
     if (updErr) {
       if (pgCode(updErr) === "42501") return jsonConflict(CLOSED_EDIT_MSG);

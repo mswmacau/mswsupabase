@@ -65,6 +65,18 @@ const RACE_COLUMNS =
   "id,title,subtitle,body,event_date,end_date,start_time,end_time,location," +
   "capacity,registration_url,registration_note,cover_path,status,series,sort_order," +
   "fee_cents,album_url,album_label,promo_on_home,promo_note,registration_deadline," +
+  "logistics_note,created_by,created_at,updated_at," +
+  "photographer_note,source_url,source_name";
+
+/**
+ * 舊欄位清單（migration-20261221a-race-extras.sql 未貼時降級用）：
+ * 新 3 欄（photographer_note／source_url／source_name）唔存在 → 42703／PGRST204 →
+ * 用呢個清單再查一次，唔會令賽事頁／主頁賽事帶整場消失。
+ */
+const RACE_COLUMNS_LEGACY =
+  "id,title,subtitle,body,event_date,end_date,start_time,end_time,location," +
+  "capacity,registration_url,registration_note,cover_path,status,series,sort_order," +
+  "fee_cents,album_url,album_label,promo_on_home,promo_note,registration_deadline," +
   "logistics_note,created_by,created_at,updated_at";
 
 /** 空彙總：檢視不存在時的降級值（前台顯示 0，不顯示錯誤） */
@@ -151,16 +163,24 @@ function getCachedRacePromo(): Promise<RaceEvent | null> {
       if (!supabase) return null;
 
       const today = todayISO();
-      const { data, error } = await supabase
-        .from("events")
-        .select(RACE_COLUMNS)
-        .eq("series", RACE_SERIES)
-        .eq("promo_on_home", true)
-        .in("status", ["open", "closed"])
-        .or(`end_date.gte.${today},and(end_date.is.null,event_date.gte.${today})`)
-        .order("event_date", { ascending: true })
-        .limit(1)
-        .maybeSingle();
+      const runPromo = (cols: string) =>
+        supabase
+          .from("events")
+          .select(cols)
+          .eq("series", RACE_SERIES)
+          .eq("promo_on_home", true)
+          .in("status", ["open", "closed"])
+          .or(`end_date.gte.${today},and(end_date.is.null,event_date.gte.${today})`)
+          .order("event_date", { ascending: true })
+          .limit(1)
+          .maybeSingle();
+
+      let promoRes = await runPromo(RACE_COLUMNS);
+      if (promoRes.error && isSchemaMissing(promoRes.error)) {
+        // migration-20261221a 未貼（新 3 欄未存在）→ 退回舊欄位清單重試一次
+        promoRes = await runPromo(RACE_COLUMNS_LEGACY);
+      }
+      const { data, error } = promoRes;
 
       if (error) {
         if (isSchemaMissing(error)) {
@@ -208,13 +228,21 @@ export function getRaceBySlugOrId(idOrSlug: string): Promise<RaceEvent | null> {
       const supabase = anonClient();
       if (!supabase) return null;
 
-      const { data, error } = await supabase
-        .from("events")
-        .select(RACE_COLUMNS)
-        .eq("id", key)
-        .eq("series", RACE_SERIES)
-        .in("status", [...PUBLIC_RACE_STATUSES])
-        .maybeSingle();
+      const runRace = (cols: string) =>
+        supabase
+          .from("events")
+          .select(cols)
+          .eq("id", key)
+          .eq("series", RACE_SERIES)
+          .in("status", [...PUBLIC_RACE_STATUSES])
+          .maybeSingle();
+
+      let raceRes = await runRace(RACE_COLUMNS);
+      if (raceRes.error && isSchemaMissing(raceRes.error)) {
+        // migration-20261221a 未貼（新 3 欄未存在）→ 退回舊欄位清單重試一次
+        raceRes = await runRace(RACE_COLUMNS_LEGACY);
+      }
+      const { data, error } = raceRes;
 
       if (error) {
         if (isSchemaMissing(error)) {
@@ -458,16 +486,16 @@ export async function getRaceLogistics(eventId: string): Promise<RaceLogisticsRo
  * 會員自己的報名（含姓名電話 → 走帶 cookie 的 client、不快取）
  * ============================================================= */
 
-/** 會員自己的賽事報名：新欄位清單（migration-20261219-storage-retention.sql） */
+/** 會員自己的賽事報名：新欄位清單（migration-20261219-storage-retention ＋ 20261221a） */
 const MY_RACE_REG_COLUMNS =
   "id,event_id,user_id,full_name,phone,gender,needs_bus,bus_seats," +
   "needs_lodging,lodging_people,lodging_nights,payment_proof_path," +
   "payment_status,status,member_note,admin_note,created_at,updated_at," +
-  "proof_purged_at,payment_reviewed_at," +
+  "proof_purged_at,payment_reviewed_at,needs_photographer," +
   "race_entries(id,category_id,teammate_names," +
   "race_categories(id,name,day,team_size,fee_cents))";
 
-/** 舊欄位清單（migration 未跑時的降級用） */
+/** 舊欄位清單（migration 未跑時的降級用；刻意唔含 needs_photographer／保留期兩欄） */
 const MY_RACE_REG_COLUMNS_LEGACY =
   "id,event_id,user_id,full_name,phone,gender,needs_bus,bus_seats," +
   "needs_lodging,lodging_people,lodging_nights,payment_proof_path," +
@@ -491,27 +519,35 @@ function isMissingColumnOnly(error: unknown): boolean {
  * RLS：race_registrations_select_own_or_admin 只放行 user_id = auth.uid()，
  * 這裡再顯式加 .eq("user_id", userId) 是第二道（萬一政策被改壞）。
  *
- * 降級：表不存在 → 回 []；userId 非 uuid → 回 []（不讓 22P02 變 500）。
+ * @param opts.eventId 只取某一場賽事（賽事頁三段總覽卡用；非 uuid 當冇傳）。
+ *                     查詢照樣帶 .eq("user_id")，冇任何客戶端可指定別人。
+ *
+ * 降級：表不存在 → 回 []；userId 非 uuid → 回 []（不讓 22P02 變 500）；
+ *       needs_photographer／保留期欄未存在（42703）→ 退 LEGACY 清單再讀一次。
  */
-export async function getMyRaceRegistrations(userId: string): Promise<MyRaceRegistration[]> {
+export async function getMyRaceRegistrations(
+  userId: string,
+  opts?: { eventId?: string }
+): Promise<MyRaceRegistration[]> {
   const uid = (userId ?? "").trim();
   if (!isUuid(uid)) return [];
+
+  const eventId = typeof opts?.eventId === "string" ? opts.eventId.trim() : "";
+  const filterEventId = eventId !== "" && isUuid(eventId) ? eventId : null;
 
   const supabase = await createClient();
   if (!supabase) return [];
 
   /*
-   * migration-20261219-storage-retention.sql 的兩個新欄（proof_purged_at／
+   * migration-20261221a（needs_photographer）與 20261219（proof_purged_at／
    * payment_reviewed_at）：未貼時 select 會整支 42703 → 退回 LEGACY 清單再讀一次，
-   * 會員報名頁照常運作（該兩欄 undefined，前端當未清除）。
+   * 會員報名頁照常運作（needs_photographer 等值係 undefined，前端當「無值」）。
    */
-  const runRead = (cols: string) =>
-    supabase
-      .from("race_registrations")
-      .select(cols)
-      .eq("user_id", uid)
-      .order("created_at", { ascending: false })
-      .limit(50);
+  const runRead = (cols: string) => {
+    let q = supabase.from("race_registrations").select(cols).eq("user_id", uid);
+    if (filterEventId) q = q.eq("event_id", filterEventId);
+    return q.order("created_at", { ascending: false }).limit(50);
+  };
 
   let readRes = await runRead(MY_RACE_REG_COLUMNS);
   if (readRes.error && isMissingColumnOnly(readRes.error)) {
@@ -562,6 +598,9 @@ export async function getMyRaceRegistrations(userId: string): Promise<MyRaceRegi
       needs_lodging: Boolean(row.needs_lodging),
       lodging_people: Number(row.lodging_people ?? 0),
       lodging_nights: Number(row.lodging_nights ?? 0),
+      // a 檔未貼（LEGACY 路徑）→ undefined（唔好扮成 false；前端見非 boolean 就唔顯示該行）
+      needs_photographer:
+        typeof row.needs_photographer === "boolean" ? row.needs_photographer : undefined,
       payment_proof_path: row.payment_proof_path ?? null,
       payment_status: row.payment_status,
       status: row.status,

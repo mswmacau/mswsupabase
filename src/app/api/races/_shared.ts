@@ -29,6 +29,7 @@ import {
   jsonNotConfigured,
   jsonUnauthenticated,
 } from "@/lib/api";
+import { todayISO } from "@/lib/utils";
 
 /* =============================================================
  * 常數（與 supabase/migration-races.sql §2 的 check 約束對齊）
@@ -46,14 +47,6 @@ export const PHONE_RE = /^[0-9+\- ]+$/;
 /** 性別（列舉；會員端視為必填，因為賽事分組要用） */
 export const GENDERS = ["male", "female"] as const;
 export type Gender = (typeof GENDERS)[number];
-
-/** 巴士座位 / 住宿人數 / 晚數（DB check 同值） */
-export const BUS_SEATS_MIN = 1;
-export const BUS_SEATS_MAX = 20;
-export const LODGING_PEOPLE_MIN = 1;
-export const LODGING_PEOPLE_MAX = 20;
-export const LODGING_NIGHTS_MIN = 1;
-export const LODGING_NIGHTS_MAX = 30;
 
 /** 一次報名最多勾幾個組別（人次層） */
 export const ENTRIES_MIN = 1;
@@ -155,6 +148,9 @@ export async function loadMemberRace(
  */
 export function acceptingError(row: MemberRaceRow): string | null {
   if (row.status !== "open") return "這場賽事的報名已截止。";
+  // 已完賽（賽事最後一日 < 澳門今日）→ 一律截止（§4.D／§9.3；DB 閘門唔改，前台＋API 先擋）
+  const lastDay = row.end_date ?? row.event_date;
+  if (lastDay && lastDay < todayISO()) return "這場賽事的報名已截止。";
   if (row.registration_deadline) {
     const t = Date.parse(row.registration_deadline);
     if (Number.isFinite(t) && Date.now() > t) {
@@ -171,15 +167,18 @@ export function acceptingError(row: MemberRaceRow): string | null {
 
 export type ParsedEntry = { category_id: string; teammate_names: string | null };
 
+/**
+ * 會員報名表可寫欄位（§12 本期）：
+ *   full_name／phone／gender／needs_photographer／member_note。
+ *   needs_bus／bus_seats／needs_lodging／lodging_people／lodging_nights 五欄
+ *   屬「賽前準備」第二階段（§12 推遲）→ 本 API 唔再收、唔再寫；
+ *   舊 client 若仍送呢 5 個鍵一律忽略（唔報錯）。
+ */
 export type ParsedRegistration = {
   full_name: string;
   phone: string;
   gender: Gender;
-  needs_bus: boolean;
-  bus_seats: number;
-  needs_lodging: boolean;
-  lodging_people: number;
-  lodging_nights: number;
+  needs_photographer: boolean;
   member_note: string | null;
   entries: ParsedEntry[];
 };
@@ -193,19 +192,12 @@ function cpLength(s: string): number {
   return Array.from(s).length;
 }
 
-/** 整數解析：只接受 number 或純數字字串，其餘回 NaN */
-function toInt(raw: unknown): number {
-  if (typeof raw === "number") return raw;
-  if (typeof raw === "string" && /^-?\d+$/.test(raw.trim())) return Number(raw.trim());
-  return Number.NaN;
-}
-
 /**
  * 解析並驗證報名表。只認白名單欄位，其餘（user_id / status / payment_status /
  * event_id / id …）一律忽略——不盲寫 body。
  *
- * 「布林關掉就強制 0」：needs_bus=false 時不管 body 送了什麼座位數，一律 0；
- * 反之 needs_bus=true 時座位數必填且 1–20。住宿同理。
+ * needs_photographer（§12.1.7）：只收 true／false；省略 → 預設 false。
+ * 其餘任何值（"yes"、1、null…）→ 400 fields.needs_photographer。
  */
 export function parseRegistrationBody(
   body: Record<string, unknown>
@@ -246,45 +238,14 @@ export function parseRegistrationBody(
     value.gender = rawGender as Gender;
   }
 
-  /* --- needs_bus / bus_seats --- */
-  const rawBus = body.needs_bus;
-  if (typeof rawBus !== "boolean") {
-    fields.needs_bus = "是否需要巴士必須是 true 或 false。";
-  } else if (!rawBus) {
-    value.needs_bus = false;
-    value.bus_seats = 0; // 關掉就是 0，不管 body 送什麼
+  /* --- needs_photographer（攝影收費服務；省略 → false，其餘必須是布林） --- */
+  const rawPhotographer = body.needs_photographer;
+  if (rawPhotographer === undefined) {
+    value.needs_photographer = false;
+  } else if (typeof rawPhotographer !== "boolean") {
+    fields.needs_photographer = "是否需要攝影收費服務必須是 true 或 false。";
   } else {
-    value.needs_bus = true;
-    const seats = toInt(body.bus_seats);
-    if (!Number.isInteger(seats) || seats < BUS_SEATS_MIN || seats > BUS_SEATS_MAX) {
-      fields.bus_seats = `需要巴士時，座位數必須介於 ${BUS_SEATS_MIN} 到 ${BUS_SEATS_MAX}。`;
-    } else {
-      value.bus_seats = seats;
-    }
-  }
-
-  /* --- needs_lodging / lodging_people / lodging_nights --- */
-  const rawLodging = body.needs_lodging;
-  if (typeof rawLodging !== "boolean") {
-    fields.needs_lodging = "是否需要住宿必須是 true 或 false。";
-  } else if (!rawLodging) {
-    value.needs_lodging = false;
-    value.lodging_people = 0;
-    value.lodging_nights = 0;
-  } else {
-    value.needs_lodging = true;
-    const people = toInt(body.lodging_people);
-    if (!Number.isInteger(people) || people < LODGING_PEOPLE_MIN || people > LODGING_PEOPLE_MAX) {
-      fields.lodging_people = `需要住宿時，人數必須介於 ${LODGING_PEOPLE_MIN} 到 ${LODGING_PEOPLE_MAX}。`;
-    } else {
-      value.lodging_people = people;
-    }
-    const nights = toInt(body.lodging_nights);
-    if (!Number.isInteger(nights) || nights < LODGING_NIGHTS_MIN || nights > LODGING_NIGHTS_MAX) {
-      fields.lodging_nights = `需要住宿時，晚數必須介於 ${LODGING_NIGHTS_MIN} 到 ${LODGING_NIGHTS_MAX}。`;
-    } else {
-      value.lodging_nights = nights;
-    }
+    value.needs_photographer = rawPhotographer;
   }
 
   /* --- member_note（可空，≤1000） --- */
@@ -420,11 +381,14 @@ export type RegistrationView = {
   full_name: string;
   phone: string;
   gender: Gender | null;
+  /** 交通／住宿 5 欄：§12 起會員 API 唔再寫，但 /me 仍要回（舊報名／第二階段會用） */
   needs_bus: boolean;
   bus_seats: number;
   needs_lodging: boolean;
   lodging_people: number;
   lodging_nights: number;
+  /** 需要攝影收費服務（migration-20261221a；未貼時 undefined＝唔知，唔好當 false） */
+  needs_photographer?: boolean;
   payment_proof_path: string | null;
   payment_status: string;
   status: string;
@@ -468,9 +432,9 @@ type RawRegistration = RegistrationView & {
 
 /**
  * 欄位不存在（migration 未跑）：42703 / PGRST204，或訊息講明 column 不存在。
- * 只給 readMyRegistration 的降級重試用。
+ * 給 readMyRegistration 的降級重試、POST／PATCH 寫入 needs_photographer 時剝欄重試用。
  */
-function isMissingColumnError(error: unknown): boolean {
+export function isMissingColumnError(error: unknown): boolean {
   if (typeof error !== "object" || error === null) return false;
   const code = "code" in error ? String((error as { code?: unknown }).code ?? "") : "";
   if (code === "42703" || code === "PGRST204") return true;
@@ -492,6 +456,8 @@ export async function readMyRegistration(
 ): Promise<{ registration: RegistrationView | null; entries: EntryView[]; error: unknown }> {
   /** 證明圖片保留期新欄（migration-20261219-storage-retention.sql） */
   const REG_NEW_COLUMNS = "proof_purged_at,payment_reviewed_at,";
+  /** 攝影收費服務（migration-20261221a-race-extras.sql；未貼時剝走呢欄再試） */
+  const REG_PHOTOGRAPHER_COLUMN = "needs_photographer,";
   const runRead = (cols: string) =>
     supabase
       .from("race_registrations")
@@ -508,9 +474,12 @@ export async function readMyRegistration(
     "race_entries(id,category_id,teammate_names," +
     "race_categories(id,name,day,team_size,fee_cents))";
 
-  let readRes = await runRead(baseCols + REG_NEW_COLUMNS + entryCols);
+  // 逐級降級：全部新欄 → 剝走 needs_photographer（a 檔未貼）→ 再剝保留期兩欄（20261219 未貼）
+  let readRes = await runRead(baseCols + REG_NEW_COLUMNS + REG_PHOTOGRAPHER_COLUMN + entryCols);
   if (readRes.error && isMissingColumnError(readRes.error)) {
-    // migration 未跑（42703／PGRST204）→ 退回舊欄位清單，報名資料照常回
+    readRes = await runRead(baseCols + REG_NEW_COLUMNS + entryCols);
+  }
+  if (readRes.error && isMissingColumnError(readRes.error)) {
     readRes = await runRead(baseCols + entryCols);
   }
   const { data, error } = readRes;
@@ -557,6 +526,9 @@ export async function readMyRegistration(
     needs_lodging: Boolean(row.needs_lodging),
     lodging_people: Number(row.lodging_people ?? 0),
     lodging_nights: Number(row.lodging_nights ?? 0),
+    // migration-20261221a 未貼（降級路徑）→ undefined（唔好扮成 false）
+    needs_photographer:
+      typeof row.needs_photographer === "boolean" ? row.needs_photographer : undefined,
     payment_proof_path: row.payment_proof_path ?? null,
     payment_status: row.payment_status,
     status: row.status,
