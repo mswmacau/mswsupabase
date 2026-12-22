@@ -308,15 +308,17 @@ export function ErrorsClient({ canWrite }: { canWrite: boolean }) {
         <>
           {/* ===== 手機（<768px）：卡片 ===== */}
           <div className="space-y-3 md:hidden">
-            <label className="flex items-center gap-2 text-xs text-white/70">
-              <input
-                type="checkbox"
-                checked={allVisibleSelected}
-                onChange={toggleAllVisible}
-                className="h-4 w-4 accent-[var(--color-vital)]"
-              />
-              全選未處理（{visibleUnresolvedIds.length}）
-            </label>
+            {canWrite && visibleUnresolvedIds.length > 0 && (
+              <label className="flex items-center gap-2 text-xs text-white/70">
+                <input
+                  type="checkbox"
+                  checked={allVisibleSelected}
+                  onChange={toggleAllVisible}
+                  className="h-4 w-4 accent-[var(--color-vital)]"
+                />
+                全選未處理（{visibleUnresolvedIds.length}）
+              </label>
+            )}
             {visible.map((row) => {
               const isOpen = expanded.has(row.id);
               return (

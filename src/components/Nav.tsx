@@ -37,8 +37,16 @@ function isNavActive(link: NavLink, pathname: string): boolean {
     pathname === "/races" || pathname.startsWith("/races/")
       ? "/hyrox"
       : pathname;
-  const hit = (href: string) =>
-    path === href || path.startsWith(`${href}/`);
+  const hit = (href: string) => {
+    // /hyrox/results 屬獨立「完賽榜」導覽項，不可同時命中「活動 → HYROX（/hyrox）」
+    if (
+      href === "/hyrox" &&
+      (pathname === "/hyrox/results" || pathname.startsWith("/hyrox/results/"))
+    ) {
+      return false;
+    }
+    return path === href || path.startsWith(`${href}/`);
+  };
   if (hit(link.href)) return true;
   return (link.children ?? []).some((c) => hit(c.href));
 }

@@ -446,7 +446,7 @@ export function RaceRegisterForm({
   );
 
   const onPickFile = useCallback(
-    async (file: File | null) => {
+    async (file: File | null, forceUpload = false) => {
       setProofError(null);
       if (!file) return;
       if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
@@ -458,8 +458,8 @@ export function RaceRegisterForm({
         return;
       }
       setProofFile(file);
-      // 編輯模式：報名已存在 → 可以立即上載
-      if (mode === "edit") await uploadProof(file);
+      // 編輯模式或成功頁重傳入口：報名已存在 → 可以立即上載
+      if (mode === "edit" || forceUpload) await uploadProof(file);
     },
     [mode, uploadProof]
   );
@@ -670,7 +670,8 @@ export function RaceRegisterForm({
                 disabled={proofBusy}
                 onChange={(e) => {
                   const f = e.target.files?.[0] ?? null;
-                  void onPickFile(f);
+                  e.target.value = "";
+                  void onPickFile(f, true);
                 }}
                 className="block w-full text-sm text-white/70 file:mr-3 file:min-h-11 file:cursor-pointer file:rounded-full file:border-0 file:bg-white/10 file:px-4 file:text-sm file:font-semibold file:text-white"
               />

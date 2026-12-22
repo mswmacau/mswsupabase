@@ -236,7 +236,7 @@ export function RaceRoster({ race, onClose, onReviewed }: RaceRosterProps) {
     row: RosterRegistration,
     paymentStatus: "pending" | "approved" | "rejected",
     note?: string
-  ) {
+  ): Promise<boolean> {
     setReviewing(row.id);
     setActionError(null);
     setMessage(null);
@@ -258,10 +258,12 @@ export function RaceRoster({ race, onClose, onReviewed }: RaceRosterProps) {
       setMessage(text);
       onReviewed(text);
       await load(page);
+      return true;
     } catch (e) {
       setActionError(
         e instanceof Error ? e.message : "付款審核失敗，請稍後再試。"
       );
+      return false;
     } finally {
       setReviewing(null);
     }
@@ -701,16 +703,17 @@ function RegistrationCard({
     row: RosterRegistration,
     paymentStatus: "pending" | "approved" | "rejected",
     note?: string
-  ) => Promise<void>;
+  ) => Promise<boolean>;
 }) {
   const [noteOpen, setNoteOpen] = useState<null | "needs_info" | "cancelled">(
     null
   );
   const [note, setNote] = useState("");
   const [noteError, setNoteError] = useState<string | null>(null);
-  /* 付款審核（§12.1.8）：退回原因可留空；按「付款退回」才展開呢個細面板 */
+  /* 付款審核（§12.1.8）：退回原因可留空；按「付款退回」才展開呢個細面板；通過／改回待審需二次確認 */
   const [payRejectOpen, setPayRejectOpen] = useState(false);
   const [payRejectNote, setPayRejectNote] = useState("");
+  const [payConfirm, setPayConfirm] = useState<null | "approved" | "pending">(null);
 
   const statusMeta =
     REG_STATUS_LABEL[row.status] ?? {
@@ -851,7 +854,10 @@ function RegistrationCard({
                 type="button"
                 data-act="payment-approve"
                 disabled={pending}
-                onClick={() => void onReviewPayment(row, "approved")}
+                onClick={() => {
+                  setPayRejectOpen(false);
+                  setPayConfirm("approved");
+                }}
                 className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-emerald-500/40 px-3 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/10 disabled:opacity-40"
               >
                 {pending ? (
@@ -864,6 +870,7 @@ function RegistrationCard({
                 data-act="payment-reject"
                 disabled={pending}
                 onClick={() => {
+                  setPayConfirm(null);
                   setPayRejectOpen((v) => !v);
                 }}
                 className="inline-flex min-h-11 items-center rounded-lg border border-red-500/40 px-3 text-xs font-semibold text-red-300 transition hover:bg-red-500/10 disabled:opacity-40"
@@ -882,7 +889,7 @@ function RegistrationCard({
                 type="button"
                 data-act="payment-pending"
                 disabled={pending}
-                onClick={() => void onReviewPayment(row, "pending")}
+                onClick={() => setPayConfirm("pending")}
                 className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-white/20 px-3 text-xs font-semibold text-white/80 transition hover:border-white/40 disabled:opacity-40"
               >
                 {pending ? (
@@ -892,6 +899,42 @@ function RegistrationCard({
               </button>
             </>
           )}
+        </div>
+      )}
+
+      {payConfirm && (
+        <div className="mt-2 rounded-lg border border-amber-500/35 bg-amber-500/10 p-3">
+          <p className="text-xs leading-relaxed text-amber-100">
+            {payConfirm === "approved"
+              ? `確定標記「${row.full_name}」的報名付款為已收款？將寫入審核時間並影響截圖保留期。`
+              : `確定將「${row.full_name}」的報名付款改回待審？將清除目前的審核時間。`}
+          </p>
+          <div className="mt-2 flex items-center gap-2">
+            <button
+              type="button"
+              data-act={payConfirm === "approved" ? "payment-approve-confirm" : "payment-pending-confirm"}
+              disabled={pending}
+              onClick={async () => {
+                const target = payConfirm;
+                const ok = await onReviewPayment(row, target);
+                if (ok) setPayConfirm(null);
+              }}
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-amber-400/50 bg-amber-500/20 px-3 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/30 disabled:opacity-40"
+            >
+              {pending ? (
+                <Loader2 size={13} className="animate-spin" aria-hidden />
+              ) : null}
+              {payConfirm === "approved" ? "確認已收款" : "確認改回待審"}
+            </button>
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => setPayConfirm(null)}
+              className="inline-flex min-h-11 items-center rounded-lg border border-white/20 px-3 text-xs font-semibold text-white/70 transition hover:border-white/40 disabled:opacity-40"
+            >
+              取消
+            </button>
+          </div>
         </div>
       )}
 
@@ -913,10 +956,12 @@ function RegistrationCard({
               type="button"
               data-act="payment-reject-confirm"
               disabled={pending}
-              onClick={() => {
-                void onReviewPayment(row, "rejected", payRejectNote);
-                setPayRejectOpen(false);
-                setPayRejectNote("");
+              onClick={async () => {
+                const ok = await onReviewPayment(row, "rejected", payRejectNote);
+                if (ok) {
+                  setPayRejectOpen(false);
+                  setPayRejectNote("");
+                }
               }}
               className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-red-500/40 px-3 text-xs font-semibold text-red-300 transition hover:bg-red-500/10 disabled:opacity-40"
             >

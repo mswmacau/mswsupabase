@@ -331,41 +331,60 @@ export async function PATCH(request: Request, ctx: Ctx) {
     // 0 列被更新＝RLS 擋下（賽事在這一瞬間截止），不是資料不存在
     if (!updated) return jsonConflict(CLOSED_EDIT_MSG);
 
-    /* --- entries 全量替換：先刪後建 --- */
-    const { error: delErr } = await supabase
-      .from("race_entries")
-      .delete()
-      .eq("registration_id", registrationId);
-
-    if (delErr) return dbFail("PATCH /api/races/[id]/registrations delete entries", delErr);
-
-    const { error: insErr } = await supabase.from("race_entries").insert(
-      parsed.value.entries.map((e) => ({
-        registration_id: registrationId,
+    /* --- entries 全量替換：優先走單一交易 RPC replace_race_entries，未部署 RPC 時退回補償寫入 --- */
+    const { error: rpcErr } = await supabase.rpc("replace_race_entries", {
+      p_registration_id: registrationId,
+      p_entries: parsed.value.entries.map((e) => ({
         category_id: e.category_id,
         teammate_names: e.teammate_names,
-      }))
-    );
+      })),
+    });
 
-    if (insErr) {
-      // 補償：把舊 entries 寫回去，回到呼叫前的狀態
-      if (oldEntries.length > 0) {
-        const { error: restoreErr } = await supabase.from("race_entries").insert(oldEntries);
-        if (restoreErr) {
-          console.error(
-            "[api] PATCH /api/races/[id]/registrations 補償還原 entries 失敗：",
-            restoreErr.message
-          );
-          return jsonInternal(
-            "PATCH /api/races/[id]/registrations restore entries",
-            restoreErr
-          );
+    if (rpcErr) {
+      const rpcCode = pgCode(rpcErr);
+      if (rpcCode === "42883" || rpcCode === "PGRST202") {
+        // Fallback：僅在 migration-20261222-post-update-fixes.sql 尚未執行時走補償模式
+        const { error: delErr } = await supabase
+          .from("race_entries")
+          .delete()
+          .eq("registration_id", registrationId);
+
+        if (delErr) return dbFail("PATCH /api/races/[id]/registrations delete entries", delErr);
+
+        const { error: insErr } = await supabase.from("race_entries").insert(
+          parsed.value.entries.map((e) => ({
+            registration_id: registrationId,
+            category_id: e.category_id,
+            teammate_names: e.teammate_names,
+          }))
+        );
+
+        if (insErr) {
+          if (oldEntries.length > 0) {
+            const { error: restoreErr } = await supabase.from("race_entries").insert(oldEntries);
+            if (restoreErr) {
+              console.error(
+                "[api] PATCH /api/races/[id]/registrations 補償還原 entries 失敗：",
+                restoreErr.message
+              );
+              return jsonInternal(
+                "PATCH /api/races/[id]/registrations restore entries",
+                restoreErr
+              );
+            }
+          }
+          if (pgCode(insErr) === "23505") {
+            return jsonConflict("同一個組別不可重複報名。");
+          }
+          return dbFail("PATCH /api/races/[id]/registrations insert entries", insErr);
         }
-      }
-      if (pgCode(insErr) === "23505") {
+      } else if (rpcCode === "42501") {
+        return jsonConflict(CLOSED_EDIT_MSG);
+      } else if (rpcCode === "23505") {
         return jsonConflict("同一個組別不可重複報名。");
+      } else {
+        return dbFail("PATCH /api/races/[id]/registrations replace_race_entries", rpcErr);
       }
-      return dbFail("PATCH /api/races/[id]/registrations insert entries", insErr);
     }
 
     revalidateTag(RACES_TAG, { expire: 60 });

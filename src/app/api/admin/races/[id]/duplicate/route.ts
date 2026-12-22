@@ -224,7 +224,7 @@ export async function POST(request: Request, ctx: Ctx) {
       .limit(200);
 
     if (catErr) {
-      await rollbackEvent(supabase, newEventId);
+      await rollbackEvent(supabase, actorId, newEventId);
       return dbFail("POST /api/admin/races/[id]/duplicate categories read", catErr);
     }
 
@@ -247,7 +247,7 @@ export async function POST(request: Request, ctx: Ctx) {
         .select("id,event_id,day,name,team_size,fee_cents,sort_order,created_at");
 
       if (insertCatErr) {
-        await rollbackEvent(supabase, newEventId);
+        await rollbackEvent(supabase, actorId, newEventId);
         return dbFail("POST /api/admin/races/[id]/duplicate categories insert", insertCatErr);
       }
       newCategories = inserted ?? [];
@@ -268,9 +268,10 @@ export async function POST(request: Request, ctx: Ctx) {
   }
 }
 
-/** 補償：把剛建立、但後續步驟失敗的賽事刪掉（失敗只寫 log，不影響回傳的錯誤） */
+/** 補償：把剛建立、但後續步驟失敗的賽事刪掉（同步寫入稽核紀錄；失敗只寫 log，不影響回傳的錯誤） */
 async function rollbackEvent(
   supabase: Parameters<typeof loadRace>[0],
+  actorId: string,
   eventId: string
 ): Promise<void> {
   try {
@@ -281,6 +282,21 @@ async function rollbackEvent(
       .eq("series", RACE_SERIES);
     if (error) {
       console.error("[api] duplicate 補償刪除失敗（請人工清理 events 列）：", eventId, error.message);
+      await writeAuditLog(
+        supabase,
+        actorId,
+        "races",
+        "duplicate_rollback_failed",
+        `複製賽事失敗且補償刪除失敗（event_id=${eventId}），請人工清理`
+      );
+    } else {
+      await writeAuditLog(
+        supabase,
+        actorId,
+        "races",
+        "duplicate_rollback",
+        `複製賽事後續步驟失敗，已補償刪除暫建賽事（event_id=${eventId}）`
+      );
     }
   } catch (err) {
     console.error("[api] duplicate 補償刪除例外（請人工清理 events 列）：", eventId, err);
