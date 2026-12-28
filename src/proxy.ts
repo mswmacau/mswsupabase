@@ -36,6 +36,30 @@ const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
+/* =============================================================
+ * 複製貼上防呆：尾端夾帶空白或不可見字元時，308 轉回乾淨路徑
+ *
+ * 例：社群／WhatsApp 複製的 `https://www.mswmacau.com/%20`、`/%E2%80%8B`
+ * （零寬空格）、`/%C2%A0`（NBSP）、`/%E3%80%80`（全形空格）、`/%EF%BB%BF`。
+ * 只有尾端真的含這類字元時才轉址，不影響正常 `/events/` 等路徑。
+ * ============================================================= */
+const INVISIBLE_TAIL_RE = /[\s\u00A0\u200B-\u200D\u2060\u3000\uFEFF]+$/;
+const INVISIBLE_OR_SLASH_TAIL_RE = /[\s\u00A0\u200B-\u200D\u2060\u3000\uFEFF/]+$/;
+
+function normalizeInvisibleTail(rawPathname: string): string | null {
+  let decoded = rawPathname;
+  try {
+    decoded = decodeURIComponent(rawPathname);
+  } catch {
+    return null;
+  }
+  const trimmedSlashes = decoded.replace(/\/+$/, "");
+  if (!INVISIBLE_TAIL_RE.test(trimmedSlashes)) return null;
+  const cleaned = trimmedSlashes.replace(INVISIBLE_OR_SLASH_TAIL_RE, "");
+  // 收斂開頭斜線，避免 `//evil.com ` 之類的輸入產生協議相對路徑
+  return "/" + cleaned.replace(/^\/+/, "");
+}
+
 function isBadDynamicPath(pathname: string): boolean {
   const segs = pathname.replace(/\/+$/, "").split("/").filter(Boolean);
   if (segs.length !== 2) return false;
@@ -64,6 +88,13 @@ function isBadDynamicPath(pathname: string): boolean {
 }
 
 export default async function proxy(request: NextRequest) {
+  const cleanedPath = normalizeInvisibleTail(request.nextUrl.pathname);
+  if (cleanedPath !== null) {
+    const url = request.nextUrl.clone();
+    url.pathname = cleanedPath;
+    return NextResponse.redirect(url, 308);
+  }
+
   if (isBadDynamicPath(request.nextUrl.pathname)) {
     const url = request.nextUrl.clone();
     url.pathname = "/not-found-page";
@@ -174,5 +205,7 @@ export const config = {
     "/training/:path*",
     "/hyrox/:path*",
     "/races/:path*",
+    // 排除 /api、/_next 與常見靜態檔，避免影響既有 API 401/405 契約
+    "/((?!api(?:/|$)|_next/|favicon\\.ico|og-image\\.png|robots\\.txt|sitemap\\.xml).*)",
   ],
 };
