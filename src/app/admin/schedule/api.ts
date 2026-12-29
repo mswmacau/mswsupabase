@@ -192,7 +192,7 @@ export interface MonthActionResult {
 
 /**
  * 發布／取消發布。
- * publish 不帶 publish_at = 該月 1 日 00:00（Asia/Macau）生效，允許預先發布未來月份。
+ * publish 不帶 publish_at = 立即生效（前台馬上可見）。
  */
 export function postTrainingMonth(body: {
   action: "publish" | "unpublish";

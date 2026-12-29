@@ -5,11 +5,9 @@
  * 契約：supabase/migration-training-months.sql（training_months 為唯一真相）
  *
  * 【語義】班表的發布單位是「月」。
- *   · publish   ：status='published'。publish_at 沒給就設為「該月 1 日 00:00 +08」，
- *                 也就是客戶說的「到 12 月 1 日自動上架」。
- *                 **允許未來月份預先發布** —— 狀態先標成 published，
- *                 時間沒到之前 anon 仍然看不到（可見性由 is_month_visible() 判定），
- *                 客戶可以提前把 12 月準備好，時間到自己上架。
+ *   · publish   ：status='published'。publish_at 沒給就設為「當下（立即生效）」，
+ *                 站主排完下個月按發布即可在前台立即查看與切換；
+ *                 若呼叫端明確指定未來 publish_at，仍尊重該定時生效時間。
  *   · unpublish ：status='draft'，publish_at 清空。前台立刻看不到該月。
  *   · update    ：只動 publish_at / note，不改 status（避免誤把草稿月份發布出去）。
  *
@@ -269,8 +267,9 @@ export async function POST(request: Request) {
 
     if (action === "publish") {
       payload.status = "published";
-      // 沒給時間 → 該月 1 日 00:00 +08（客戶要的「12 月 1 日自動上架」）
-      payload.publish_at = parsedPublishAt.value ?? monthStartISO(year, month);
+      // 沒給時間 → 立即生效（nowIso），讓站主按「發布本月」後前台立刻可見並可切換月份；
+      // 若呼叫端明確傳入未來 publish_at，仍尊重該排定時間。
+      payload.publish_at = parsedPublishAt.value ?? nowIso;
     } else if (action === "unpublish") {
       payload.status = "draft";
       payload.publish_at = null;

@@ -230,9 +230,11 @@ export function ScheduleManager({
         const effectiveMs = Date.parse(res.effective_at);
         const scheduled = Number.isFinite(effectiveMs) && effectiveMs > Date.now();
         setNotice(
-          `已發布 ${cursor.year} 年 ${cursor.month} 月班表，${macauMonthDay(
-            res.effective_at
-          )} 生效。${scheduled ? "時間到會自動上架，前台目前還看不到。" : "前台已看得到本月班表。"}`
+          scheduled
+            ? `已排定 ${cursor.year} 年 ${cursor.month} 月班表於 ${macauMonthDay(
+                res.effective_at
+              )} 自動上架，前台目前還看不到。`
+            : `已發布 ${cursor.year} 年 ${cursor.month} 月班表，前台已可立即查看與切換。`
         );
       }
 

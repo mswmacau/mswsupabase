@@ -59,7 +59,7 @@ function badgeOf(
     return {
       text: `已排定（${macauMonthDay(info.effective_at)} 生效）`,
       className: "border-amber-500/45 bg-amber-500/15 text-amber-200",
-      hint: "時間到會自動上架，前台目前還看不到。",
+      hint: "目前排定時間到才自動上架，前台還看不到；按「立即公開」可馬上開放前台查看。",
     };
   }
 
@@ -100,6 +100,9 @@ export function MonthBar({
 }) {
   const badge = badgeOf(info, nowMs, monthsLoading);
   const published = info?.status === "published";
+  const effectiveMs = info ? Date.parse(info.effective_at) : Number.NaN;
+  const scheduled =
+    published && nowMs !== null && Number.isFinite(effectiveMs) && effectiveMs > nowMs;
   const busy = pending !== null;
 
   return (
@@ -142,19 +145,36 @@ export function MonthBar({
           </span>
 
           {published ? (
-            <button
-              type="button"
-              onClick={onUnpublish}
-              disabled={disabled || busy}
-              className={PILL_GHOST}
-            >
-              {pending === "unpublish" ? (
-                <Loader2 size={14} className="animate-spin" />
-              ) : (
-                <Undo2 size={14} />
+            <>
+              {scheduled && (
+                <button
+                  type="button"
+                  onClick={onPublish}
+                  disabled={disabled || busy}
+                  className={PILL_PRIMARY}
+                >
+                  {pending === "publish" ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <Upload size={14} />
+                  )}
+                  立即公開
+                </button>
               )}
-              取消發布
-            </button>
+              <button
+                type="button"
+                onClick={onUnpublish}
+                disabled={disabled || busy}
+                className={PILL_GHOST}
+              >
+                {pending === "unpublish" ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <Undo2 size={14} />
+                )}
+                取消發布
+              </button>
+            </>
           ) : (
             <button
               type="button"
