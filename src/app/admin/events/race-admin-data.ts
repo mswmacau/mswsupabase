@@ -420,9 +420,28 @@ export async function getAdminRaces(): Promise<{
   return { races, summaryAvailable };
 }
 
+/** 澳門時區位移後的 YYYY-MM-DD（daysOffset 可為負數，例如 -7 表示 7 天前） */
+function macauDateOffset(daysOffset: number): string {
+  const base = Date.now() + daysOffset * 86_400_000;
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Macau",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date(base));
+  } catch {
+    return new Date(base + 8 * 3600_000).toISOString().slice(0, 10);
+  }
+}
+
 /**
- * 後台首頁 `/admin` 專用：挑出進行中或有報名的公開賽事（優先 open → closed → photos），
- * 讓管理員一進後台就立刻看到香港 HYROX 等賽事的組別報名與攝影服務詳細名單。
+ * 後台首頁 `/admin`「當期焦點」專用：
+ * 只挑出「進行中（open／closed）且未過比賽結束日後 7 天」的當期賽事。
+ *
+ * 賽事完結超過 7 天、或切到「相片模式（photos）」／「已下架（archived）」／「草稿（draft）」
+ * 就會自動從 `/admin` 首頁退場，不佔用日常工作台版面；全部歷史資料與名單仍永久保留在
+ * `/admin/events?tab=races`（左側選單「賽事報名統計」）。
  */
 export async function getAdminHomeRaceOverview(): Promise<{
   races: AdminRace[];
@@ -432,26 +451,25 @@ export async function getAdminHomeRaceOverview(): Promise<{
   const statusRank: Record<string, number> = {
     open: 0,
     closed: 1,
-    photos: 2,
-    draft: 3,
-    archived: 4,
   };
+  const retireBefore = macauDateOffset(-7);
 
   const featured = races
     .filter((r) => {
       const st = toRaceStatus(r.status);
-      if (st === "open" || st === "closed" || st === "photos") return true;
-      return (r.roster?.length ?? 0) > 0 && st !== "archived";
+      if (st !== "open" && st !== "closed") return false;
+      const lastDay = r.end_date && r.end_date >= r.event_date ? r.end_date : r.event_date;
+      return lastDay >= retireBefore;
     })
     .sort((a, b) => {
       const ra = statusRank[toRaceStatus(a.status)] ?? 9;
       const rb = statusRank[toRaceStatus(b.status)] ?? 9;
       if (ra !== rb) return ra - rb;
-      // 同狀態：有報名的在前，其次比賽日期較近／較新的在前
+      // 同狀態：有報名的在前，其次比賽日期較近的在前
       const ca = a.roster?.length ?? 0;
       const cb = b.roster?.length ?? 0;
       if (ca > 0 !== cb > 0) return cb > 0 ? 1 : -1;
-      return a.event_date > b.event_date ? -1 : a.event_date < b.event_date ? 1 : 0;
+      return a.event_date < b.event_date ? -1 : a.event_date > b.event_date ? 1 : 0;
     });
 
   return { races: featured, summaryAvailable };
