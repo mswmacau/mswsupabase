@@ -789,8 +789,9 @@ function buildPhotographerCsv(
 }
 
 /* =============================================================
- * photographer-entries：攝影服務逐項明細（不去重，一人報多項會列多列）
- *   依 比賽日期 → 組別 → 姓名 排序，直接給攝影師依組別跟拍對照。
+ * photographer-entries：攝影服務逐項明細（不去重，同一人的多項排在一起）
+ *   同一人報多項會連續排在一起（先排多項者、再依最早比賽日與姓名），
+ *   方便攝影師一次核對「共幾人、共幾項、每人各報哪幾項」以查詢實際出場時間。
  * ============================================================= */
 
 function buildPhotographerEntriesCsv(
@@ -805,84 +806,96 @@ function buildPhotographerEntriesCsv(
     (r) => r.needs_photographer === true && r.status !== "cancelled"
   );
 
-  type PhotoFlatRow = {
-    sortDay: string;
-    dayLabel: string;
-    categoryName: string;
-    fullName: string;
-    gender: string;
-    phone: string;
-    teammates: string;
-    entryOrder: string;
-    note: string;
+  type GroupedPerson = {
+    reg: RawRegistration;
+    entryList: RawEntry[];
+    earliestDay: string;
   };
 
-  const flat: PhotoFlatRow[] = [];
+  const people: GroupedPerson[] = list.map((reg) => {
+    const entryList = byReg.get(reg.id) ?? [];
+    const firstCat = entryList[0] ? catMap.get(entryList[0].category_id) : undefined;
+    return {
+      reg,
+      entryList,
+      earliestDay: firstCat?.day ?? "9999-99-99",
+    };
+  });
 
-  for (const r of list) {
-    const entryList = byReg.get(r.id) ?? [];
-    const genderLabel = r.gender ? (GENDER_LABEL[r.gender] ?? r.gender) : "未填";
-
-    if (entryList.length === 0) {
-      flat.push({
-        sortDay: "9999-99-99",
-        dayLabel: "",
-        categoryName: "（未選擇組別）",
-        fullName: r.full_name,
-        gender: genderLabel,
-        phone: r.phone,
-        teammates: "",
-        entryOrder: "0",
-        note: r.member_note ?? "",
-      });
-      continue;
+  // 同人多項者優先集中排在前，再按最早比賽日與姓名排序；同一人的各項目一定連續排列
+  people.sort((a, b) => {
+    if (a.entryList.length !== b.entryList.length) {
+      return b.entryList.length - a.entryList.length;
     }
-
-    entryList.forEach((e, idx) => {
-      const cat = catMap.get(e.category_id);
-      flat.push({
-        sortDay: cat?.day ?? "9999-99-99",
-        dayLabel: cat ? slashDate(cat.day) : "",
-        categoryName: cat?.name ?? "（組別已刪除）",
-        fullName: r.full_name,
-        gender: genderLabel,
-        phone: r.phone,
-        teammates: (e.teammate_names ?? "").trim(),
-        entryOrder:
-          entryList.length > 1 ? `${idx + 1}/${entryList.length}` : "1",
-        note: r.member_note ?? "",
-      });
-    });
-  }
-
-  flat.sort((a, b) => {
-    if (a.sortDay !== b.sortDay) return a.sortDay < b.sortDay ? -1 : 1;
-    const catCmp = a.categoryName.localeCompare(b.categoryName, "zh-Hant");
-    if (catCmp !== 0) return catCmp;
-    return a.fullName.localeCompare(b.fullName, "zh-Hant");
+    if (a.earliestDay !== b.earliestDay) {
+      return a.earliestDay < b.earliestDay ? -1 : 1;
+    }
+    return a.reg.full_name.localeCompare(b.reg.full_name, "zh-Hant");
   });
 
   const rows: string[][] = [
-    ["比賽日期", "參賽組別", "姓名", "性別", "電話", "隊友", "同人項次", "備註"],
+    [
+      "人員編號",
+      "姓名",
+      "性別",
+      "電話",
+      "此人攝影項數",
+      "項次",
+      "比賽日期",
+      "參賽組別",
+      "隊友",
+      "備註",
+    ],
   ];
 
-  for (const item of flat) {
-    rows.push([
-      csvCell(item.dayLabel),
-      csvCell(item.categoryName),
-      csvCell(item.fullName),
-      csvCell(item.gender),
-      phoneCell(item.phone),
-      csvCell(item.teammates),
-      textCell(item.entryOrder),
-      csvCell(item.note),
-    ]);
-  }
+  let totalItems = 0;
+
+  people.forEach(({ reg, entryList }, personIdx) => {
+    const personNo = String(personIdx + 1);
+    const genderLabel = reg.gender ? (GENDER_LABEL[reg.gender] ?? reg.gender) : "未填";
+    const note = reg.member_note ?? "";
+
+    if (entryList.length === 0) {
+      totalItems += 1;
+      rows.push([
+        csvCell(personNo),
+        csvCell(reg.full_name),
+        csvCell(genderLabel),
+        phoneCell(reg.phone),
+        csvCell("0"),
+        textCell("0"),
+        "",
+        csvCell("（未選擇組別）"),
+        "",
+        csvCell(note),
+      ]);
+      return;
+    }
+
+    entryList.forEach((e, idx) => {
+      totalItems += 1;
+      const cat = catMap.get(e.category_id);
+      rows.push([
+        csvCell(personNo),
+        csvCell(reg.full_name),
+        csvCell(genderLabel),
+        phoneCell(reg.phone),
+        csvCell(String(entryList.length)),
+        textCell(entryList.length > 1 ? `${idx + 1}/${entryList.length}` : "1/1"),
+        csvCell(cat ? slashDate(cat.day) : ""),
+        csvCell(cat?.name ?? "（組別已刪除）"),
+        csvCell((e.teammate_names ?? "").trim()),
+        csvCell(note),
+      ]);
+    });
+  });
 
   rows.push([
     csvCell("合計"),
-    csvCell(`${flat.length} 項（${list.length} 人）`),
+    csvCell(`${people.length} 人`),
     "",
+    "",
+    csvCell(`共 ${totalItems} 項`),
     "",
     "",
     "",
@@ -890,7 +903,7 @@ function buildPhotographerEntriesCsv(
     "",
   ]);
 
-  return { csv: toCsv(rows), count: flat.length };
+  return { csv: toCsv(rows), count: totalItems };
 }
 
 /* =============================================================

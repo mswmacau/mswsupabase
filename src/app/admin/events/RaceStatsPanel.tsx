@@ -13,7 +13,7 @@ import {
 } from "./race-types";
 
 type ViewTab = "all" | "photographer" | "categories";
-type PhotoMode = "entries" | "people";
+type PhotoSort = "person" | "day";
 
 /** MM/DD 短日期（例：2027-01-07 → 01/07） */
 function shortMd(day: string | null): string {
@@ -24,10 +24,10 @@ function shortMd(day: string | null): string {
 /**
  * 賽事報名與攝影服務統計面板（精簡版）
  *
- * 支援：
- *  · 直接查看詳細姓名（無需先輸出 CSV）
- *  · 同人多項重疊按項目逐筆列出，亦可切換按人彙整
- *  · 一鍵匯出「按項目含重複 CSV」及「按人去重 CSV」
+ * · 攝影名單預設「按人集中排列（含重複展開）」，同一人報多項直接並列在同一張卡下，
+ *   一眼確認總人數、總項次與每人各報哪幾項；亦可切換「按日期組別」檢視。
+ * · 電話號碼一律為純文字（可選取複製，不設 tel: 連結，避免手機誤觸撥號）。
+ * · 提供「CSV 含重複（同人集中）」與「CSV 按人（每人一列）」一鍵下載。
  */
 export function RaceStatsPanel({
   race,
@@ -37,14 +37,39 @@ export function RaceStatsPanel({
   compact?: boolean;
 }) {
   const [viewTab, setViewTab] = useState<ViewTab>("all");
-  const [photoMode, setPhotoMode] = useState<PhotoMode>("entries");
+  const [photoSort, setPhotoSort] = useState<PhotoSort>("person");
   const [showEmptyCategories, setShowEmptyCategories] = useState(false);
   const [query, setQuery] = useState("");
 
   const breakdown = useMemo(() => buildRaceBreakdown(race), [race]);
   const needle = query.trim().toLowerCase();
 
-  const filteredPhotoItems = useMemo(() => {
+  /** 攝影名單：按人分組（同人多項排在前，方便一眼看每人報幾項與所有重複項目） */
+  const filteredPhotoPeople = useMemo(() => {
+    const base = [...breakdown.photographerPeopleList].sort((a, b) => {
+      if (a.entries.length !== b.entries.length) {
+        return b.entries.length - a.entries.length;
+      }
+      const da = a.entries[0]?.day ?? "9999-99-99";
+      const db = b.entries[0]?.day ?? "9999-99-99";
+      if (da !== db) return da < db ? -1 : 1;
+      return a.full_name.localeCompare(b.full_name, "zh-Hant");
+    });
+
+    if (!needle) return base;
+    return base.filter((person) =>
+      matchesText(needle, [
+        person.full_name,
+        person.display_name,
+        person.phone,
+        person.member_note,
+        ...person.entries.flatMap((e) => [e.category_name, e.teammate_names]),
+      ])
+    );
+  }, [breakdown.photographerPeopleList, needle]);
+
+  /** 攝影名單：按日期×組別逐筆排序（方便賽日按時間線對照） */
+  const filteredPhotoByDay = useMemo(() => {
     if (!needle) return breakdown.photographerItems;
     return breakdown.photographerItems.filter((item) =>
       matchesText(needle, [
@@ -57,19 +82,6 @@ export function RaceStatsPanel({
       ])
     );
   }, [breakdown.photographerItems, needle]);
-
-  const filteredPhotoPeople = useMemo(() => {
-    if (!needle) return breakdown.photographerPeopleList;
-    return breakdown.photographerPeopleList.filter((person) =>
-      matchesText(needle, [
-        person.full_name,
-        person.display_name,
-        person.phone,
-        person.member_note,
-        ...person.entries.flatMap((e) => [e.category_name, e.teammate_names]),
-      ])
-    );
-  }, [breakdown.photographerPeopleList, needle]);
 
   const emptyCategoryCount = useMemo(
     () =>
@@ -241,7 +253,7 @@ export function RaceStatsPanel({
               <span>攝影名單</span>
               {breakdown.photographerSupported && (
                 <span className="text-xs font-semibold tabular-nums text-amber-200/85">
-                  {breakdown.photographerEntries} 項 · {breakdown.photographerPeople} 人
+                  {breakdown.photographerPeople} 人 · {breakdown.photographerEntries} 項
                 </span>
               )}
             </h4>
@@ -251,30 +263,30 @@ export function RaceStatsPanel({
                 breakdown.photographerEntries > 0 && (
                   <div
                     role="group"
-                    aria-label="攝影名單模式"
+                    aria-label="攝影名單排序"
                     className="inline-flex rounded-lg border border-white/15 bg-ink/80 p-0.5 text-[11px]"
                   >
                     <button
                       type="button"
-                      onClick={() => setPhotoMode("entries")}
+                      onClick={() => setPhotoSort("person")}
                       className={`min-h-8 rounded-md px-2 font-semibold transition ${
-                        photoMode === "entries"
+                        photoSort === "person"
                           ? "bg-amber-500/25 text-amber-100"
                           : "text-white/60 hover:text-white"
                       }`}
                     >
-                      按項目 {breakdown.photographerEntries}
+                      同人集中
                     </button>
                     <button
                       type="button"
-                      onClick={() => setPhotoMode("people")}
+                      onClick={() => setPhotoSort("day")}
                       className={`min-h-8 rounded-md px-2 font-semibold transition ${
-                        photoMode === "people"
+                        photoSort === "day"
                           ? "bg-amber-500/25 text-amber-100"
                           : "text-white/60 hover:text-white"
                       }`}
                     >
-                      按人 {breakdown.photographerPeople}
+                      按日期
                     </button>
                   </div>
                 )}
@@ -302,54 +314,60 @@ export function RaceStatsPanel({
             <p className="mt-2.5 text-xs text-amber-200/80">
               攝影欄位未啟用（需執行 migration-20261221a）。
             </p>
-          ) : photoMode === "entries" ? (
-            filteredPhotoItems.length === 0 ? (
+          ) : photoSort === "person" ? (
+            filteredPhotoPeople.length === 0 ? (
               <p className="mt-2.5 py-4 text-center text-xs text-white/50">
                 {needle ? "找不到符合的攝影名單" : "尚無人勾選攝影服務"}
               </p>
             ) : (
-              <ul className="mt-2.5 divide-y divide-white/[0.07] rounded-lg border border-white/10 bg-ink/75">
-                {filteredPhotoItems.map((item, idx) => {
+              <ul className="mt-2.5 divide-y divide-white/[0.08] rounded-lg border border-white/10 bg-ink/75">
+                {filteredPhotoPeople.map((person, idx) => {
                   const nickname = extraDisplayName(
-                    item.fullName,
-                    item.displayName
+                    person.full_name,
+                    person.display_name
                   );
                   const alertStatus = importantStatusLabel(
-                    item.status,
-                    item.paymentStatus
+                    person.status,
+                    person.payment_status
                   );
+                  const count = person.entries.length;
                   return (
                     <li
-                      key={item.key}
-                      data-photo-entry-row
-                      className="px-3 py-2"
+                      key={person.id}
+                      data-photo-person-row
+                      className="px-3 py-2.5"
                     >
+                      {/* 人員標頭（姓名、性別、共幾項、純文字電話） */}
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span className="w-5 shrink-0 text-xs font-bold tabular-nums text-amber-300/80">
                           {idx + 1}
                         </span>
-                        <span className="break-words text-sm font-semibold text-white">
-                          {item.fullName}
+                        <span className="break-words text-sm font-bold text-white">
+                          {person.full_name}
                         </span>
                         {nickname && (
                           <span className="text-xs text-white/45">
                             ({nickname})
                           </span>
                         )}
-                        {item.gender && (
+                        {person.gender && (
                           <span className="text-[11px] text-white/50">
-                            {RACE_GENDER_LABEL[item.gender] ?? item.gender}
+                            {RACE_GENDER_LABEL[person.gender] ?? person.gender}
                           </span>
                         )}
-                        <span className="rounded-md bg-cobalt/20 px-2 py-0.5 text-xs font-semibold text-blue-100">
-                          {item.day ? `${shortMd(item.day)} ` : ""}
-                          {item.categoryName}
+                        <span
+                          className={`rounded-md px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                            count > 1
+                              ? "bg-amber-500/20 text-amber-200"
+                              : "bg-white/10 text-white/70"
+                          }`}
+                        >
+                          {count > 1 ? `共 ${count} 項` : "1 項"}
                         </span>
-                        {item.personEntryCount > 1 && (
-                          <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-amber-200">
-                            {item.personEntryIndex}/{item.personEntryCount}
-                          </span>
-                        )}
+                        <span className="inline-flex select-all items-center gap-1 text-xs tabular-nums text-white/60">
+                          <Phone size={10} aria-hidden className="shrink-0" />
+                          {person.phone}
+                        </span>
                         {alertStatus && (
                           <span className="text-[11px] text-amber-200/80">
                             · {alertStatus}
@@ -357,23 +375,38 @@ export function RaceStatsPanel({
                         )}
                       </div>
 
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 pl-7 text-xs text-white/55">
-                        <a
-                          href={`tel:${item.phone}`}
-                          className="inline-flex items-center gap-1 hover:text-white hover:underline"
-                        >
-                          <Phone size={10} aria-hidden className="shrink-0" />
-                          {item.phone}
-                        </a>
-                        {item.teammateNames && (
-                          <span className="break-words text-white/75">
-                            隊友：{item.teammateNames}
-                          </span>
+                      {/* 此人的所有攝影參賽項目（同一人重複項目直接集中逐項列出） */}
+                      <div className="mt-1.5 space-y-1 pl-7">
+                        {person.entries.length === 0 ? (
+                          <p className="text-xs text-white/40">未選組別</p>
+                        ) : (
+                          person.entries.map((entry, eIdx) => (
+                            <div
+                              key={entry.id}
+                              data-photo-entry-row
+                              className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs"
+                            >
+                              {count > 1 && (
+                                <span className="w-6 shrink-0 font-mono text-[11px] text-amber-300/75">
+                                  {eIdx + 1}/{count}
+                                </span>
+                              )}
+                              <span className="rounded-md bg-cobalt/20 px-2 py-0.5 font-semibold text-blue-100">
+                                {entry.day ? `${shortMd(entry.day)} ` : ""}
+                                {entry.category_name ?? "組別已刪"}
+                              </span>
+                              {entry.teammate_names && (
+                                <span className="break-words text-white/75">
+                                  隊友：{entry.teammate_names}
+                                </span>
+                              )}
+                            </div>
+                          ))
                         )}
-                        {item.memberNote && (
-                          <span className="break-words text-white/45">
-                            備註：{item.memberNote}
-                          </span>
+                        {person.member_note && (
+                          <p className="text-xs break-words text-white/45">
+                            備註：{person.member_note}
+                          </p>
                         )}
                       </div>
                     </li>
@@ -381,63 +414,74 @@ export function RaceStatsPanel({
                 })}
               </ul>
             )
-          ) : filteredPhotoPeople.length === 0 ? (
+          ) : filteredPhotoByDay.length === 0 ? (
             <p className="mt-2.5 py-4 text-center text-xs text-white/50">
               {needle ? "找不到符合的攝影名單" : "尚無人勾選攝影服務"}
             </p>
           ) : (
             <ul className="mt-2.5 divide-y divide-white/[0.07] rounded-lg border border-white/10 bg-ink/75">
-              {filteredPhotoPeople.map((person, idx) => {
+              {filteredPhotoByDay.map((item, idx) => {
                 const nickname = extraDisplayName(
-                  person.full_name,
-                  person.display_name
+                  item.fullName,
+                  item.displayName
+                );
+                const alertStatus = importantStatusLabel(
+                  item.status,
+                  item.paymentStatus
                 );
                 return (
-                  <li key={person.id} className="px-3 py-2">
+                  <li
+                    key={item.key}
+                    data-photo-entry-row
+                    className="px-3 py-2"
+                  >
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       <span className="w-5 shrink-0 text-xs font-bold tabular-nums text-amber-300/80">
                         {idx + 1}
                       </span>
+                      <span className="rounded-md bg-cobalt/20 px-2 py-0.5 text-xs font-semibold text-blue-100">
+                        {item.day ? `${shortMd(item.day)} ` : ""}
+                        {item.categoryName}
+                      </span>
                       <span className="break-words text-sm font-semibold text-white">
-                        {person.full_name}
+                        {item.fullName}
                       </span>
                       {nickname && (
                         <span className="text-xs text-white/45">
                           ({nickname})
                         </span>
                       )}
-                      {person.gender && (
+                      {item.gender && (
                         <span className="text-[11px] text-white/50">
-                          {RACE_GENDER_LABEL[person.gender] ?? person.gender}
+                          {RACE_GENDER_LABEL[item.gender] ?? item.gender}
                         </span>
                       )}
-                      <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-amber-200">
-                        {person.entries.length} 項
-                      </span>
-                      <a
-                        href={`tel:${person.phone}`}
-                        className="inline-flex items-center gap-1 text-xs text-white/60 hover:text-white hover:underline"
-                      >
-                        <Phone size={10} aria-hidden className="shrink-0" />
-                        {person.phone}
-                      </a>
+                      {item.personEntryCount > 1 && (
+                        <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-amber-200">
+                          {item.personEntryIndex}/{item.personEntryCount}
+                        </span>
+                      )}
+                      {alertStatus && (
+                        <span className="text-[11px] text-amber-200/80">
+                          · {alertStatus}
+                        </span>
+                      )}
                     </div>
-                    <div className="mt-1 flex flex-wrap gap-1.5 pl-7 text-xs">
-                      {person.entries.length === 0 ? (
-                        <span className="text-white/40">未選組別</span>
-                      ) : (
-                        person.entries.map((entry) => (
-                          <span
-                            key={entry.id}
-                            className="rounded-md bg-white/[0.06] px-2 py-0.5 text-white/80"
-                          >
-                            {entry.day ? `${shortMd(entry.day)} ` : ""}
-                            {entry.category_name ?? "組別已刪"}
-                            {entry.teammate_names
-                              ? ` · ${entry.teammate_names}`
-                              : ""}
-                          </span>
-                        ))
+
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 pl-7 text-xs text-white/55">
+                      <span className="inline-flex select-all items-center gap-1 tabular-nums">
+                        <Phone size={10} aria-hidden className="shrink-0" />
+                        {item.phone}
+                      </span>
+                      {item.teammateNames && (
+                        <span className="break-words text-white/75">
+                          隊友：{item.teammateNames}
+                        </span>
+                      )}
+                      {item.memberNote && (
+                        <span className="break-words text-white/45">
+                          備註：{item.memberNote}
+                        </span>
                       )}
                     </div>
                   </li>
@@ -590,17 +634,14 @@ export function RaceStatsPanel({
                                   </div>
 
                                   <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 pl-4 text-xs text-white/55">
-                                    <a
-                                      href={`tel:${p.phone}`}
-                                      className="inline-flex items-center gap-1 hover:text-white hover:underline"
-                                    >
+                                    <span className="inline-flex select-all items-center gap-1 tabular-nums">
                                       <Phone
                                         size={10}
                                         aria-hidden
                                         className="shrink-0"
                                       />
                                       {p.phone}
-                                    </a>
+                                    </span>
                                     {p.teammateNames && (
                                       <span className="break-words text-white/75">
                                         隊友：{p.teammateNames}

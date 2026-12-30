@@ -864,13 +864,10 @@ function RegistrationCard({
       </div>
 
       <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white/60">
-        <a
-          href={`tel:${row.phone}`}
-          className="inline-flex min-h-11 items-center gap-1 text-white/70 underline-offset-2 hover:underline md:min-h-0"
-        >
+        <span className="inline-flex select-all items-center gap-1 tabular-nums text-white/75">
           <Phone size={12} aria-hidden className="shrink-0" />
           {row.phone}
-        </a>
+        </span>
         <span>{row.gender ? GENDER_LABEL[row.gender] ?? row.gender : "性別未填"}</span>
         <span>
           巴士：
