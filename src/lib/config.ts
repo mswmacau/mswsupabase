@@ -23,6 +23,17 @@ export const BRAND = {
 } as const;
 
 /**
+ * 合作攝影師設定（方案一：僅於賽事相片回顧與攝影服務說明處低調署名，不干擾主流程）。
+ * 集中管理單一來源：日後對方若更換正式網域，只需修改 url 一行。
+ */
+export const PHOTOGRAPHY_PARTNER = {
+  name: "ATS Macau",
+  subtitle: "澳門運動攝影",
+  url: "https://atsmacau.manus.space",
+  cta: "瀏覽完整運動作品集",
+} as const;
+
+/**
  * 首頁「關於我們／About」區塊文案（站主提供，用字不可改動）。
  * lead：定位宣言（大字主敘述）／philosophy：訓練理念／cta：號召。
  * 三段皆以完整段落存放，強調詞由頁面另行指定（不在這裡切段），

@@ -116,7 +116,8 @@ export async function POST(request: Request, ctx: Ctx) {
     const { supabase, user } = auth.ctx;
 
     const { id } = await ctx.params;
-    const eventId = (id ?? "").trim();
+    // 正規化為小寫 UUID：避免手寫大寫 UUID 時 buildProofPath 前綴與 Postgres lower(event_id) 不一致觸發 409（P3-4）
+    const eventId = (id ?? "").trim().toLowerCase();
     if (!isUuid(eventId)) return jsonValidation({ id: "賽事編號格式錯誤。" });
 
     /* --- Content-Type 必須是 multipart/form-data --- */

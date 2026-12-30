@@ -17,12 +17,14 @@ import {
   CalendarDays,
   Camera,
   Clock,
+  ExternalLink,
   MapPin,
   UserRound,
   Users,
   Wallet,
 } from "lucide-react";
 import { publicAssetUrl } from "@/lib/assets";
+import { PHOTOGRAPHY_PARTNER } from "@/lib/config";
 import { getCurrentUser } from "@/lib/supabase/server";
 import { formatDate, isEventStarted, todayISO, weekdayLabel } from "@/lib/utils";
 import { PhotoGallery } from "@/components/hyrox/PhotoGallery";
@@ -251,6 +253,26 @@ export default async function HyroxEventDetailPage({ params }: PageProps) {
               <PhotoGallery photos={galleryPhotos} />
             </div>
           )}
+
+          {/* 方案一：相片回顧下方 1 行低調攝影合作署名（不干擾主內容） */}
+          <p
+            data-photography-partner
+            className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-white/45"
+          >
+            <span>
+              賽事影像合作 · {PHOTOGRAPHY_PARTNER.name}（{PHOTOGRAPHY_PARTNER.subtitle}）
+            </span>
+            <a
+              href={PHOTOGRAPHY_PARTNER.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-11 items-center gap-1 font-semibold text-white/70 underline-offset-4 transition hover:text-white hover:underline md:min-h-0"
+            >
+              {PHOTOGRAPHY_PARTNER.cta}
+              <ExternalLink size={12} aria-hidden />
+              <span className="sr-only">（另開新視窗）</span>
+            </a>
+          </p>
         </section>
       ) : null}
 
