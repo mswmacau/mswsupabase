@@ -84,12 +84,22 @@ type Ctx = { params: Promise<{ id: string }> };
  * 本期 5 個 type（§13.2；順序＝白名單錯誤訊息與 UI 分組的展示次序）：
  * 賽前統計 detail／photographer／summary；賽前準備 logistics；賽後回顧 album-links。
  */
-const EXPORT_TYPES = ["detail", "photographer", "summary", "logistics", "album-links"] as const;
+const EXPORT_TYPES = [
+  "detail",
+  "entries",
+  "photographer",
+  "photographer-entries",
+  "summary",
+  "logistics",
+  "album-links",
+] as const;
 type ExportType = (typeof EXPORT_TYPES)[number];
 
 const TYPE_LABEL: Record<ExportType, string> = {
   detail: "名單",
-  photographer: "攝影收費服務",
+  entries: "全部組別明細-含重複",
+  photographer: "攝影收費服務-按人",
+  "photographer-entries": "攝影收費服務-按項目含重複",
   summary: "彙總",
   logistics: "交通住宿",
   "album-links": "相簿連結",
@@ -269,11 +279,16 @@ export async function GET(request: Request, ctx: Ctx) {
      */
     let hasPhotographer = false;
     let regsResult: FetchResult<RawRegistration>;
-    if (type === "photographer" || type === "summary") {
+    if (
+      type === "photographer" ||
+      type === "photographer-entries" ||
+      type === "entries" ||
+      type === "summary"
+    ) {
       regsResult = await fetchAllRegistrations(supabase, eventId, PHOTOGRAPHER_EXTRA);
       if (regsResult.error) {
         if (isMissingColumnError(regsResult.error)) {
-          if (type === "photographer") {
+          if (type === "photographer" || type === "photographer-entries") {
             return jsonValidation({ type: PHOTOGRAPHER_DISABLED_MSG });
           }
           regsResult = await fetchAllRegistrations(supabase, eventId);
@@ -308,10 +323,18 @@ export async function GET(request: Request, ctx: Ctx) {
     let exportedCount = registrations.length;
     if (type === "detail") {
       csv = buildDetailCsv(event, registrations, entries, categories);
+    } else if (type === "entries") {
+      const built = buildAllEntriesCsv(registrations, entries, categories, hasPhotographer);
+      csv = built.csv;
+      exportedCount = built.count;
     } else if (type === "logistics") {
       csv = buildLogisticsCsv(registrations);
     } else if (type === "photographer") {
       const built = buildPhotographerCsv(event, registrations, entries, categories);
+      csv = built.csv;
+      exportedCount = built.count;
+    } else if (type === "photographer-entries") {
+      const built = buildPhotographerEntriesCsv(registrations, entries, categories);
       csv = built.csv;
       exportedCount = built.count;
     } else {
@@ -763,6 +786,223 @@ function buildPhotographerCsv(
   rows.push([csvCell("合計"), csvCell(`${list.length} 人`), "", "", "", "", ""]);
 
   return { csv: toCsv(rows), count: list.length };
+}
+
+/* =============================================================
+ * photographer-entries：攝影服務逐項明細（不去重，一人報多項會列多列）
+ *   依 比賽日期 → 組別 → 姓名 排序，直接給攝影師依組別跟拍對照。
+ * ============================================================= */
+
+function buildPhotographerEntriesCsv(
+  registrations: RawRegistration[],
+  entries: RawEntry[],
+  categories: RawCategory[]
+): { csv: string; count: number } {
+  const catMap = new Map(categories.map((c) => [c.id, c]));
+  const byReg = groupEntries(entries, catMap);
+
+  const list = registrations.filter(
+    (r) => r.needs_photographer === true && r.status !== "cancelled"
+  );
+
+  type PhotoFlatRow = {
+    sortDay: string;
+    dayLabel: string;
+    categoryName: string;
+    fullName: string;
+    gender: string;
+    phone: string;
+    teammates: string;
+    entryOrder: string;
+    note: string;
+  };
+
+  const flat: PhotoFlatRow[] = [];
+
+  for (const r of list) {
+    const entryList = byReg.get(r.id) ?? [];
+    const genderLabel = r.gender ? (GENDER_LABEL[r.gender] ?? r.gender) : "未填";
+
+    if (entryList.length === 0) {
+      flat.push({
+        sortDay: "9999-99-99",
+        dayLabel: "",
+        categoryName: "（未選擇組別）",
+        fullName: r.full_name,
+        gender: genderLabel,
+        phone: r.phone,
+        teammates: "",
+        entryOrder: "0",
+        note: r.member_note ?? "",
+      });
+      continue;
+    }
+
+    entryList.forEach((e, idx) => {
+      const cat = catMap.get(e.category_id);
+      flat.push({
+        sortDay: cat?.day ?? "9999-99-99",
+        dayLabel: cat ? slashDate(cat.day) : "",
+        categoryName: cat?.name ?? "（組別已刪除）",
+        fullName: r.full_name,
+        gender: genderLabel,
+        phone: r.phone,
+        teammates: (e.teammate_names ?? "").trim(),
+        entryOrder:
+          entryList.length > 1 ? `${idx + 1}/${entryList.length}` : "1",
+        note: r.member_note ?? "",
+      });
+    });
+  }
+
+  flat.sort((a, b) => {
+    if (a.sortDay !== b.sortDay) return a.sortDay < b.sortDay ? -1 : 1;
+    const catCmp = a.categoryName.localeCompare(b.categoryName, "zh-Hant");
+    if (catCmp !== 0) return catCmp;
+    return a.fullName.localeCompare(b.fullName, "zh-Hant");
+  });
+
+  const rows: string[][] = [
+    ["比賽日期", "參賽組別", "姓名", "性別", "電話", "隊友", "同人項次", "備註"],
+  ];
+
+  for (const item of flat) {
+    rows.push([
+      csvCell(item.dayLabel),
+      csvCell(item.categoryName),
+      csvCell(item.fullName),
+      csvCell(item.gender),
+      phoneCell(item.phone),
+      csvCell(item.teammates),
+      textCell(item.entryOrder),
+      csvCell(item.note),
+    ]);
+  }
+
+  rows.push([
+    csvCell("合計"),
+    csvCell(`${flat.length} 項（${list.length} 人）`),
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+  ]);
+
+  return { csv: toCsv(rows), count: flat.length };
+}
+
+/* =============================================================
+ * entries：全部組別逐項明細（不去重，一人報多項會列多列，含攝影服務欄）
+ * ============================================================= */
+
+function buildAllEntriesCsv(
+  registrations: RawRegistration[],
+  entries: RawEntry[],
+  categories: RawCategory[],
+  hasPhotographer: boolean
+): { csv: string; count: number } {
+  const catMap = new Map(categories.map((c) => [c.id, c]));
+  const byReg = groupEntries(entries, catMap);
+  const alive = registrations.filter((r) => r.status !== "cancelled");
+
+  type EntryFlatRow = {
+    sortDay: string;
+    dayLabel: string;
+    categoryName: string;
+    fullName: string;
+    gender: string;
+    phone: string;
+    teammates: string;
+    photographer: string;
+    entryOrder: string;
+    status: string;
+    note: string;
+  };
+
+  const flat: EntryFlatRow[] = [];
+
+  for (const r of alive) {
+    const entryList = byReg.get(r.id) ?? [];
+    const genderLabel = r.gender ? (GENDER_LABEL[r.gender] ?? r.gender) : "未填";
+    const photoLabel = !hasPhotographer
+      ? NOT_AVAILABLE
+      : r.needs_photographer === true
+        ? "是"
+        : "否";
+    const statusLabel = REG_STATUS_LABEL[r.status] ?? r.status;
+
+    entryList.forEach((e, idx) => {
+      const cat = catMap.get(e.category_id);
+      flat.push({
+        sortDay: cat?.day ?? "9999-99-99",
+        dayLabel: cat ? slashDate(cat.day) : "",
+        categoryName: cat?.name ?? "（組別已刪除）",
+        fullName: r.full_name,
+        gender: genderLabel,
+        phone: r.phone,
+        teammates: (e.teammate_names ?? "").trim(),
+        photographer: photoLabel,
+        entryOrder:
+          entryList.length > 1 ? `${idx + 1}/${entryList.length}` : "1",
+        status: statusLabel,
+        note: r.member_note ?? "",
+      });
+    });
+  }
+
+  flat.sort((a, b) => {
+    if (a.sortDay !== b.sortDay) return a.sortDay < b.sortDay ? -1 : 1;
+    const catCmp = a.categoryName.localeCompare(b.categoryName, "zh-Hant");
+    if (catCmp !== 0) return catCmp;
+    return a.fullName.localeCompare(b.fullName, "zh-Hant");
+  });
+
+  const rows: string[][] = [
+    [
+      "比賽日期",
+      "參賽組別",
+      "姓名",
+      "性別",
+      "電話",
+      "隊友",
+      "攝影服務",
+      "同人項次",
+      "狀態",
+      "備註",
+    ],
+  ];
+
+  for (const item of flat) {
+    rows.push([
+      csvCell(item.dayLabel),
+      csvCell(item.categoryName),
+      csvCell(item.fullName),
+      csvCell(item.gender),
+      phoneCell(item.phone),
+      csvCell(item.teammates),
+      csvCell(item.photographer),
+      textCell(item.entryOrder),
+      csvCell(item.status),
+      csvCell(item.note),
+    ]);
+  }
+
+  rows.push([
+    csvCell("合計"),
+    csvCell(`${flat.length} 項（${alive.length} 人）`),
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+  ]);
+
+  return { csv: toCsv(rows), count: flat.length };
 }
 
 /* =============================================================

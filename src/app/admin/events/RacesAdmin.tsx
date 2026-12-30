@@ -396,12 +396,12 @@ function RaceCard({
           <span className="inline-flex items-center gap-1 tabular-nums">
             <Users size={12} aria-hidden className="shrink-0 text-blue-300" />
             {showCount
-              ? `已報 ${race.summary?.registrations ?? breakdown.uniquePeople} 人`
-              : `已報 ${breakdown.uniquePeople} 人`}
+              ? `${race.summary?.registrations ?? breakdown.uniquePeople} 人`
+              : `${breakdown.uniquePeople} 人`}
           </span>
           <span className="inline-flex items-center gap-1 tabular-nums">
             <Flag size={12} aria-hidden className="shrink-0 text-emerald-300" />
-            {`共 ${breakdown.totalEntries} 項次（含重疊）`}
+            {`${breakdown.totalEntries} 項`}
           </span>
           <span
             className={`inline-flex items-center gap-1 tabular-nums ${
@@ -412,10 +412,10 @@ function RaceCard({
           >
             <Camera size={12} aria-hidden className="shrink-0 text-amber-300" />
             {breakdown.photographerSupported
-              ? `攝影服務 ${breakdown.photographerEntries} 項（${breakdown.photographerPeople} 人）`
-              : "攝影服務 —"}
+              ? `攝影 ${breakdown.photographerEntries} 項 (${breakdown.photographerPeople} 人)`
+              : "攝影 —"}
           </span>
-          <span className="text-white/50">
+          <span className="text-white/45">
             截止：{deadlineLabel(race.registration_deadline)}
           </span>
         </div>
@@ -452,11 +452,11 @@ function RaceCard({
         >
           {detailsOpen ? (
             <>
-              <ChevronUp size={14} aria-hidden /> 收合統計明細
+              <ChevronUp size={14} aria-hidden /> 收合明細
             </>
           ) : (
             <>
-              <ChevronDown size={14} aria-hidden /> 展開統計明細
+              <ChevronDown size={14} aria-hidden /> 展開明細
             </>
           )}
         </button>
@@ -466,7 +466,7 @@ function RaceCard({
           onClick={onRoster}
           className={`${ACT_CLS} border-cobalt/40 bg-cobalt/10 text-blue-200 hover:bg-cobalt/20`}
         >
-          <Users size={14} aria-hidden /> 完整名單／審核
+          <Users size={14} aria-hidden /> 名單／審核
         </button>
         <button type="button" data-act="edit" onClick={onEdit} className={ACT_CLS}>
           <Pencil size={14} aria-hidden /> 編輯

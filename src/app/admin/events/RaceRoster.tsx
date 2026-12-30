@@ -585,23 +585,35 @@ export function RaceRoster({ race, onClose, onReviewed }: RaceRosterProps) {
                   >
                     賽前統計
                   </p>
-                  <div className="grid gap-2 sm:grid-cols-3">
+                  <div className="grid gap-2 sm:grid-cols-2">
                     <ExportLink
                       raceId={race.id}
-                      type="detail"
-                      label="匯出全部報名名單"
-                      hint="每人一列 · 對帳用"
+                      type="photographer-entries"
+                      label="攝影名單（按項目・含重複）"
+                      hint="每人多項分列"
                     />
                     <ExportLink
                       raceId={race.id}
                       type="photographer"
-                      label="匯出需要攝影收費服務名單"
-                      hint="只列需要者 · 排班用"
+                      label="攝影名單（按人去重）"
+                      hint="每人一列"
+                    />
+                    <ExportLink
+                      raceId={race.id}
+                      type="entries"
+                      label="全部組別明細（含重複）"
+                      hint="每項一列"
+                    />
+                    <ExportLink
+                      raceId={race.id}
+                      type="detail"
+                      label="全部報名名單（按人）"
+                      hint="對帳用"
                     />
                     <ExportLink
                       raceId={race.id}
                       type="summary"
-                      label="匯出彙總統計"
+                      label="彙總統計"
                       hint="日期 × 組別"
                     />
                   </div>
@@ -751,7 +763,14 @@ function ExportLink({
   hint,
 }: {
   raceId: string;
-  type: "detail" | "photographer" | "summary" | "logistics" | "album-links";
+  type:
+    | "detail"
+    | "entries"
+    | "photographer"
+    | "photographer-entries"
+    | "summary"
+    | "logistics"
+    | "album-links";
   label: string;
   hint: string;
 }) {
