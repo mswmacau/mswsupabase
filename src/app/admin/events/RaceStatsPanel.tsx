@@ -375,24 +375,23 @@ export function RaceStatsPanel({
                         )}
                       </div>
 
-                      {/* 此人的所有攝影參賽項目（同一人重複項目直接集中逐項列出） */}
+                      {/* 此人的所有攝影參賽項目（左側直接顯示日期、右側為組別與隊友） */}
                       <div className="mt-1.5 space-y-1 pl-7">
                         {person.entries.length === 0 ? (
                           <p className="text-xs text-white/40">未選組別</p>
                         ) : (
-                          person.entries.map((entry, eIdx) => (
+                          person.entries.map((entry) => (
                             <div
                               key={entry.id}
                               data-photo-entry-row
                               className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs"
                             >
-                              {count > 1 && (
-                                <span className="w-6 shrink-0 font-mono text-[11px] text-amber-300/75">
-                                  {eIdx + 1}/{count}
+                              {entry.day && (
+                                <span className="w-11 shrink-0 font-mono text-xs tabular-nums text-amber-200/85">
+                                  {shortMd(entry.day)}
                                 </span>
                               )}
                               <span className="rounded-md bg-cobalt/20 px-2 py-0.5 font-semibold text-blue-100">
-                                {entry.day ? `${shortMd(entry.day)} ` : ""}
                                 {entry.category_name ?? "組別已刪"}
                               </span>
                               {entry.teammate_names && (
