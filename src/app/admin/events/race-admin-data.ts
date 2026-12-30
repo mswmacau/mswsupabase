@@ -23,11 +23,14 @@
  */
 
 import { createClient } from "@/lib/supabase/server";
-import type {
-  AdminRace,
-  AdminRaceCategory,
-  RaceCategoryCount,
-  RaceSummaryNumbers,
+import {
+  toRaceStatus,
+  type AdminRace,
+  type AdminRaceCategory,
+  type RaceCategoryCount,
+  type RaceRosterEntry,
+  type RaceRosterPerson,
+  type RaceSummaryNumbers,
 } from "./race-types";
 
 /** 與 src/lib/races.ts 的 RACE_COLUMNS 一致；明確列出，不用 select("*") */
@@ -53,8 +56,40 @@ const CATEGORY_LIMIT = 1000;
 const SUMMARY_LIMIT = 500;
 /** 日期×組別明細一次最多抓幾列（200 場 × 30 組別已是上限的餘裕） */
 const CATEGORY_SUMMARY_LIMIT = 2000;
+/** 後台賽事詳細名單一次最多抓幾筆有效報名與參賽項次 */
+const ROSTER_LIMIT = 2000;
+const ROSTER_ENTRY_LIMIT = 4000;
 
-type RaceRow = Omit<AdminRace, "categories" | "summary" | "categoryCounts">;
+type RaceRow = Omit<
+  AdminRace,
+  "categories" | "summary" | "categoryCounts" | "roster" | "photographerFieldAvailable"
+>;
+
+type RawRosterReg = {
+  id: string;
+  event_id: string;
+  user_id: string;
+  full_name: string;
+  phone: string;
+  gender: "male" | "female" | null;
+  status: string;
+  payment_status: string;
+  member_note: string | null;
+  created_at: string;
+  needs_photographer?: boolean | null;
+};
+
+type RawRosterEntry = {
+  id: string;
+  registration_id: string;
+  category_id: string;
+  teammate_names: string | null;
+};
+
+type RawProfileName = {
+  id: string;
+  display_name: string | null;
+};
 
 type SummaryRow = {
   event_id: string;
@@ -228,6 +263,104 @@ export async function getAdminRaces(): Promise<{
   }
   const countRows = (countData as unknown as CategoryCountRow[]) ?? [];
 
+  /* ── 5b. 有效報名名單明細（不含 cancelled，供後台直接看姓名與攝影服務）─ */
+  const ROSTER_BASE_COLS =
+    "id,event_id,user_id,full_name,phone,gender,status,payment_status,member_note,created_at";
+  const readRoster = (cols: string) =>
+    supabase
+      .from("race_registrations")
+      .select(cols)
+      .in("event_id", ids)
+      .neq("status", "cancelled")
+      .order("created_at", { ascending: true })
+      .limit(ROSTER_LIMIT);
+
+  let rosterRes = await readRoster(`${ROSTER_BASE_COLS},needs_photographer`);
+  let rosterHasPhotoField = !rosterRes.error;
+  if (rosterRes.error && isMissingSchema(rosterRes.error)) {
+    rosterRes = await readRoster(ROSTER_BASE_COLS);
+    rosterHasPhotoField = false;
+  }
+  if (rosterRes.error) {
+    console.warn("[admin-races] 報名明細讀取失敗：", rosterRes.error.message);
+  }
+  const rawRosterRegs = (rosterRes.data as unknown as RawRosterReg[]) ?? [];
+
+  /* 批次讀取參賽項次與會員顯示名稱（不做 N+1） */
+  const regIds = rawRosterRegs.map((r) => r.id);
+  const userIds = Array.from(new Set(rawRosterRegs.map((r) => r.user_id).filter(Boolean)));
+
+  const [rosterEntriesRes, profilesRes] = await Promise.all([
+    regIds.length > 0
+      ? supabase
+          .from("race_entries")
+          .select("id,registration_id,category_id,teammate_names")
+          .in("registration_id", regIds)
+          .limit(ROSTER_ENTRY_LIMIT)
+      : Promise.resolve({ data: [] as RawRosterEntry[], error: null }),
+    userIds.length > 0
+      ? supabase.from("profiles").select("id,display_name").in("id", userIds).limit(ROSTER_LIMIT)
+      : Promise.resolve({ data: [] as RawProfileName[], error: null }),
+  ]);
+
+  if (rosterEntriesRes.error) {
+    console.warn("[admin-races] 參賽項次讀取失敗：", rosterEntriesRes.error.message);
+  }
+  if (profilesRes.error) {
+    console.warn("[admin-races] 會員顯示名讀取失敗（降級略過）：", profilesRes.error.message);
+  }
+
+  const profileNameMap = new Map<string, string | null>();
+  for (const p of (profilesRes.data as unknown as RawProfileName[]) ?? []) {
+    profileNameMap.set(p.id, p.display_name ?? null);
+  }
+
+  const catLookup = new Map<string, { day: string; name: string }>();
+  for (const c of categories) {
+    catLookup.set(c.id, { day: c.day, name: c.name });
+  }
+  for (const c of countRows) {
+    if (!catLookup.has(c.category_id)) {
+      catLookup.set(c.category_id, { day: c.day, name: c.name });
+    }
+  }
+
+  const entriesByReg = new Map<string, RaceRosterEntry[]>();
+  for (const e of (rosterEntriesRes.data as unknown as RawRosterEntry[]) ?? []) {
+    const meta = catLookup.get(e.category_id);
+    const list = entriesByReg.get(e.registration_id) ?? [];
+    list.push({
+      id: e.id,
+      category_id: e.category_id,
+      day: meta?.day ?? null,
+      category_name: meta?.name ?? null,
+      teammate_names: e.teammate_names ?? null,
+    });
+    entriesByReg.set(e.registration_id, list);
+  }
+
+  const rosterByEvent = new Map<string, RaceRosterPerson[]>();
+  for (const r of rawRosterRegs) {
+    const list = rosterByEvent.get(r.event_id) ?? [];
+    list.push({
+      id: r.id,
+      full_name: r.full_name,
+      display_name: profileNameMap.get(r.user_id) ?? null,
+      phone: r.phone,
+      gender: r.gender ?? null,
+      needs_photographer:
+        rosterHasPhotoField && typeof r.needs_photographer === "boolean"
+          ? r.needs_photographer
+          : null,
+      status: r.status,
+      payment_status: r.payment_status,
+      member_note: r.member_note ?? null,
+      created_at: r.created_at,
+      entries: entriesByReg.get(r.id) ?? [],
+    });
+    rosterByEvent.set(r.event_id, list);
+  }
+
   /* ── 6. 組裝 ─────────────────────────────────────────────── */
   const catByEvent = new Map<string, AdminRaceCategory[]>();
   for (const c of categories) {
@@ -279,8 +412,47 @@ export async function getAdminRaces(): Promise<{
       categoryCounts: (countByEvent.get(row.id) ?? []).sort((a, b) =>
         a.day === b.day ? a.name.localeCompare(b.name) : a.day < b.day ? -1 : 1
       ),
+      roster: rosterByEvent.get(row.id) ?? [],
+      photographerFieldAvailable: rosterHasPhotoField || photographerPeopleAvailable,
     };
   });
 
   return { races, summaryAvailable };
+}
+
+/**
+ * 後台首頁 `/admin` 專用：挑出進行中或有報名的公開賽事（優先 open → closed → photos），
+ * 讓管理員一進後台就立刻看到香港 HYROX 等賽事的組別報名與攝影服務詳細名單。
+ */
+export async function getAdminHomeRaceOverview(): Promise<{
+  races: AdminRace[];
+  summaryAvailable: boolean;
+}> {
+  const { races, summaryAvailable } = await getAdminRaces();
+  const statusRank: Record<string, number> = {
+    open: 0,
+    closed: 1,
+    photos: 2,
+    draft: 3,
+    archived: 4,
+  };
+
+  const featured = races
+    .filter((r) => {
+      const st = toRaceStatus(r.status);
+      if (st === "open" || st === "closed" || st === "photos") return true;
+      return (r.roster?.length ?? 0) > 0 && st !== "archived";
+    })
+    .sort((a, b) => {
+      const ra = statusRank[toRaceStatus(a.status)] ?? 9;
+      const rb = statusRank[toRaceStatus(b.status)] ?? 9;
+      if (ra !== rb) return ra - rb;
+      // 同狀態：有報名的在前，其次比賽日期較近／較新的在前
+      const ca = a.roster?.length ?? 0;
+      const cb = b.roster?.length ?? 0;
+      if (ca > 0 !== cb > 0) return cb > 0 ? 1 : -1;
+      return a.event_date > b.event_date ? -1 : a.event_date < b.event_date ? 1 : 0;
+    });
+
+  return { races: featured, summaryAvailable };
 }

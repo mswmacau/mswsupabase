@@ -23,13 +23,15 @@
  * 全程沒有 <table>，不會產生橫向滾動。
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Camera, Download, Loader2, Phone, X } from "lucide-react";
 import { useOverlay } from "../members/useOverlay";
 import { patchJson, requestJson } from "@/lib/fetch-json";
 import {
   RACE_STATUS_META,
+  buildRaceBreakdown,
   deadlineLabel,
+  extraDisplayName,
   raceDateRange,
   raceDayLabel,
   toRaceStatus,
@@ -50,6 +52,7 @@ interface RosterEntry {
 interface RosterRegistration {
   id: string;
   full_name: string;
+  display_name?: string | null;
   phone: string;
   gender: "male" | "female" | null;
   needs_bus: boolean;
@@ -134,6 +137,7 @@ function reviewedLabel(iso: string): string {
 
 export function RaceRoster({ race, onClose, onReviewed }: RaceRosterProps) {
   const [page, setPage] = useState(1);
+  const [photographerOnly, setPhotographerOnly] = useState(false);
   const [data, setData] = useState<RosterResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -144,6 +148,26 @@ export function RaceRoster({ race, onClose, onReviewed }: RaceRosterProps) {
   const [exportOpen, setExportOpen] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
 
+  const breakdown = useMemo(() => buildRaceBreakdown(race), [race]);
+  const participantsByCat = useMemo(() => {
+    const map = new Map<
+      string,
+      Array<{
+        entryId: string;
+        fullName: string;
+        displayName: string | null;
+        teammateNames: string | null;
+        needsPhotographer: boolean;
+      }>
+    >();
+    for (const d of breakdown.dayGroups) {
+      for (const c of d.categories) {
+        map.set(c.categoryId, c.participants);
+      }
+    }
+    return map;
+  }, [breakdown]);
+
   useOverlay(true, panelRef, () => {
     if (!reviewing) onClose();
   });
@@ -153,12 +177,17 @@ export function RaceRoster({ race, onClose, onReviewed }: RaceRosterProps) {
    * 不再 setState（requestJson 沒有 signal 參數，用旗標擋掉過期回應）。
    */
   const load = useCallback(
-    async (targetPage: number, isActive: () => boolean = () => true) => {
+    async (
+      targetPage: number,
+      filterPhoto: boolean,
+      isActive: () => boolean = () => true
+    ) => {
       setLoading(true);
       setLoadError(null);
       try {
+        const photoQuery = filterPhoto ? "&photographer=1" : "";
         const res = await requestJson<RosterResponse>(
-          `/api/admin/races/${race.id}/registrations?page=${targetPage}&size=${PAGE_SIZE}`,
+          `/api/admin/races/${race.id}/registrations?page=${targetPage}&size=${PAGE_SIZE}${photoQuery}`,
           { method: "GET" }
         );
         if (!isActive()) return;
@@ -179,12 +208,12 @@ export function RaceRoster({ race, onClose, onReviewed }: RaceRosterProps) {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      await load(page, () => !cancelled);
+      await load(page, photographerOnly, () => !cancelled);
     })();
     return () => {
       cancelled = true;
     };
-  }, [load, page]);
+  }, [load, page, photographerOnly]);
 
   /**
    * 審核一筆：PATCH /api/admin/races/registrations/[id]
@@ -216,7 +245,7 @@ export function RaceRoster({ race, onClose, onReviewed }: RaceRosterProps) {
       setMessage(text);
       onReviewed(text);
       // 重新抓這一頁：人數、狀態統計都會變
-      await load(page);
+      await load(page, photographerOnly);
     } catch (e) {
       setActionError(
         e instanceof Error ? e.message : "審核失敗，請稍後再試。"
@@ -257,7 +286,7 @@ export function RaceRoster({ race, onClose, onReviewed }: RaceRosterProps) {
 
       setMessage(text);
       onReviewed(text);
-      await load(page);
+      await load(page, photographerOnly);
       return true;
     } catch (e) {
       setActionError(
@@ -348,7 +377,7 @@ export function RaceRoster({ race, onClose, onReviewed }: RaceRosterProps) {
                 <span className="min-w-0 [overflow-wrap:anywhere]">{loadError}</span>
                 <button
                   type="button"
-                  onClick={() => void load(page)}
+                  onClick={() => void load(page, photographerOnly)}
                   className="inline-flex min-h-11 items-center rounded-lg border border-red-500/50 px-3 text-xs font-semibold text-red-200 transition hover:bg-red-500/10"
                 >
                   重試
@@ -356,53 +385,35 @@ export function RaceRoster({ race, onClose, onReviewed }: RaceRosterProps) {
               </div>
             ) : summary ? (
               <>
-                {/*
-                  §12.1.6：本期只統計兩項 ——「報名人數（去重）」＋「需要攝影收費服務」。
-                  其餘三格（總人次／巴士／住宿）用註解收起（唔刪代碼、唔改 API）；
-                  交通／住宿本期無處收集，數字永遠 0，掛出嚟只會誤導。
-                */}
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <SummaryCell
                     label="報名人數（去重）"
                     value={String(summary.registrations)}
                     unit="人"
                   />
                   <SummaryCell
-                    label="需要攝影收費服務"
+                    label="參賽總項次（含重疊）"
+                    value={String(summary.entries)}
+                    unit="項"
+                    hint="一人報多項分別累計"
+                  />
+                  <SummaryCell
+                    label="攝影收費服務（含重疊）"
                     value={
                       typeof summary.photographer_people === "number"
-                        ? String(summary.photographer_people)
+                        ? String(breakdown.photographerEntries)
                         : "—"
                     }
-                    unit={
-                      typeof summary.photographer_people === "number" ? "人" : ""
-                    }
-                  />
-                  {/*
-                  <SummaryCell
-                    label="總人次"
-                    value={String(summary.entries)}
-                    unit="人次"
-                  />
-                  <SummaryCell
-                    label="巴士"
-                    value={String(summary.bus_seats)}
-                    unit="座位"
+                    unit={typeof summary.photographer_people === "number" ? "項" : ""}
                     hint={
-                      race.summary
-                        ? `需搭車 ${race.summary.bus_people} 人`
+                      typeof summary.photographer_people === "number"
+                        ? `共 ${summary.photographer_people} 位參賽者`
                         : undefined
                     }
                   />
-                  <SummaryCell
-                    label="住宿"
-                    value={`${summary.lodging_people} 人 · ${summary.lodging_nights} 晚`}
-                    unit=""
-                  />
-                  */}
                 </div>
                 <p className="mt-2 text-[11px] leading-relaxed text-white/45">
-                  交通／住宿本期未向會員收集，數字已收起。
+                  交通／住宿本期未向會員收集，數字已收起；同一個人報多項賽事時，項次與攝影服務皆按項目累計。
                 </p>
               </>
             ) : null}
@@ -441,20 +452,48 @@ export function RaceRoster({ race, onClose, onReviewed }: RaceRosterProps) {
                         {group.rows.length} 組 · {group.entries} 人次
                       </span>
                     </div>
-                    <ul className="space-y-1">
-                      {group.rows.map((row) => (
-                        <li
-                          key={row.category_id}
-                          className="flex items-baseline justify-between gap-2 text-sm"
-                        >
-                          <span className="min-w-0 truncate text-white/85">
-                            {row.name}
-                          </span>
-                          <span className="shrink-0 text-xs text-white/55 tabular-nums">
-                            {row.registrations} 人 / {row.entries} 人次
-                          </span>
-                        </li>
-                      ))}
+                    <ul className="space-y-2">
+                      {group.rows.map((row) => {
+                        const people = participantsByCat.get(row.category_id) ?? [];
+                        return (
+                          <li key={row.category_id} className="space-y-1">
+                            <div className="flex items-baseline justify-between gap-2 text-sm">
+                              <span className="min-w-0 truncate text-white/85">
+                                {row.name}
+                              </span>
+                              <span className="shrink-0 text-xs text-white/55 tabular-nums">
+                                {row.registrations} 人 / {row.entries} 人次
+                              </span>
+                            </div>
+                            {people.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5 pl-1">
+                                {people.map((p) => {
+                                  const nick = extraDisplayName(p.fullName, p.displayName);
+                                  return (
+                                    <span
+                                      key={p.entryId}
+                                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs ${
+                                        p.needsPhotographer
+                                          ? "border-amber-400/40 bg-amber-500/10 text-amber-100"
+                                          : "border-white/10 bg-white/[0.03] text-white/75"
+                                      }`}
+                                    >
+                                      <span>
+                                        {p.fullName}
+                                        {nick ? `（${nick}）` : ""}
+                                        {p.teammateNames ? ` · 隊友：${p.teammateNames}` : ""}
+                                      </span>
+                                      {p.needsPhotographer && (
+                                        <Camera size={11} className="shrink-0 text-amber-300" aria-label="需要攝影服務" />
+                                      )}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </li>
+                        );
+                      })}
                     </ul>
                   </div>
                 ))}
@@ -472,6 +511,46 @@ export function RaceRoster({ race, onClose, onReviewed }: RaceRosterProps) {
                 報名名單
               </h4>
               <div className="flex flex-wrap items-center gap-2">
+                <div
+                  role="group"
+                  aria-label="名單篩選"
+                  className="inline-flex rounded-lg border border-white/15 bg-ink-soft p-0.5 text-xs"
+                >
+                  <button
+                    type="button"
+                    data-act="filter-all"
+                    onClick={() => {
+                      setPhotographerOnly(false);
+                      setPage(1);
+                    }}
+                    className={`min-h-9 rounded-md px-2.5 font-semibold transition ${
+                      !photographerOnly
+                        ? "bg-vital text-white"
+                        : "text-white/65 hover:text-white"
+                    }`}
+                  >
+                    全部報名
+                  </button>
+                  <button
+                    type="button"
+                    data-act="filter-photographer"
+                    onClick={() => {
+                      setPhotographerOnly(true);
+                      setPage(1);
+                    }}
+                    className={`inline-flex min-h-9 items-center gap-1 rounded-md px-2.5 font-semibold transition ${
+                      photographerOnly
+                        ? "bg-amber-500/25 text-amber-100"
+                        : "text-white/65 hover:text-white"
+                    }`}
+                  >
+                    <Camera size={12} aria-hidden />
+                    僅看攝影服務
+                    {typeof summary?.photographer_people === "number"
+                      ? `（${summary.photographer_people}）`
+                      : ""}
+                  </button>
+                </div>
                 <span className="text-xs text-white/45 tabular-nums">
                   共 {total} 筆 · 第 {page} / {totalPages} 頁
                 </span>
@@ -575,11 +654,14 @@ export function RaceRoster({ race, onClose, onReviewed }: RaceRosterProps) {
             ) : loadError ? null : data && data.registrations.length === 0 ? (
               <div className="rounded-xl border border-dashed border-white/15 px-4 py-8 text-center">
                 <p className="text-sm font-semibold text-white/80">
-                  目前還沒有人報名。
+                  {photographerOnly
+                    ? "目前沒有需要攝影收費服務的報名。"
+                    : "目前還沒有人報名。"}
                 </p>
                 <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-white/55">
-                  當賽事狀態是「報名中」且未過截止時間，前台賽事頁就會出現報名入口。
-                  有人報名後，這裡會列出姓名、電話、參賽組別、巴士座位、住宿與付款截圖。
+                  {photographerOnly
+                    ? "勾選攝影收費服務且未取消的參賽者會直接顯示在這裡；可切換回「全部報名」查看所有名單。"
+                    : "當賽事狀態是「報名中」且未過截止時間，前台賽事頁就會出現報名入口。有人報名後，這裡會列出姓名、電話、參賽組別、巴士座位、住宿與付款截圖。"}
                 </p>
               </div>
             ) : (
@@ -747,6 +829,11 @@ function RegistrationCard({
         <span className="min-w-0 break-words text-sm font-semibold text-white/90">
           {row.full_name}
         </span>
+        {extraDisplayName(row.full_name, row.display_name) && (
+          <span className="text-xs text-white/50">
+            （會員名：{extraDisplayName(row.full_name, row.display_name)}）
+          </span>
+        )}
         <span
           className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${statusMeta.cls}`}
         >

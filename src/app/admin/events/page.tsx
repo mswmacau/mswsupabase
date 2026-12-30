@@ -34,14 +34,14 @@ export const dynamic = "force-dynamic";
 export default async function AdminEventsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string }>;
+  searchParams: Promise<{ tab?: string; roster?: string }>;
 }) {
   const access = await getAdminAccess();
   if (!canView(access, "events")) {
     return <AdminDeniedCard moduleLabel={MODULE_LABELS.events} />;
   }
 
-  const { tab } = await searchParams;
+  const { tab, roster } = await searchParams;
   const active =
     tab === "hyrox" ? "hyrox" : tab === "races" ? "races" : "events";
 
@@ -51,7 +51,11 @@ export default async function AdminEventsPage({
     return (
       <div className="min-w-0 space-y-5">
         <SectionTabs active="races" />
-        <RacesAdmin races={races} summaryAvailable={summaryAvailable} />
+        <RacesAdmin
+          races={races}
+          summaryAvailable={summaryAvailable}
+          initialRosterId={roster ?? null}
+        />
       </div>
     );
   }

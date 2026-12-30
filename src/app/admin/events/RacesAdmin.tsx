@@ -28,7 +28,11 @@ import {
   AlertTriangle,
   Archive,
   ArrowRight,
+  Camera,
+  ChevronDown,
+  ChevronUp,
   Copy,
+  Flag,
   Loader2,
   Pencil,
   Plus,
@@ -39,8 +43,10 @@ import { patchJson, postJson } from "@/lib/fetch-json";
 import { publicAssetUrl } from "@/lib/assets";
 import { RaceForm } from "./RaceForm";
 import { RaceRoster } from "./RaceRoster";
+import { RaceStatsPanel } from "./RaceStatsPanel";
 import {
   RACE_STATUS_META,
+  buildRaceBreakdown,
   deadlineLabel,
   raceDatePassed,
   raceDateRange,
@@ -54,12 +60,20 @@ import {
 const ACT_CLS =
   "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-white/20 px-3 text-xs font-semibold text-white/80 transition hover:border-white/40 hover:bg-white/5 disabled:opacity-50";
 
-export function RacesAdmin({ races, summaryAvailable }: RacesAdminProps) {
+export function RacesAdmin({
+  races,
+  summaryAvailable,
+  initialRosterId = null,
+}: RacesAdminProps) {
   const router = useRouter();
 
   const [creating, setCreating] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [rosterId, setRosterId] = useState<string | null>(null);
+  const [rosterId, setRosterId] = useState<string | null>(() =>
+    initialRosterId && races.some((r) => r.id === initialRosterId)
+      ? initialRosterId
+      : null
+  );
   const [duplicating, setDuplicating] = useState<AdminRace | null>(null);
   /**
    * 已下架預設收起（與「一般活動」分頁的 EventManager:278-286 同一個約定）。
@@ -281,6 +295,13 @@ function RaceCard({
   const status = toRaceStatus(race.status);
   const badge = RACE_STATUS_META[status];
   const isArchived = status === "archived";
+  const breakdown = buildRaceBreakdown(race);
+  /** 進行中（報名中）或已截止且有報名的賽事預設直接展開詳細統計，進頁即可看名單與攝影服務 */
+  const [detailsOpen, setDetailsOpen] = useState(
+    () =>
+      status === "open" ||
+      ((status === "closed" || status === "photos") && breakdown.uniquePeople > 0)
+  );
   /**
    * 草稿與已下架 → 「上架」（變成 open，前台開始收報名）；
    * 報名中／已截止／相片模式 → 「下架」（archived，前台看不到、資料保留）。
@@ -327,8 +348,9 @@ function RaceCard({
       data-race-card
       data-race-id={race.id}
       data-race-status={status}
-      className="card-dark flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:gap-5"
+      className="card-dark space-y-4 p-4"
     >
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:gap-5">
       {coverUrl && (
         <div className="hidden h-16 w-28 flex-none overflow-hidden border border-white/10 sm:block">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -370,12 +392,32 @@ function RaceCard({
           {race.fee_cents ? ` · ${raceFeeLabel(race.fee_cents)}` : ""}
         </div>
 
-        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white/55">
-          <span className="inline-flex items-center gap-1">
-            <Users size={12} aria-hidden className="shrink-0" />
-            {showCount ? `已報 ${race.summary?.registrations ?? 0} 人` : "已報 —"}
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white/65">
+          <span className="inline-flex items-center gap-1 tabular-nums">
+            <Users size={12} aria-hidden className="shrink-0 text-blue-300" />
+            {showCount
+              ? `已報 ${race.summary?.registrations ?? breakdown.uniquePeople} 人`
+              : `已報 ${breakdown.uniquePeople} 人`}
           </span>
-          <span>截止：{deadlineLabel(race.registration_deadline)}</span>
+          <span className="inline-flex items-center gap-1 tabular-nums">
+            <Flag size={12} aria-hidden className="shrink-0 text-emerald-300" />
+            {`共 ${breakdown.totalEntries} 項次（含重疊）`}
+          </span>
+          <span
+            className={`inline-flex items-center gap-1 tabular-nums ${
+              breakdown.photographerSupported && breakdown.photographerEntries > 0
+                ? "font-semibold text-amber-200"
+                : "text-white/55"
+            }`}
+          >
+            <Camera size={12} aria-hidden className="shrink-0 text-amber-300" />
+            {breakdown.photographerSupported
+              ? `攝影服務 ${breakdown.photographerEntries} 項（${breakdown.photographerPeople} 人）`
+              : "攝影服務 —"}
+          </span>
+          <span className="text-white/50">
+            截止：{deadlineLabel(race.registration_deadline)}
+          </span>
         </div>
 
         {/* 官方來源細字（§4.E：有 source_url 才出「來源：來源名稱」） */}
@@ -403,11 +445,28 @@ function RaceCard({
       <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto lg:shrink-0">
         <button
           type="button"
+          data-act="toggle-details"
+          aria-expanded={detailsOpen}
+          onClick={() => setDetailsOpen((v) => !v)}
+          className={`${ACT_CLS} border-amber-500/40 bg-amber-500/10 text-amber-100 hover:bg-amber-500/20`}
+        >
+          {detailsOpen ? (
+            <>
+              <ChevronUp size={14} aria-hidden /> 收合統計明細
+            </>
+          ) : (
+            <>
+              <ChevronDown size={14} aria-hidden /> 展開統計明細
+            </>
+          )}
+        </button>
+        <button
+          type="button"
           data-act="roster"
           onClick={onRoster}
           className={`${ACT_CLS} border-cobalt/40 bg-cobalt/10 text-blue-200 hover:bg-cobalt/20`}
         >
-          <Users size={14} aria-hidden /> 看名單
+          <Users size={14} aria-hidden /> 完整名單／審核
         </button>
         <button type="button" data-act="edit" onClick={onEdit} className={ACT_CLS}>
           <Pencil size={14} aria-hidden /> 編輯
@@ -441,6 +500,13 @@ function RaceCard({
           {willPublish ? "上架" : "下架"}
         </button>
       </div>
+      </div>
+
+      {detailsOpen && (
+        <div className="border-t border-ink-line pt-4">
+          <RaceStatsPanel race={race} compact />
+        </div>
+      )}
     </article>
   );
 }

@@ -22,6 +22,8 @@ import {
   getRecentAuditLog,
 } from "@/lib/queries";
 import { getAdminAccess } from "@/app/admin/_components/adminAccess";
+import { AdminHomeRacesSection } from "@/app/admin/_components/AdminHomeRacesSection";
+import { getAdminHomeRaceOverview } from "@/app/admin/events/race-admin-data";
 import { canView } from "@/components/adminModules";
 import {
   currentMonth,
@@ -101,14 +103,17 @@ export default async function AdminHome() {
     getAdminAccess(),
   ]);
   const showAudit = canView(access, "audit");
+  const showEvents = canView(access, "events");
 
-  const [todos, upcoming, decisions, audit, quickStats] = await Promise.all([
-    getAdminTodoCounts(),
-    getAdminUpcomingSessions(3),
-    getAdminDecisions(progress),
-    showAudit ? getRecentAuditLog(5) : Promise.resolve(null),
-    getAdminQuickStats(),
-  ]);
+  const [todos, upcoming, decisions, audit, quickStats, raceOverview] =
+    await Promise.all([
+      getAdminTodoCounts(),
+      getAdminUpcomingSessions(3),
+      getAdminDecisions(progress),
+      showAudit ? getRecentAuditLog(5) : Promise.resolve(null),
+      getAdminQuickStats(),
+      showEvents ? getAdminHomeRaceOverview() : Promise.resolve(null),
+    ]);
 
   const todoCards = [
     {
@@ -230,6 +235,11 @@ export default async function AdminHome() {
           ))}
         </div>
       </section>
+
+      {/* ===== 1.5 賽事報名與攝影服務統計（一進後台即可看詳細名單，免匯出 CSV） ===== */}
+      {showEvents && raceOverview && (
+        <AdminHomeRacesSection races={raceOverview.races} />
+      )}
 
       {/* ===== 2. 今日與未來 3 天場次 ===== */}
       <section aria-labelledby="upcoming-heading">

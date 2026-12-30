@@ -186,6 +186,17 @@ export async function GET(request: Request, ctx: Ctx) {
       return jsonValidation({ status: `狀態只接受 ${REG_STATUSES.join("／")}。` });
     }
 
+    const photographerParam = (params.get("photographer") ?? "").trim().toLowerCase();
+    const photographerOnly = photographerParam === "1" || photographerParam === "true";
+    if (
+      photographerParam !== "" &&
+      photographerParam !== "0" &&
+      photographerParam !== "false" &&
+      !photographerOnly
+    ) {
+      return jsonValidation({ photographer: "攝影服務篩選只接受 1／0 或 true／false。" });
+    }
+
     /* ── IDOR 守門：必須是賽事 ───────────────────────────────── */
     const { row: event, error: guardErr } = await loadRace(supabase, eventId);
     if (guardErr) return dbFail("GET /api/admin/races/[id]/registrations guard", guardErr);
@@ -195,23 +206,29 @@ export async function GET(request: Request, ctx: Ctx) {
     const from = (page - 1) * size;
     const to = from + size - 1;
 
-    const runListQuery = (cols: string) => {
+    const runListQuery = (cols: string, filterPhoto: boolean) => {
       let q = supabase
         .from("race_registrations")
         .select(cols, { count: "exact" as const })
         .eq("event_id", eventId);
       if (statusFilter !== "") q = q.eq("status", statusFilter);
+      if (filterPhoto) q = q.eq("needs_photographer", true).neq("status", "cancelled");
       return q.order("created_at", { ascending: true }).range(from, to);
     };
 
-    let listRes = await runListQuery(REGISTRATION_COLUMNS);
+    let listRes = await runListQuery(REGISTRATION_COLUMNS, photographerOnly);
     if (listRes.error && isMissingColumn(listRes.error)) {
+      if (photographerOnly) {
+        return jsonValidation({
+          photographer: "攝影收費服務篩選尚未啟用（請先執行 migration-20261221a）。",
+        });
+      }
       // a 檔未貼（needs_photographer）→ 剝走該欄、保留 20261219 兩欄
-      listRes = await runListQuery(REGISTRATION_COLUMNS_NO_PHOTOGRAPHER);
+      listRes = await runListQuery(REGISTRATION_COLUMNS_NO_PHOTOGRAPHER, false);
     }
     if (listRes.error && isMissingColumn(listRes.error)) {
       // 20261219 未跑 → 退回最舊欄位清單（proof_purged_at／payment_reviewed_at 回 null）
-      listRes = await runListQuery(REGISTRATION_COLUMNS_LEGACY);
+      listRes = await runListQuery(REGISTRATION_COLUMNS_LEGACY, false);
     }
     const { data: listData, error: listErr, count } = listRes;
 
@@ -247,6 +264,22 @@ export async function GET(request: Request, ctx: Ctx) {
 
       if (catErr) return dbFail("GET /api/admin/races/[id]/registrations categories", catErr);
       for (const c of (catData as unknown as RawCategory[]) ?? []) categoryMap.set(c.id, c);
+    }
+
+    /* ── 會員顯示名稱（最佳努力，失敗只降級成 null，方便後台核對詳細名字）─ */
+    const userIds = Array.from(new Set(rows.map((r) => r.user_id).filter(Boolean)));
+    const displayNameMap = new Map<string, string | null>();
+    if (userIds.length > 0) {
+      const { data: profileData, error: profileErr } = await supabase
+        .from("profiles")
+        .select("id,display_name")
+        .in("id", userIds)
+        .limit(SIZE_MAX);
+      if (!profileErr) {
+        for (const p of (profileData as unknown as Array<{ id: string; display_name: string | null }>) ?? []) {
+          displayNameMap.set(p.id, p.display_name ?? null);
+        }
+      }
     }
 
     /* ── 付款截圖 signed URL（1 小時；失敗只降級成 null）───────── */
@@ -299,6 +332,7 @@ export async function GET(request: Request, ctx: Ctx) {
       registrations: rows.map((r) => ({
         id: r.id,
         full_name: r.full_name,
+        display_name: displayNameMap.get(r.user_id) ?? null,
         phone: r.phone,
         gender: r.gender ?? null,
         needs_bus: Boolean(r.needs_bus),

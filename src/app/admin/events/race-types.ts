@@ -127,6 +127,32 @@ export interface RaceCategoryCount {
   entries: number;
 }
 
+/** 單一參賽項目（同一人報多項會有多筆） */
+export interface RaceRosterEntry {
+  id: string;
+  category_id: string;
+  day: string | null;
+  category_name: string | null;
+  teammate_names: string | null;
+}
+
+/** 後台總覽與詳細統計用的單筆有效報名（不含已取消 cancelled） */
+export interface RaceRosterPerson {
+  id: string;
+  full_name: string;
+  /** profiles.display_name（若與 full_name 不同時可一併顯示，方便辨認會員） */
+  display_name: string | null;
+  phone: string;
+  gender: "male" | "female" | null;
+  /** migration-20261221a 未貼時為 null */
+  needs_photographer: boolean | null;
+  status: string;
+  payment_status: string;
+  member_note: string | null;
+  created_at: string;
+  entries: RaceRosterEntry[];
+}
+
 export interface AdminRace {
   id: string;
   title: string;
@@ -165,6 +191,10 @@ export interface AdminRace {
   summary: RaceSummaryNumbers | null;
   /** 日期 × 組別明細；檢視讀不到時為空陣列 */
   categoryCounts: RaceCategoryCount[];
+  /** 有效報名名單明細（不含 cancelled），供後台首頁與賽事頁直接顯示詳細名單與攝影服務統計 */
+  roster?: RaceRosterPerson[];
+  /** 是否能讀取 needs_photographer 欄位（false = 尚未執行 migration-20261221a） */
+  photographerFieldAvailable?: boolean;
 }
 
 /* =============================================================
@@ -180,6 +210,8 @@ export interface RacesAdminProps {
    * 不要顯示 0——0 會被誤讀成「真的沒有人報名」。
    */
   summaryAvailable: boolean;
+  /** 由 ?roster=<raceId> 帶入：開啟頁面時直接展開指定賽事的完整審核名單彈窗 */
+  initialRosterId?: string | null;
 }
 
 /** 三段式賽事表單 */
@@ -325,4 +357,301 @@ export function deadlineApiToInput(value: string | null): string {
 /** 相簿網址驗證（前端先擋一次，伺服器端 _shared.takeText 也會再擋） */
 export function isHttpUrl(value: string): boolean {
   return /^https?:\/\/\S+$/i.test(value.trim());
+}
+
+/* =============================================================
+ * 報名名單與攝影服務統計彙整（允許同人多項賽事重疊列出）
+ * ============================================================= */
+
+export const RACE_REG_STATUS_META: Record<string, { label: string; cls: string }> = {
+  submitted: { label: "待確認", cls: "border-amber-500/40 bg-amber-500/10 text-amber-200" },
+  confirmed: { label: "已確認", cls: "border-emerald-500/40 bg-emerald-500/10 text-emerald-300" },
+  needs_info: { label: "需補資料", cls: "border-cobalt/40 bg-cobalt/10 text-blue-200" },
+  cancelled: { label: "已拒絕／取消", cls: "border-red-500/40 bg-red-500/10 text-red-300" },
+};
+
+export const RACE_PAYMENT_STATUS_LABEL: Record<string, string> = {
+  not_required: "免付款",
+  pending: "待付款",
+  approved: "已付款",
+  rejected: "付款有問題",
+};
+
+export const RACE_GENDER_LABEL: Record<string, string> = {
+  male: "男",
+  female: "女",
+};
+
+export interface PhotographerEntryRow {
+  key: string;
+  regId: string;
+  fullName: string;
+  displayName: string | null;
+  gender: "male" | "female" | null;
+  phone: string;
+  status: string;
+  paymentStatus: string;
+  memberNote: string | null;
+  day: string | null;
+  categoryId: string | null;
+  categoryName: string;
+  teammateNames: string | null;
+  /** 此人總共報名了幾個參賽項目（>1 代表同人多項重疊） */
+  personEntryCount: number;
+  /** 此筆屬於此人的第幾項（1-based） */
+  personEntryIndex: number;
+}
+
+export interface CategoryParticipantRow {
+  entryId: string;
+  regId: string;
+  fullName: string;
+  displayName: string | null;
+  gender: "male" | "female" | null;
+  phone: string;
+  teammateNames: string | null;
+  needsPhotographer: boolean;
+  status: string;
+  paymentStatus: string;
+  memberNote: string | null;
+  /** 此人總共報名的項目數（>1 代表同人跨多組重疊） */
+  personEntryCount: number;
+}
+
+export interface RaceCategoryGroup {
+  categoryId: string;
+  day: string;
+  name: string;
+  teamSize: number | null;
+  participants: CategoryParticipantRow[];
+  photographerCount: number;
+}
+
+export interface RaceDayGroup {
+  day: string;
+  categories: RaceCategoryGroup[];
+  totalEntries: number;
+  photographerEntries: number;
+}
+
+export interface RaceDetailedBreakdown {
+  /** 去重報名人數（不含 cancelled） */
+  uniquePeople: number;
+  /** 參賽總項次（允許一人多項重疊） */
+  totalEntries: number;
+  /** 是否支援攝影服務統計（false = migration-20261221a 未套用） */
+  photographerSupported: boolean;
+  /** 需要攝影收費服務人數（去重） */
+  photographerPeople: number;
+  /** 需要攝影收費服務總項次（按參賽項目計算，同人報多項會重複累計） */
+  photographerEntries: number;
+  /** 攝影服務逐項明細（同人報多項會出現多列） */
+  photographerItems: PhotographerEntryRow[];
+  /** 攝影服務按人彙整（去重） */
+  photographerPeopleList: RaceRosterPerson[];
+  /** 按日期 → 組別分組的詳細名單（同人報多組會分別出現在各組中） */
+  dayGroups: RaceDayGroup[];
+}
+
+/**
+ * 格式化詳細顯示名稱：主名稱用報名填寫的 full_name；
+ * 若會員帳號的 display_name 存在且與 full_name 不同，回傳副名稱方便後台辨認。
+ */
+export function extraDisplayName(
+  fullName: string,
+  displayName: string | null | undefined
+): string | null {
+  const dn = (displayName ?? "").trim();
+  if (!dn) return null;
+  if (dn.toLowerCase() === fullName.trim().toLowerCase()) return null;
+  return dn;
+}
+
+/**
+ * 將賽事的組別設定與有效報名名單組裝為「按組別明細 + 攝影服務逐項明細（允許重疊）」。
+ * 純函式，server / client 皆可用。
+ */
+export function buildRaceBreakdown(race: AdminRace): RaceDetailedBreakdown {
+  const roster = (race.roster ?? []).filter((r) => r.status !== "cancelled");
+  const photographerSupported =
+    race.photographerFieldAvailable ??
+    (typeof race.summary?.photographer_people === "number" ||
+      roster.some((r) => typeof r.needs_photographer === "boolean"));
+
+  const catMetaMap = new Map<
+    string,
+    { id: string; day: string; name: string; team_size: number | null; sort_order: number }
+  >();
+  for (const c of race.categories) {
+    catMetaMap.set(c.id, {
+      id: c.id,
+      day: c.day,
+      name: c.name,
+      team_size: c.team_size,
+      sort_order: c.sort_order,
+    });
+  }
+  for (const c of race.categoryCounts) {
+    if (!catMetaMap.has(c.category_id)) {
+      catMetaMap.set(c.category_id, {
+        id: c.category_id,
+        day: c.day,
+        name: c.name,
+        team_size: null,
+        sort_order: 9999,
+      });
+    }
+  }
+
+  // 先建立所有已知組別桶（確保 0 人組別也在結構中，UI 可選擇展開）
+  const catBuckets = new Map<string, RaceCategoryGroup>();
+  for (const meta of catMetaMap.values()) {
+    catBuckets.set(meta.id, {
+      categoryId: meta.id,
+      day: meta.day,
+      name: meta.name,
+      teamSize: meta.team_size,
+      participants: [],
+      photographerCount: 0,
+    });
+  }
+
+  let totalEntries = 0;
+  const photographerPeopleList: RaceRosterPerson[] = [];
+  const photographerItems: PhotographerEntryRow[] = [];
+
+  for (const person of roster) {
+    const sortedEntries = [...person.entries].sort((a, b) => {
+      const da = a.day ?? "9999-99-99";
+      const db = b.day ?? "9999-99-99";
+      if (da !== db) return da < db ? -1 : 1;
+      return (a.category_name ?? "").localeCompare(b.category_name ?? "", "zh-Hant");
+    });
+
+    const entryCount = sortedEntries.length;
+    totalEntries += entryCount;
+    const wantsPhoto = person.needs_photographer === true;
+
+    if (wantsPhoto) {
+      photographerPeopleList.push({ ...person, entries: sortedEntries });
+      if (entryCount === 0) {
+        photographerItems.push({
+          key: `${person.id}:no-entry`,
+          regId: person.id,
+          fullName: person.full_name,
+          displayName: person.display_name,
+          gender: person.gender,
+          phone: person.phone,
+          status: person.status,
+          paymentStatus: person.payment_status,
+          memberNote: person.member_note,
+          day: null,
+          categoryId: null,
+          categoryName: "（未選擇組別）",
+          teammateNames: null,
+          personEntryCount: 0,
+          personEntryIndex: 1,
+        });
+      } else {
+        sortedEntries.forEach((entry, idx) => {
+          const meta = catMetaMap.get(entry.category_id);
+          photographerItems.push({
+            key: `${person.id}:${entry.id}`,
+            regId: person.id,
+            fullName: person.full_name,
+            displayName: person.display_name,
+            gender: person.gender,
+            phone: person.phone,
+            status: person.status,
+            paymentStatus: person.payment_status,
+            memberNote: person.member_note,
+            day: entry.day ?? meta?.day ?? null,
+            categoryId: entry.category_id,
+            categoryName: entry.category_name ?? meta?.name ?? "（組別已刪除）",
+            teammateNames: entry.teammate_names,
+            personEntryCount: entryCount,
+            personEntryIndex: idx + 1,
+          });
+        });
+      }
+    }
+
+    for (const entry of sortedEntries) {
+      const meta = catMetaMap.get(entry.category_id);
+      const bucketKey = entry.category_id;
+      let bucket = catBuckets.get(bucketKey);
+      if (!bucket) {
+        bucket = {
+          categoryId: bucketKey,
+          day: entry.day ?? "未定日期",
+          name: entry.category_name ?? "（組別已刪除）",
+          teamSize: meta?.team_size ?? null,
+          participants: [],
+          photographerCount: 0,
+        };
+        catBuckets.set(bucketKey, bucket);
+      }
+      bucket.participants.push({
+        entryId: entry.id,
+        regId: person.id,
+        fullName: person.full_name,
+        displayName: person.display_name,
+        gender: person.gender,
+        phone: person.phone,
+        teammateNames: entry.teammate_names,
+        needsPhotographer: wantsPhoto,
+        status: person.status,
+        paymentStatus: person.payment_status,
+        memberNote: person.member_note,
+        personEntryCount: entryCount,
+      });
+      if (wantsPhoto) bucket.photographerCount += 1;
+    }
+  }
+
+  // 攝影逐項名單排序：日期 → 組別名稱 → 姓名（方便對照比賽當日排班）
+  photographerItems.sort((a, b) => {
+    const da = a.day ?? "9999-99-99";
+    const db = b.day ?? "9999-99-99";
+    if (da !== db) return da < db ? -1 : 1;
+    const catCmp = a.categoryName.localeCompare(b.categoryName, "zh-Hant");
+    if (catCmp !== 0) return catCmp;
+    return a.fullName.localeCompare(b.fullName, "zh-Hant");
+  });
+
+  // 按日期彙整組別
+  const dayMap = new Map<string, RaceCategoryGroup[]>();
+  for (const bucket of catBuckets.values()) {
+    const list = dayMap.get(bucket.day) ?? [];
+    list.push(bucket);
+    dayMap.set(bucket.day, list);
+  }
+
+  const dayGroups: RaceDayGroup[] = Array.from(dayMap.entries())
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    .map(([day, cats]) => {
+      cats.sort((a, b) => {
+        const sa = catMetaMap.get(a.categoryId)?.sort_order ?? 9999;
+        const sb = catMetaMap.get(b.categoryId)?.sort_order ?? 9999;
+        if (sa !== sb) return sa - sb;
+        return a.name.localeCompare(b.name, "zh-Hant");
+      });
+      return {
+        day,
+        categories: cats,
+        totalEntries: cats.reduce((sum, c) => sum + c.participants.length, 0),
+        photographerEntries: cats.reduce((sum, c) => sum + c.photographerCount, 0),
+      };
+    });
+
+  return {
+    uniquePeople: roster.length,
+    totalEntries,
+    photographerSupported,
+    photographerPeople: photographerPeopleList.length,
+    photographerEntries: photographerItems.length,
+    photographerItems,
+    photographerPeopleList,
+    dayGroups,
+  };
 }

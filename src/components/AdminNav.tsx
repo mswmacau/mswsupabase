@@ -1,9 +1,9 @@
 "use client";
 
-import { useRef, useState, useSyncExternalStore } from "react";
+import { Suspense, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import {
   BarChart3,
   Bug,
@@ -12,6 +12,7 @@ import {
   ClipboardCheck,
   Dumbbell,
   FileText,
+  Flag,
   Gift,
   Images,
   LayoutDashboard,
@@ -116,9 +117,11 @@ const GROUPS: NavGroup[] = [
     items: [
       // 班表是排課唯一入口（吸收訓練場次：按月檢視、逐場編輯、複製上月、一次發布）
       { href: "/admin/schedule", label: "班表", icon: CalendarRange },
-      // 活動分兩個分頁（一般活動 / HYROX），吸收 HYROX 場次
+      // 活動分三個分頁（一般活動 / HYROX / 賽事）
       { href: "/admin/events", label: "活動", icon: CalendarDays },
-      { href: "/admin/races", label: "賽事名單", icon: Trophy },
+      // 直達賽事報名與攝影服務統計（免再由活動頁點進賽事分頁）
+      { href: "/admin/events?tab=races", label: "賽事報名統計", icon: Flag },
+      { href: "/admin/races", label: "完賽榜賽事名", icon: Trophy },
       // 活動名單：活動報名與班表報名合併成同一份（2026-12-02）
       { href: "/admin/event-roster", label: "活動名單", icon: Users },
     ],
@@ -229,7 +232,22 @@ function ReadOnlyChip() {
   );
 }
 
-function isActive(item: NavItem, pathname: string): boolean {
+function modulePathOf(href: string): string {
+  const idx = href.indexOf("?");
+  return idx === -1 ? href : href.slice(0, idx);
+}
+
+function isActive(
+  item: NavItem,
+  pathname: string,
+  currentTab: string | null
+): boolean {
+  if (item.href === "/admin/events?tab=races") {
+    return pathname === "/admin/events" && currentTab === "races";
+  }
+  if (item.href === "/admin/events") {
+    return pathname === "/admin/events" && currentTab !== "races";
+  }
   return item.exact
     ? pathname === item.href
     : pathname === item.href || pathname.startsWith(item.href + "/");
@@ -237,25 +255,19 @@ function isActive(item: NavItem, pathname: string): boolean {
 
 const subscribeNoop = () => () => {};
 
-export function AdminNav({
+function AdminNavInner({
   pendingTotal = null,
   access = FULL_ACCESS,
+  currentTab = null,
 }: {
-  /**
-   * 「待審核」的總待處理數（五類相加：跑步／簽到／兌換／賽事付款／HYROX 成績）。
-   * null = 任一分項查詢失敗或未連接 DB → 顯示「—」。
-   */
   pendingTotal?: number | null;
-  /**
-   * 兩級管理員的模組權限（getAdminAccess）。預設全 full：
-   * 既有呼叫端（含故事書／測試）不傳也不會壞。
-   * none → 該項目整個不渲染；read → 保留但加「唯讀」小標。
-   */
   access?: AdminAccess;
+  currentTab?: string | null;
 }) {
   const pathname = usePathname();
+  const navKey = `${pathname}?${currentTab ?? ""}`;
   const [openPath, setOpenPath] = useState<string | null>(null);
-  const open = openPath !== null && openPath === pathname;
+  const open = openPath !== null && openPath === navKey;
 
   const drawerRef = useRef<HTMLDivElement>(null);
   const drawerId = "admin-nav-drawer";
@@ -280,7 +292,7 @@ export function AdminNav({
   const groups = GROUPS.map((group) => ({
     ...group,
     items: group.items.filter((item) => {
-      const mod = PATH_MODULE[item.href];
+      const mod = PATH_MODULE[modulePathOf(item.href)];
       // 不屬任何模組的項目（今日工作台）一律保留；其餘走同一個 fail-closed 判斷
       return !mod || canView(access, mod);
     }),
@@ -288,7 +300,7 @@ export function AdminNav({
 
   /** 唯讀模組的項目要加小標 */
   const readOnlyFor = (item: NavItem): boolean => {
-    const mod = PATH_MODULE[item.href];
+    const mod = PATH_MODULE[modulePathOf(item.href)];
     return Boolean(mod) && isReadOnly(access, mod!);
   };
 
@@ -308,7 +320,7 @@ export function AdminNav({
           aria-label="開啟後台選單"
           aria-expanded={open}
           aria-controls={drawerId}
-          onClick={() => setOpenPath(pathname)}
+          onClick={() => setOpenPath(navKey)}
           className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 text-sm font-semibold text-white/85 transition hover:bg-white/10"
         >
           {/* 站點導覽列上方也有一顆漢堡；這裡帶「選單」二字與它區分，避免誤點 */}
@@ -354,7 +366,7 @@ export function AdminNav({
                     </p>
                     <ul>
                       {group.items.map((item) => {
-                        const active = isActive(item, pathname);
+                        const active = isActive(item, pathname, currentTab);
                         const Icon = item.icon;
                         const badge = pendingFor(item);
                         return (
@@ -403,7 +415,7 @@ export function AdminNav({
             </p>
             <ul>
               {group.items.map((item) => {
-                const active = isActive(item, pathname);
+                const active = isActive(item, pathname, currentTab);
                 const Icon = item.icon;
                 const badge = pendingFor(item);
                 return (
@@ -436,5 +448,53 @@ export function AdminNav({
         ))}
       </nav>
     </>
+  );
+}
+
+function AdminNavWithParams({
+  pendingTotal,
+  access,
+}: {
+  pendingTotal?: number | null;
+  access?: AdminAccess;
+}) {
+  const searchParams = useSearchParams();
+  return (
+    <AdminNavInner
+      pendingTotal={pendingTotal}
+      access={access}
+      currentTab={searchParams.get("tab")}
+    />
+  );
+}
+
+export function AdminNav({
+  pendingTotal = null,
+  access = FULL_ACCESS,
+}: {
+  /**
+   * 「待審核」的總待處理數（五類相加：跑步／簽到／兌換／賽事付款／HYROX 成績）。
+   * null = 任一分項查詢失敗或未連接 DB → 顯示「—」。
+   */
+  pendingTotal?: number | null;
+  /**
+   * 兩級管理員的模組權限（getAdminAccess）。預設全 full：
+   * 既有呼叫端（含故事書／測試）不傳也不會壞。
+   * none → 該項目整個不渲染；read → 保留但加「唯讀」小標。
+   */
+  access?: AdminAccess;
+}) {
+  return (
+    <Suspense
+      fallback={
+        <AdminNavInner
+          pendingTotal={pendingTotal}
+          access={access}
+          currentTab={null}
+        />
+      }
+    >
+      <AdminNavWithParams pendingTotal={pendingTotal} access={access} />
+    </Suspense>
   );
 }
