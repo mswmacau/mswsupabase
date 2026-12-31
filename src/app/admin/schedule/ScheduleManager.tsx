@@ -53,6 +53,7 @@ import {
 } from "./api";
 import { dateGroupLabel, macauMonthDay, pad2, shiftMonth, timeRange } from "./format";
 import { BatchGenerateDialog } from "./BatchGenerateDialog";
+import { ClassManager } from "./ClassManager";
 import { LegendEditor } from "./LegendEditor";
 import { MonthBar } from "./MonthBar";
 import { SessionFormDialog } from "./SessionFormDialog";
@@ -84,6 +85,7 @@ export function ScheduleManager({
   const [slowKey, setSlowKey] = useState<string | null>(null);
 
   const [classes, setClasses] = useState<TrainingClass[]>([]);
+  const [classesToken, setClassesToken] = useState(0);
   /*
    * ISSUE-10：原本 classes 初始是空陣列，取數完成前就被當成「課程主檔是空的」，
    * 於是載入中會閃出「課程主檔還是空的，暫時排不了班」與被禁用的按鈕。
@@ -120,7 +122,7 @@ export function ScheduleManager({
   const sessionsLoading = sessions === null && sessionsError === null;
   const slowLoading = sessionsLoading && slowKey === monthKey;
 
-  /* ---------- 課程清單（只抓一次，供表單使用） ---------- */
+  /* ---------- 課程清單（含新增／編輯／刪除後重抓） ---------- */
   useEffect(() => {
     const controller = new AbortController();
     let alive = true;
@@ -142,7 +144,7 @@ export function ScheduleManager({
       alive = false;
       controller.abort();
     };
-  }, []);
+  }, [classesToken]);
 
   /* ---------- 月份清單（發布狀態來源） ---------- */
   useEffect(() => {
@@ -431,6 +433,16 @@ export function ScheduleManager({
 
       {/* 顏色圖例：前台手機月曆靠它解釋顏色，標籤在這裡改 */}
       <LegendEditor />
+
+      {/* 課程項目管理：新增／編輯／刪除月班表課程種類 */}
+      <ClassManager
+        classes={classes}
+        loading={classesLoading}
+        onChanged={() => {
+          setClassesToken((n) => n + 1);
+          refreshAll();
+        }}
+      />
 
       {!canPrev || !canNext ? (
         <p className="text-xs text-white/45">

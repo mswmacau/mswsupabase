@@ -37,9 +37,11 @@ import {
   Pencil,
   Plus,
   Rocket,
+  Trash2,
   Users,
 } from "lucide-react";
-import { patchJson, postJson } from "@/lib/fetch-json";
+import { deleteJson, patchJson, postJson } from "@/lib/fetch-json";
+import { ConfirmDialog } from "@/components/admin/ui";
 import { publicAssetUrl } from "@/lib/assets";
 import { RaceForm } from "./RaceForm";
 import { RaceRoster } from "./RaceRoster";
@@ -75,6 +77,9 @@ export function RacesAdmin({
       : null
   );
   const [duplicating, setDuplicating] = useState<AdminRace | null>(null);
+  const [deletingRace, setDeletingRace] = useState<AdminRace | null>(null);
+  const [deletePending, setDeletePending] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   /**
    * 已下架預設收起（與「一般活動」分頁的 EventManager:278-286 同一個約定）。
    * 賽事不能硬刪除（報名與付款紀錄要留），測試賽事下架後會一直留在資料裡，
@@ -209,6 +214,10 @@ export function RacesAdmin({
                 setSuccess(null);
                 setError(null);
               }}
+              onDelete={() => {
+                setDeleteError(null);
+                setDeletingRace(race);
+              }}
               onChanged={done}
               onError={(message) => {
                 setError(message);
@@ -266,6 +275,42 @@ export function RacesAdmin({
           }}
         />
       )}
+
+      {deletingRace && (
+        <ConfirmDialog
+          title={`永久刪除賽事「${deletingRace.title}」？`}
+          description={
+            <p className="text-white/75">
+              刪除後無法復原，連同此賽事底下的組別設定會一併移除。僅限 0 人報名的賽事可刪除；已有報名的賽事會由系統保護並擋下，請改用「下架」。
+            </p>
+          }
+          confirmLabel="確定刪除"
+          pending={deletePending}
+          error={deleteError}
+          onCancel={() => {
+            if (deletePending) return;
+            setDeletingRace(null);
+            setDeleteError(null);
+          }}
+          onConfirm={async () => {
+            if (deletePending) return;
+            setDeletePending(true);
+            setDeleteError(null);
+            try {
+              const res = await deleteJson<{ ok: true; message?: string }>(
+                `/api/admin/races/${deletingRace.id}`
+              );
+              const msg = res.message ?? `已刪除賽事「${deletingRace.title}」。`;
+              setDeletingRace(null);
+              done(msg);
+            } catch (e) {
+              setDeleteError(e instanceof Error ? e.message : "刪除失敗，請稍後再試。");
+            } finally {
+              setDeletePending(false);
+            }
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -280,6 +325,7 @@ function RaceCard({
   onEdit,
   onRoster,
   onDuplicate,
+  onDelete,
   onChanged,
   onError,
 }: {
@@ -288,6 +334,7 @@ function RaceCard({
   onEdit: () => void;
   onRoster: () => void;
   onDuplicate: () => void;
+  onDelete: () => void;
   onChanged: (message: string) => void;
   onError: (message: string) => void;
 }) {
@@ -499,6 +546,17 @@ function RaceCard({
           )}
           {willPublish ? "上架" : "下架"}
         </button>
+        {breakdown.uniquePeople === 0 && (race.summary?.registrations ?? 0) === 0 && (
+          <button
+            type="button"
+            data-act="delete"
+            onClick={onDelete}
+            disabled={pending}
+            className={`${ACT_CLS} border-red-500/40 bg-red-500/10 text-red-200 hover:bg-red-500/20`}
+          >
+            <Trash2 size={14} aria-hidden /> 刪除
+          </button>
+        )}
       </div>
       </div>
 

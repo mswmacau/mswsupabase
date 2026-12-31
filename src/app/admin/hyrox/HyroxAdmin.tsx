@@ -34,9 +34,11 @@ import {
   Plus,
   RefreshCw,
   Settings2,
+  Trash2,
   Users,
 } from "lucide-react";
-import { AdminError, AdminNotice } from "@/components/admin/ui";
+import { AdminError, AdminNotice, ConfirmDialog } from "@/components/admin/ui";
+import { deleteJson } from "@/lib/fetch-json";
 import { getHyrox, postHyrox } from "@/components/hyrox/api";
 import {
   eventDateValue,
@@ -120,6 +122,9 @@ export function HyroxAdmin({ initialEvents }: { initialEvents: HyroxEvent[] }) {
   /** 一鍵上架／下架的處理中場次，與失敗訊息 */
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<HyroxEventWithCounts | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   /** 成功提示：3 秒後淡出，3.6 秒後移除（手動關閉也可以） */
   useEffect(() => {
@@ -210,6 +215,24 @@ export function HyroxAdmin({ initialEvents }: { initialEvents: HyroxEvent[] }) {
     showNotice(`「${event.title}」已${actionLabel}。`);
     await loadEvents();
     router.refresh();
+  }
+
+  async function handleDelete() {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await deleteJson<{ ok: true }>(`/api/admin/hyrox/events?id=${encodeURIComponent(deleteTarget.id)}`);
+      const title = deleteTarget.title;
+      setDeleteTarget(null);
+      showNotice(`已刪除 HYROX 場次「${title}」。`);
+      await loadEvents();
+      router.refresh();
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : "刪除失敗，請稍後再試。");
+    } finally {
+      setDeleting(false);
+    }
   }
 
   const pendingTotal = events.reduce((n, e) => n + (e.pending_count ?? 0), 0);
@@ -421,6 +444,17 @@ export function HyroxAdmin({ initialEvents }: { initialEvents: HyroxEvent[] }) {
                             </>
                           )}
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeleteError(null);
+                            setDeleteTarget(e);
+                          }}
+                          disabled={busyId === e.id}
+                          className="btn-base min-h-11 w-full border border-red-500/35 bg-red-500/10 px-3 py-2 text-sm text-red-200 transition hover:bg-red-500/20 disabled:opacity-60 sm:w-auto"
+                        >
+                          <Trash2 size={15} /> 刪除場次
+                        </button>
                       </div>
                     </div>
                   </li>
@@ -448,6 +482,29 @@ export function HyroxAdmin({ initialEvents }: { initialEvents: HyroxEvent[] }) {
             void loadEvents();
             router.refresh();
           }}
+        />
+      )}
+
+      {deleteTarget && (
+        <ConfirmDialog
+          title={`永久刪除「${deleteTarget.title}」？`}
+          description={
+            <div className="space-y-1.5 text-white/75">
+              <p>刪除後無法復原。</p>
+              <p className="text-xs text-white/60">
+                安全限制：只可刪除「草稿或已下架」且「0 人報名」的場次；若目前上架中請先按「下架」，若已有會員報名請維持「下架」保留紀錄。
+              </p>
+            </div>
+          }
+          confirmLabel="確定刪除"
+          pending={deleting}
+          error={deleteError}
+          onCancel={() => {
+            if (deleting) return;
+            setDeleteTarget(null);
+            setDeleteError(null);
+          }}
+          onConfirm={() => void handleDelete()}
         />
       )}
     </div>

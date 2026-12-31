@@ -2,8 +2,10 @@
 
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
+import { Download, Eye, EyeOff, Loader2 } from "lucide-react";
 import { SessionDetailPanel } from "./SessionDetailPanel";
 import { ScheduleLegend } from "./ScheduleLegend";
+import { exportScheduleCalendarPng } from "./export-calendar-image";
 import {
   PAID_HEX,
   RACE_HEX,
@@ -101,6 +103,11 @@ export function ScheduleCalendar({
 }) {
   /** 第二層：哪一場被打開（有值時開單場詳情面板） */
   const [selected, setSelected] = useState<ScheduleSessionView | null>(null);
+  /** 展開全部：打開後手機與桌面每一格都顯示完整顏色＋文字名稱（不收成色條或 +N） */
+  const [showAll, setShowAll] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportDone, setExportDone] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const HeadingTag = headingLevel;
 
   const hasAnySession = days.some((day) => day.inMonth && day.sessions.length > 0);
@@ -130,11 +137,34 @@ export function ScheduleCalendar({
     setSelected(null);
   }
 
+  async function handleExportImage() {
+    if (exporting) return;
+    setExporting(true);
+    setExportError(null);
+    setExportDone(false);
+    try {
+      await exportScheduleCalendarPng({
+        year,
+        month,
+        headingSuffix,
+        days,
+        legend: legendItems,
+        classesByColor,
+      });
+      setExportDone(true);
+      setTimeout(() => setExportDone(false), 2600);
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : "圖片輸出失敗，請稍後再試。");
+    } finally {
+      setExporting(false);
+    }
+  }
+
   return (
     <div className="min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-3">
         {/* 標題 + 月份切換（首頁才有 monthNav）：切換鈕貼在標題右側，
-            不佔用右邊那組說明文字的空間。 */}
+            不佔用右邊操作鈕的空間。 */}
         <div className="flex min-w-0 items-center gap-2">
           <HeadingTag className="text-lg font-black tracking-tight text-white md:text-xl">
             {formatMonthTitle(year, month)}
@@ -143,39 +173,96 @@ export function ScheduleCalendar({
           {monthNav}
         </div>
 
-        {/* 舊的兩項說明：手機隱藏，把空間讓給上方顏色圖例 */}
-        <div className="hidden items-center gap-4 text-[11px] text-white/50 md:flex">
-          <span className="inline-flex items-center gap-1.5">
-            <span aria-hidden className="h-2 w-[3px] bg-white/50" />
-            班表堂次
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span
-              aria-hidden
-              className="h-2 w-[3px]"
-              style={{ backgroundColor: PAID_HEX }}
-            />
-            <span style={{ color: PAID_HEX }}>付費場次</span>
-          </span>
-          {hasRaceDay && (
+        {/* 右側操作列：顯示全部（展開完整色塊＋文字）＋ 輸出整月圖片（手機與桌面皆可用） */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-act="toggle-calendar-all"
+            aria-pressed={showAll}
+            onClick={() => setShowAll((v) => !v)}
+            className={`inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+              showAll
+                ? "border-vital/60 bg-vital/20 text-white"
+                : "border-white/20 bg-white/[0.04] text-white/85 hover:border-white/40 hover:bg-white/[0.08]"
+            }`}
+          >
+            {showAll ? (
+              <>
+                <EyeOff size={14} aria-hidden />
+                收合色條
+              </>
+            ) : (
+              <>
+                <Eye size={14} aria-hidden />
+                顯示全部
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            data-act="export-calendar-png"
+            disabled={exporting}
+            onClick={() => void handleExportImage()}
+            className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-white/20 bg-white/[0.04] px-3 py-1.5 text-xs font-semibold text-white/85 transition hover:border-white/40 hover:bg-white/[0.08] disabled:opacity-50"
+          >
+            {exporting ? (
+              <>
+                <Loader2 size={14} className="animate-spin" aria-hidden />
+                產生圖片中…
+              </>
+            ) : exportDone ? (
+              <>
+                <Download size={14} aria-hidden className="text-emerald-300" />
+                已下載月曆圖
+              </>
+            ) : (
+              <>
+                <Download size={14} aria-hidden />
+                輸出整月圖片
+              </>
+            )}
+          </button>
+
+          {/* 舊的分類小提示：桌面展開空間充裕時順便保留 */}
+          <div className="hidden items-center gap-4 pl-2 text-[11px] text-white/50 xl:flex">
+            <span className="inline-flex items-center gap-1.5">
+              <span aria-hidden className="h-2 w-[3px] bg-white/50" />
+              班表堂次
+            </span>
             <span className="inline-flex items-center gap-1.5">
               <span
                 aria-hidden
                 className="h-2 w-[3px]"
-                style={{ backgroundColor: RACE_HEX }}
+                style={{ backgroundColor: PAID_HEX }}
               />
-              <span style={{ color: RACE_HEX }}>{RACE_LABEL}</span>
+              <span style={{ color: PAID_HEX }}>付費場次</span>
             </span>
-          )}
+            {hasRaceDay && (
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden
+                  className="h-2 w-[3px]"
+                  style={{ backgroundColor: RACE_HEX }}
+                />
+                <span style={{ color: RACE_HEX }}>{RACE_LABEL}</span>
+              </span>
+            )}
+          </div>
         </div>
       </div>
 
+      {exportError && (
+        <p role="alert" className="mt-2 text-xs text-red-300">
+          {exportError}
+        </p>
+      )}
+
       {/* 顏色圖例：標題列下方、格子上方，手機與桌面都顯示。
           legend 為空（migration 未執行）時整段不 render，不留空行。
-          compact（首頁版）在手機隱藏圖例全文：首頁只要「看一眼有沒有課」，
-          完整的顏色對照留給 /events，避免首頁多出五、六行文字把高度撐爆。 */}
+          compact（首頁版）預設在手機隱藏圖例全文；但按下「顯示全部」時一律打開。 */}
       {legendItems.length > 0 && (
-        <div className={`mt-4 ${compact ? "hidden md:block" : ""}`}>
+        <div className={`mt-4 ${compact && !showAll ? "hidden md:block" : ""}`}>
           <ScheduleLegend items={legendItems} classesByColor={classesByColor} />
         </div>
       )}
@@ -186,18 +273,21 @@ export function ScheduleCalendar({
         </p>
       )}
 
+      {showAll && (
+        <p className="mt-3 text-xs text-white/55 md:hidden">
+          已展開整月完整課名與顏色；可左右滑動查看 7 日，或按「輸出整月圖片」直接存檔分享。
+        </p>
+      )}
+
       {/* ================= 月曆 grid：手機／平板／桌面共用 =================
-          站主 2026-11-23：「手機介面要沿用電腦介面的日曆，即是之前的，請改回」。
-          所以三個斷點都是同一張 7 欄月曆，只用密度區分：
-            手機   日期數字 + 顏色短條（最多 3 條）+ 賽事「賽」字徽章
-            平板   pill（時間 + 課名，最多 2 個）
-            桌面   pill（時間 + 課名，最多 3 個）
-          手機格寬約 51px（390 寬扣容器留白 ÷ 7），放不下課名，所以短條只表達
-          「這天有幾場、屬於哪個顏色」，課名與報名由點格子進入的日期頁承接。
-          短條 aria-hidden：螢幕報讀器讀的是整格連結的 aria-label（含場次數與是否含比賽）。 */}
-      <div className="mt-5 min-w-0">
+          預設模式：手機畫精簡顏色短條、平板／桌面畫單行 pill（超量收 +N）。
+          「顯示全部」模式：手機與桌面每一格都展開全部場次的完整顏色＋文字名稱，
+          不收成短條、不截斷、不隱藏 +N；手機提供橫向捲動保留完整 7 欄排版。 */}
+      <div className={`mt-5 min-w-0 ${showAll ? "overflow-x-auto pb-2" : ""}`}>
         <div
-          className="grid min-w-0 grid-cols-7 border-l border-t border-white/10"
+          className={`grid grid-cols-7 border-l border-t border-white/10 ${
+            showAll ? "min-w-[700px] md:min-w-0" : "min-w-0"
+          }`}
           role="group"
           /* 與 h3 用同一個後綴，避免「標題寫 2026 年 12 月、報讀器卻念 12 月班表」。
              headingSuffix 為空字串（首頁的無班表月份）時改用「場次」這種中性的說法。 */
@@ -208,10 +298,16 @@ export function ScheduleCalendar({
               key={label}
               className="min-w-0 border-b border-r border-white/10 bg-white/[0.03] py-1.5 text-center text-[10px] font-semibold uppercase tracking-[0.08em] text-white/45 md:py-2 md:text-[11px] md:tracking-[0.18em]"
             >
-              <span aria-hidden className="md:hidden">
-                {label}
-              </span>
-              <span className="hidden md:inline">週{label}</span>
+              {showAll ? (
+                <span>週{label}</span>
+              ) : (
+                <>
+                  <span aria-hidden className="md:hidden">
+                    {label}
+                  </span>
+                  <span className="hidden md:inline">週{label}</span>
+                </>
+              )}
             </div>
           ))}
 
@@ -219,18 +315,6 @@ export function ScheduleCalendar({
             /** 手機短條最多 3 條，其餘用 +N 表示 */
             const extraBars = Math.max(day.sessions.length - MAX_BARS_MOBILE, 0);
 
-            /**
-             * 賽事（kind = "race"）在這一格的處理。
-             *
-             * 手機格子只有 ~51px 寬，放不下「廣州 HYROX 2026」，所以：
-             *   · 日期數字旁只放一個單字徽章「賽」（見下方日期列）
-             *   · 完整名稱由 pill（平板以上）與賽事頁承接
-             *
-             * `raceOnly`：這天只有賽事、沒有任何課堂或 HYROX 付費場時，
-             * 整格直接連到賽事頁 —— 手機的短條是 aria-hidden 的純裝飾、
-             * 沒有 pill 可點，若不改連結，390 用戶點下去只會看到
-             * `/training/[date]` 的「當日無場次」，等於無法從月曆走到賽事。
-             */
             const firstRace = day.sessions.find((s) => s.kind === "race") ?? null;
             const hasRace = firstRace !== null;
             const raceOnly =
@@ -252,7 +336,11 @@ export function ScheduleCalendar({
             return (
               <div
                 key={day.date}
-                className={`relative min-h-[64px] min-w-0 overflow-hidden border-b border-r border-white/10 p-1 md:min-h-[92px] md:p-1.5 lg:min-h-[126px] lg:p-2 ${
+                className={`relative min-w-0 overflow-hidden border-b border-r border-white/10 ${
+                  showAll
+                    ? "min-h-[108px] p-1.5 lg:min-h-[132px] lg:p-2"
+                    : "min-h-[64px] p-1 md:min-h-[92px] md:p-1.5 lg:min-h-[126px] lg:p-2"
+                } ${
                   day.isToday
                     ? "bg-cobalt/[0.14] ring-1 ring-inset ring-cobalt-bright/60"
                     : day.inMonth
@@ -260,14 +348,6 @@ export function ScheduleCalendar({
                       : "bg-transparent"
                 }`}
               >
-                {/* 整格是連到當日頁的連結（**所有斷點都掛**）。
-                    2026-11「日曆太難找、點日期不能進去看當日內容」的修正：
-                    原本點格子是開一個彈出面板，面板關掉就什麼都不留、也不能分享；
-                    現在每個本月格子都是 `/training/YYYY-MM-DD` 的連結，
-                    日期頁有完整場次、名額與報名入口，而且可以加書籤／分享。
-                    沒有場次的日子**也連**：日期頁會顯示「當日無場次」＋前後日導覽，
-                    比「點了沒反應」清楚。
-                    只有賽事的日子改連 `/races/[id]`（見上方 raceOnly 的說明）。 */}
                 {day.inMonth && (
                   <Link
                     href={cellHref}
@@ -288,11 +368,7 @@ export function ScheduleCalendar({
                   >
                     {Number(day.date.slice(8, 10))}
                   </span>
-                  {/* 手機：有賽事就在日期旁放單字「賽」。
-                      格子約 51px 寬、扣 padding 後可用 ~43px，日期數字約 16px、
-                      「賽」9px 字 + 2px padding 剛好放得下；寫「比賽」兩字會撐爆格子。
-                      平板以上由 pill 上的「比賽／賽」表示，這裡收起來避免重複。 */}
-                  {hasRace && day.inMonth && (
+                  {!showAll && hasRace && day.inMonth && (
                     <span
                       aria-hidden
                       className="ml-auto shrink-0 rounded-[2px] px-[2px] text-[9px] font-black leading-[12px] md:hidden"
@@ -302,80 +378,95 @@ export function ScheduleCalendar({
                     </span>
                   )}
                   {day.isToday && (
-                    <span className="hidden text-[9px] font-semibold uppercase tracking-[0.16em] text-vital-bright md:inline">
+                    <span
+                      className={`text-[9px] font-semibold uppercase tracking-[0.16em] text-vital-bright ${
+                        showAll ? "inline" : "hidden md:inline"
+                      }`}
+                    >
                       今天
                     </span>
                   )}
                 </div>
 
-                {/* ---------- 手機：顏色短條，最多 3 條 + N ----------
-                    站主要求「睇得出邊日有 HYROX／比賽」，短條顏色對應上方圖例；
-                    賽事另有「賽」字徽章，不靠顏色單一線索。
-                    整條 aria-hidden：格子上的可讀資訊由連結的 aria-label 提供。 */}
-                <div className="mt-[3px] space-y-[2px] md:hidden" aria-hidden>
-                  {day.sessions.slice(0, MAX_BARS_MOBILE).map((session) => (
-                    <span
-                      key={`${session.kind}-${session.id}-${session.date}`}
-                      className="block h-[5px] w-full rounded-[1px]"
-                      style={{
-                        backgroundColor: sessionAccentHex(session),
-                        opacity: session.status === "cancelled" ? 0.35 : 1,
-                      }}
-                    />
-                  ))}
-                  {extraBars > 0 && (
-                    <span className="block text-[9px] font-semibold leading-none text-white/45">
-                      +{extraBars}
-                    </span>
-                  )}
-                </div>
+                {showAll ? (
+                  /* ---------- 顯示全部模式：手機與桌面一律展開全部場次＋完整文字 ---------- */
+                  <div className="pointer-events-none relative z-20 mt-1.5 min-w-0 space-y-1">
+                    {day.sessions.map((session) => (
+                      <SessionPill
+                        key={`${session.kind}-${session.id}-${session.date}`}
+                        session={session}
+                        expanded
+                        onSelect={openSession}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <>
+                    {/* ---------- 手機：顏色短條，最多 3 條 + N ---------- */}
+                    <div className="mt-[3px] space-y-[2px] md:hidden" aria-hidden>
+                      {day.sessions.slice(0, MAX_BARS_MOBILE).map((session) => (
+                        <span
+                          key={`${session.kind}-${session.id}-${session.date}`}
+                          className="block h-[5px] w-full rounded-[1px]"
+                          style={{
+                            backgroundColor: sessionAccentHex(session),
+                            opacity: session.status === "cancelled" ? 0.35 : 1,
+                          }}
+                        />
+                      ))}
+                      {extraBars > 0 && (
+                        <span className="block text-[9px] font-semibold leading-none text-white/45">
+                          +{extraBars}
+                        </span>
+                      )}
+                    </div>
 
-                {/* ---------- 平板：compact pill，最多 2 個 ----------
-                    容器 pointer-events-none：只有 pill 本身吃點擊，
-                    其餘區域（含 +N）穿透到下面的整格按鈕 → 開當日清單 */}
-                <div className="pointer-events-none relative z-20 mt-1.5 hidden min-w-0 space-y-1 md:block lg:hidden">
-                  {day.sessions.slice(0, MAX_PILLS_TABLET).map((session) => (
-                    <SessionPill
-                      key={`${session.kind}-${session.id}-${session.date}`}
-                      session={session}
-                      compact
-                      onSelect={openSession}
-                    />
-                  ))}
-                  {day.sessions.length > MAX_PILLS_TABLET && (
-                    <Link
-                      href={`/training/${day.date}`}
-                      aria-label={`還有 ${
-                        day.sessions.length - MAX_PILLS_TABLET
-                      } 個場次，點擊看當日全部場次`}
-                      className="pointer-events-auto block w-full cursor-pointer pl-1 text-left text-[10px] font-semibold text-white/45 transition hover:text-white"
-                    >
-                      +{day.sessions.length - MAX_PILLS_TABLET}
-                    </Link>
-                  )}
-                </div>
+                    {/* ---------- 平板：compact pill，最多 2 個 ---------- */}
+                    <div className="pointer-events-none relative z-20 mt-1.5 hidden min-w-0 space-y-1 md:block lg:hidden">
+                      {day.sessions.slice(0, MAX_PILLS_TABLET).map((session) => (
+                        <SessionPill
+                          key={`${session.kind}-${session.id}-${session.date}`}
+                          session={session}
+                          compact
+                          onSelect={openSession}
+                        />
+                      ))}
+                      {day.sessions.length > MAX_PILLS_TABLET && (
+                        <Link
+                          href={`/training/${day.date}`}
+                          aria-label={`還有 ${
+                            day.sessions.length - MAX_PILLS_TABLET
+                          } 個場次，點擊看當日全部場次`}
+                          className="pointer-events-auto block w-full cursor-pointer pl-1 text-left text-[10px] font-semibold text-white/45 transition hover:text-white"
+                        >
+                          +{day.sessions.length - MAX_PILLS_TABLET}
+                        </Link>
+                      )}
+                    </div>
 
-                {/* ---------- 桌面：完整 pill，最多 3 個 ---------- */}
-                <div className="pointer-events-none relative z-20 mt-1.5 hidden min-w-0 space-y-1 lg:block">
-                  {day.sessions.slice(0, MAX_PILLS_DESKTOP).map((session) => (
-                    <SessionPill
-                      key={`${session.kind}-${session.id}-${session.date}`}
-                      session={session}
-                      onSelect={openSession}
-                    />
-                  ))}
-                  {day.sessions.length > MAX_PILLS_DESKTOP && (
-                    <Link
-                      href={`/training/${day.date}`}
-                      aria-label={`還有 ${
-                        day.sessions.length - MAX_PILLS_DESKTOP
-                      } 個場次，點擊看當日全部場次`}
-                      className="pointer-events-auto block w-full cursor-pointer pl-1.5 text-left text-[10px] font-semibold text-white/45 transition hover:text-white"
-                    >
-                      +{day.sessions.length - MAX_PILLS_DESKTOP}
-                    </Link>
-                  )}
-                </div>
+                    {/* ---------- 桌面：完整 pill，最多 3 個 ---------- */}
+                    <div className="pointer-events-none relative z-20 mt-1.5 hidden min-w-0 space-y-1 lg:block">
+                      {day.sessions.slice(0, MAX_PILLS_DESKTOP).map((session) => (
+                        <SessionPill
+                          key={`${session.kind}-${session.id}-${session.date}`}
+                          session={session}
+                          onSelect={openSession}
+                        />
+                      ))}
+                      {day.sessions.length > MAX_PILLS_DESKTOP && (
+                        <Link
+                          href={`/training/${day.date}`}
+                          aria-label={`還有 ${
+                            day.sessions.length - MAX_PILLS_DESKTOP
+                          } 個場次，點擊看當日全部場次`}
+                          className="pointer-events-auto block w-full cursor-pointer pl-1.5 text-left text-[10px] font-semibold text-white/45 transition hover:text-white"
+                        >
+                          +{day.sessions.length - MAX_PILLS_DESKTOP}
+                        </Link>
+                      )}
+                    </div>
+                  </>
+                )}
               </div>
             );
           })}
@@ -410,16 +501,18 @@ export function ScheduleCalendar({
 function SessionPill({
   session,
   compact = false,
+  expanded = false,
   onSelect,
 }: {
   session: ScheduleSessionView;
   compact?: boolean;
+  expanded?: boolean;
   onSelect: (session: ScheduleSessionView) => void;
 }) {
   const cancelled = session.status === "cancelled";
   const isRace = session.kind === "race";
   const accent = sessionAccentHex(session);
-  const time = session.startTime ?? "待定";
+  const time = session.startTime ?? (isRace ? "全天" : "待定");
 
   return (
     <button
@@ -428,43 +521,93 @@ function SessionPill({
       aria-label={`${formatDayShort(session.date)} ${time} ${session.title}${
         isRace ? "，比賽" : ""
       }${session.paid ? "，付費場次" : ""}${cancelled ? "，已取消" : ""}`}
-      className={`pointer-events-auto flex w-full min-w-0 cursor-pointer items-center gap-1.5 text-left transition hover:bg-white/[0.07] ${
-        compact ? "py-[2px] pl-1 pr-0.5" : "py-[3px] pl-1.5 pr-1"
+      className={`pointer-events-auto flex w-full min-w-0 cursor-pointer text-left transition hover:bg-white/[0.07] ${
+        expanded
+          ? "flex-col items-start gap-0.5 rounded-[2px] px-1.5 py-1"
+          : compact
+            ? "items-center gap-1.5 py-[2px] pl-1 pr-0.5"
+            : "items-center gap-1.5 py-[3px] pl-1.5 pr-1"
       }`}
       style={{
         backgroundColor: cancelled
           ? "color-mix(in srgb, #9ca3af 8%, transparent)"
-          : `color-mix(in srgb, ${accent} 16%, transparent)`,
+          : `color-mix(in srgb, ${accent} 18%, transparent)`,
         borderLeft: `3px solid ${accent}`,
       }}
     >
-      <span
-        className={`min-w-0 flex-1 truncate leading-[1.4] ${
-          compact ? "text-[10px]" : "text-[11px]"
-        } ${cancelled ? "text-white/40 line-through" : "text-white/85"}`}
-      >
-        <span className="tabular-nums">{time}</span> {session.title}
-      </span>
-      {/* 賽事徽章：文字一定在，不能只靠洋紅色分辨。
-          平板格只有約 110px，用單字「賽」；桌面（lg）才寫「比賽」。 */}
-      {isRace && !cancelled && (
-        <span
-          className="shrink-0 text-[9px] font-bold leading-none"
-          style={{ color: accent }}
-        >
-          {compact ? "賽" : RACE_LABEL}
-        </span>
-      )}
-      {!compact && session.paid && !cancelled && (
-        <span
-          className="shrink-0 text-[9px] font-bold leading-none"
-          style={{ color: accent }}
-        >
-          付費
-        </span>
-      )}
-      {!compact && cancelled && (
-        <span className="shrink-0 text-[9px] leading-none text-white/40">已取消</span>
+      {expanded ? (
+        <>
+          <span className="flex w-full items-center justify-between gap-1 text-[10px] leading-tight">
+            <span
+              className={`font-mono tabular-nums ${
+                cancelled ? "text-white/35 line-through" : "text-white/70"
+              }`}
+            >
+              {time}
+            </span>
+            {isRace && !cancelled && (
+              <span
+                className="shrink-0 rounded px-1 text-[9px] font-bold"
+                style={{
+                  backgroundColor: `color-mix(in srgb, ${accent} 26%, transparent)`,
+                  color: "#ffffff",
+                }}
+              >
+                {RACE_LABEL}
+              </span>
+            )}
+            {session.paid && !cancelled && (
+              <span
+                className="shrink-0 rounded px-1 text-[9px] font-bold"
+                style={{
+                  backgroundColor: `color-mix(in srgb, ${accent} 26%, transparent)`,
+                  color: "#ffffff",
+                }}
+              >
+                付費
+              </span>
+            )}
+            {cancelled && (
+              <span className="shrink-0 text-[9px] text-white/40">已取消</span>
+            )}
+          </span>
+          <span
+            className={`w-full break-words text-[11px] font-semibold leading-[1.3] ${
+              cancelled ? "text-white/40 line-through" : "text-white"
+            }`}
+          >
+            {session.title}
+          </span>
+        </>
+      ) : (
+        <>
+          <span
+            className={`min-w-0 flex-1 truncate leading-[1.4] ${
+              compact ? "text-[10px]" : "text-[11px]"
+            } ${cancelled ? "text-white/40 line-through" : "text-white/85"}`}
+          >
+            <span className="tabular-nums">{time}</span> {session.title}
+          </span>
+          {isRace && !cancelled && (
+            <span
+              className="shrink-0 text-[9px] font-bold leading-none"
+              style={{ color: accent }}
+            >
+              {compact ? "賽" : RACE_LABEL}
+            </span>
+          )}
+          {!compact && session.paid && !cancelled && (
+            <span
+              className="shrink-0 text-[9px] font-bold leading-none"
+              style={{ color: accent }}
+            >
+              付費
+            </span>
+          )}
+          {!compact && cancelled && (
+            <span className="shrink-0 text-[9px] leading-none text-white/40">已取消</span>
+          )}
+        </>
       )}
     </button>
   );

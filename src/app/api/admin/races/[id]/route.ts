@@ -52,9 +52,6 @@ import {
   withoutNewRaceColumns,
 } from "@/app/api/admin/races/_shared";
 
-const HARD_DELETE_MSG =
-  "賽事不支援硬刪除（報名與付款紀錄需留存），請改為 PATCH status='archived' 下架。";
-
 export function GET() {
   return jsonMethodNotAllowed();
 }
@@ -156,17 +153,47 @@ export async function DELETE(_request: Request, ctx: Ctx) {
   try {
     const auth = await authorizeModule("events", { write: true });
     if (!auth.ok) return auth.res;
+    const { supabase, actorId } = auth;
 
     const { id } = await ctx.params;
     const eventId = (id ?? "").trim();
     if (!isUuid(eventId)) return jsonValidation({ id: "賽事編號格式錯誤。" });
 
-    // 仍然要分辨 400 / 404 / 409：測試會逐項核對，不能一律 409
-    const { row: existing, error } = await loadRace(auth.supabase, eventId);
+    const { row: existing, error } = await loadRace(supabase, eventId);
     if (error) return dbFail("DELETE /api/admin/races/[id] guard", error);
     if (!existing) return jsonNotFound(RACE_NOT_FOUND_MSG);
 
-    return jsonConflict(HARD_DELETE_MSG);
+    // 已有任何報名紀錄時不可硬刪，保護對帳與付款截圖稽核歷史；0 人報名的誤建／草稿賽事可安全刪除
+    const { count, error: countErr } = await supabase
+      .from("race_registrations")
+      .select("id", { count: "exact", head: true })
+      .eq("event_id", eventId);
+
+    if (countErr) return dbFail("DELETE /api/admin/races/[id] count", countErr);
+    if ((count ?? 0) > 0) {
+      return jsonConflict(
+        `這場賽事已有 ${count} 筆報名紀錄，不可硬刪除，請改用「下架」保留資料。`
+      );
+    }
+
+    const { error: delErr } = await supabase
+      .from("events")
+      .delete()
+      .eq("id", eventId)
+      .eq("series", "race");
+
+    if (delErr) return dbFail("DELETE /api/admin/races/[id] delete", delErr);
+
+    revalidateTag(RACES_TAG, { expire: 60 });
+    await writeAuditLog(
+      supabase,
+      actorId,
+      "races",
+      "delete",
+      `刪除無報名賽事「${String(existing.title ?? "").slice(0, 40)}」`
+    );
+
+    return jsonOk({ message: `已刪除賽事「${String(existing.title ?? "")}」。` });
   } catch (err) {
     return jsonInternal("DELETE /api/admin/races/[id]", err);
   }

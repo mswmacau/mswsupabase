@@ -64,7 +64,9 @@ export interface TrainingClass {
   capacity: number | null;
   coach_name: string | null;
   location: string | null;
+  description?: string | null;
   is_active: boolean;
+  sort_order?: number;
 }
 
 /** 可直接顯示給客戶的錯誤（訊息來自 server 的 error 欄位） */
@@ -180,6 +182,50 @@ export function fetchTrainingClasses(signal?: AbortSignal) {
   return trainingRequest<{ classes: TrainingClass[]; count: number }>(
     "/api/admin/training/classes",
     { signal }
+  );
+}
+
+export interface TrainingClassPayload {
+  name: string;
+  slug?: string;
+  category: "strength" | "hyrox" | "running" | "skill" | "internal" | "outdoor";
+  color_key: string | null;
+  duration_min: number | null;
+  capacity: number | null;
+  coach_name: string | null;
+  location: string | null;
+  description?: string | null;
+  is_active: boolean;
+  sort_order?: number;
+}
+
+export function createTrainingClass(payload: TrainingClassPayload) {
+  return trainingRequest<{ message: string; id: string | null }>(
+    "/api/admin/training/classes",
+    {
+      method: "POST",
+      body: { action: "create", ...payload },
+    }
+  );
+}
+
+export function updateTrainingClass(id: string, payload: TrainingClassPayload) {
+  return trainingRequest<{ message: string; id: string }>(
+    "/api/admin/training/classes",
+    {
+      method: "POST",
+      body: { action: "update", id, ...payload },
+    }
+  );
+}
+
+export function deleteTrainingClass(id: string) {
+  return trainingRequest<{ message: string; id: string }>(
+    "/api/admin/training/classes",
+    {
+      method: "POST",
+      body: { action: "delete", id },
+    }
   );
 }
 
