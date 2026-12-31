@@ -292,12 +292,15 @@ export function RaceStatsPanel({
                 )}
 
               <a
-                href={`/api/admin/races/${race.id}/registrations/export?type=photographer-entries`}
+                href={`/api/admin/races/${race.id}/registrations/export?type=photographer-entries${
+                  photoSort === "day" ? "&sort=day" : ""
+                }`}
                 download
                 data-act="export-photographer-entries"
                 className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-amber-400/45 bg-amber-500/15 px-2.5 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/25"
               >
-                <Download size={12} aria-hidden /> CSV 含重複
+                <Download size={12} aria-hidden />{" "}
+                {photoSort === "day" ? "CSV 按日期" : "CSV 同人集中"}
               </a>
               <a
                 href={`/api/admin/races/${race.id}/registrations/export?type=photographer`}

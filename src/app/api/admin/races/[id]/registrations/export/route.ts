@@ -239,12 +239,18 @@ export async function GET(request: Request, ctx: Ctx) {
     const eventId = (id ?? "").trim();
     if (!isUuid(eventId)) return jsonValidation({ id: "賽事編號格式錯誤。" });
 
-    /* ── 參數：type 只認 5 個列舉值（大小寫敏感）──────────── */
+    /* ── 參數：type 只認白名單（大小寫敏感）；sort 只認 person / day ── */
     const params = new URL(request.url).searchParams;
     const rawType = (params.get("type") ?? "").trim();
     const type = (rawType === "" ? "detail" : rawType) as ExportType;
     if (!(EXPORT_TYPES as readonly string[]).includes(type)) {
       return jsonValidation({ type: `匯出類型只接受 ${EXPORT_TYPES.join("／")}。` });
+    }
+
+    const rawSort = (params.get("sort") ?? "").trim();
+    const sortMode: "person" | "day" = rawSort === "day" ? "day" : "person";
+    if (rawSort !== "" && rawSort !== "person" && rawSort !== "day") {
+      return jsonValidation({ sort: "排序方式只接受 person／day。" });
     }
 
     /* ── IDOR 第二道：必須是賽事（series='race'）──────────── */
@@ -334,7 +340,12 @@ export async function GET(request: Request, ctx: Ctx) {
       csv = built.csv;
       exportedCount = built.count;
     } else if (type === "photographer-entries") {
-      const built = buildPhotographerEntriesCsv(registrations, entries, categories);
+      const built = buildPhotographerEntriesCsv(
+        registrations,
+        entries,
+        categories,
+        sortMode
+      );
       csv = built.csv;
       exportedCount = built.count;
     } else {
@@ -342,8 +353,16 @@ export async function GET(request: Request, ctx: Ctx) {
     }
 
     const stamp = macauStamp(new Date());
-    const zhName = `${sanitizeFilePart(event.title, "賽事")}-${TYPE_LABEL[type]}-${stamp}.csv`;
-    const asciiName = `race-${type}-${stamp}.csv`;
+    const typeLabel =
+      type === "photographer-entries" && sortMode === "day"
+        ? "攝影收費服務-按日期含重複"
+        : TYPE_LABEL[type];
+    const asciiSuffix =
+      type === "photographer-entries" && sortMode === "day"
+        ? "photographer-entries-by-day"
+        : type;
+    const zhName = `${sanitizeFilePart(event.title, "賽事")}-${typeLabel}-${stamp}.csv`;
+    const asciiName = `race-${asciiSuffix}-${stamp}.csv`;
 
     // 既有 3 個 type 描述唔改；photographer 同一個模板但 N＝實際列出人數
     await writeAuditLog(
@@ -351,7 +370,7 @@ export async function GET(request: Request, ctx: Ctx) {
       auth.actorId,
       "events",
       "export_registrations",
-      `匯出賽事報名名單（${event.title}｜${TYPE_LABEL[type]}）：${exportedCount} 列`
+      `匯出賽事報名名單（${event.title}｜${typeLabel}）：${exportedCount} 列`
     );
 
     return csvResponse({ csv, filenameZh: zhName, filenameAscii: asciiName });
@@ -789,15 +808,16 @@ function buildPhotographerCsv(
 }
 
 /* =============================================================
- * photographer-entries：攝影服務逐項明細（不去重，同一人的多項排在一起）
- *   同一人報多項會連續排在一起（先排多項者、再依最早比賽日與姓名），
- *   方便攝影師一次核對「共幾人、共幾項、每人各報哪幾項」以查詢實際出場時間。
+ * photographer-entries：攝影服務逐項明細（不去重）
+ *   · sortMode="person"（預設）：同一人的多項連續排在一起（多項者優先），方便核對每人總項數。
+ *   · sortMode="day"：嚴格依「比賽日期 → 參賽組別 → 姓名」排序，方便賽日按時間線跟拍。
  * ============================================================= */
 
 function buildPhotographerEntriesCsv(
   registrations: RawRegistration[],
   entries: RawEntry[],
-  categories: RawCategory[]
+  categories: RawCategory[],
+  sortMode: "person" | "day" = "person"
 ): { csv: string; count: number } {
   const catMap = new Map(categories.map((c) => [c.id, c]));
   const byReg = groupEntries(entries, catMap);
@@ -805,6 +825,113 @@ function buildPhotographerEntriesCsv(
   const list = registrations.filter(
     (r) => r.needs_photographer === true && r.status !== "cancelled"
   );
+
+  if (sortMode === "day") {
+    type DayFlatRow = {
+      sortDay: string;
+      dayLabel: string;
+      categoryName: string;
+      fullName: string;
+      gender: string;
+      phone: string;
+      teammates: string;
+      personTotal: string;
+      entryOrder: string;
+      note: string;
+    };
+
+    const flat: DayFlatRow[] = [];
+
+    for (const reg of list) {
+      const entryList = byReg.get(reg.id) ?? [];
+      const genderLabel = reg.gender ? (GENDER_LABEL[reg.gender] ?? reg.gender) : "未填";
+      const note = reg.member_note ?? "";
+
+      if (entryList.length === 0) {
+        flat.push({
+          sortDay: "9999-99-99",
+          dayLabel: "",
+          categoryName: "（未選擇組別）",
+          fullName: reg.full_name,
+          gender: genderLabel,
+          phone: reg.phone,
+          teammates: "",
+          personTotal: "0",
+          entryOrder: "0",
+          note,
+        });
+        continue;
+      }
+
+      entryList.forEach((e, idx) => {
+        const cat = catMap.get(e.category_id);
+        flat.push({
+          sortDay: cat?.day ?? "9999-99-99",
+          dayLabel: cat ? slashDate(cat.day) : "",
+          categoryName: cat?.name ?? "（組別已刪除）",
+          fullName: reg.full_name,
+          gender: genderLabel,
+          phone: reg.phone,
+          teammates: (e.teammate_names ?? "").trim(),
+          personTotal: String(entryList.length),
+          entryOrder: entryList.length > 1 ? `${idx + 1}/${entryList.length}` : "1/1",
+          note,
+        });
+      });
+    }
+
+    flat.sort((a, b) => {
+      if (a.sortDay !== b.sortDay) return a.sortDay < b.sortDay ? -1 : 1;
+      const catCmp = a.categoryName.localeCompare(b.categoryName, "zh-Hant");
+      if (catCmp !== 0) return catCmp;
+      return a.fullName.localeCompare(b.fullName, "zh-Hant");
+    });
+
+    const rows: string[][] = [
+      [
+        "序號",
+        "比賽日期",
+        "參賽組別",
+        "姓名",
+        "性別",
+        "電話",
+        "隊友",
+        "此人攝影項數",
+        "項次",
+        "備註",
+      ],
+    ];
+
+    flat.forEach((item, idx) => {
+      rows.push([
+        csvCell(String(idx + 1)),
+        csvCell(item.dayLabel),
+        csvCell(item.categoryName),
+        csvCell(item.fullName),
+        csvCell(item.gender),
+        phoneCell(item.phone),
+        csvCell(item.teammates),
+        csvCell(item.personTotal),
+        textCell(item.entryOrder),
+        csvCell(item.note),
+      ]);
+    });
+
+    rows.push([
+      csvCell("合計"),
+      csvCell(`共 ${flat.length} 項（${list.length} 人）`),
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+    ]);
+
+    return { csv: toCsv(rows), count: flat.length };
+  }
 
   type GroupedPerson = {
     reg: RawRegistration;

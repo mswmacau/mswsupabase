@@ -589,8 +589,15 @@ export function RaceRoster({ race, onClose, onReviewed }: RaceRosterProps) {
                     <ExportLink
                       raceId={race.id}
                       type="photographer-entries"
-                      label="攝影名單（按項目・含重複）"
-                      hint="每人多項分列"
+                      label="攝影名單（同人集中・含重複）"
+                      hint="同人多項排一起"
+                    />
+                    <ExportLink
+                      raceId={race.id}
+                      type="photographer-entries"
+                      sort="day"
+                      label="攝影名單（按日期・含重複）"
+                      hint="依日期×組別排序"
                     />
                     <ExportLink
                       raceId={race.id}
@@ -759,6 +766,7 @@ function SummaryCell({
 function ExportLink({
   raceId,
   type,
+  sort,
   label,
   hint,
 }: {
@@ -771,14 +779,16 @@ function ExportLink({
     | "summary"
     | "logistics"
     | "album-links";
+  sort?: "person" | "day";
   label: string;
   hint: string;
 }) {
+  const qs = sort ? `type=${type}&sort=${sort}` : `type=${type}`;
   return (
     <a
-      href={`/api/admin/races/${raceId}/registrations/export?type=${type}`}
+      href={`/api/admin/races/${raceId}/registrations/export?${qs}`}
       download
-      data-act={`export-${type}`}
+      data-act={sort ? `export-${type}-${sort}` : `export-${type}`}
       className="flex min-h-11 items-center justify-between gap-2 rounded-lg border border-ink-line bg-ink-soft px-3 py-2 text-xs font-semibold text-white/80 transition hover:border-white/40"
     >
       <span className="min-w-0">{label}</span>

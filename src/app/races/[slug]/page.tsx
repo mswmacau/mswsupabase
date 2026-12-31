@@ -54,6 +54,7 @@ import { getCurrentUser } from "@/lib/supabase/server";
 import { getMyRaceRegistrations } from "@/lib/races";
 import { publicAssetUrl } from "@/lib/assets";
 import { PHOTOGRAPHY_PARTNER } from "@/lib/config";
+import { parseRaceBody } from "@/lib/race-notices";
 /* 公開頁視覺語彙（觸控 44 / 卡片三級 / 白圈 focus） */
 import "../../public-ui.css";
 
@@ -106,11 +107,27 @@ function Section({
   );
 }
 
-/** 自由文字區塊：保留後台輸入的換行，長英文字串不撐破容器 */
+/** 自由文字區塊：保留後台輸入的換行，並自動把 https:// 連結轉成可安全外開的超連結 */
 function FreeText({ text }: { text: string }) {
+  const parts = text.split(/(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g);
   return (
     <p className="max-w-3xl whitespace-pre-line break-words text-[15px] leading-relaxed text-white/75">
-      {text}
+      {parts.map((part, idx) =>
+        /^https?:\/\//i.test(part) ? (
+          <a
+            key={idx}
+            href={part}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 font-semibold text-blue-300 underline decoration-blue-300/40 underline-offset-4 transition hover:text-white"
+          >
+            {part}
+            <ExternalLink size={12} aria-hidden className="inline shrink-0" />
+          </a>
+        ) : (
+          part
+        )
+      )}
     </p>
   );
 }
@@ -171,7 +188,10 @@ export default async function RacePage({ params }: PageProps) {
     : null;
 
   const dateLabel = formatRaceDate(race);
-  const feeText = race.feeNote ?? race.body;
+  const parsedBody = parseRaceBody(race.body);
+  const structuredNotices = parsedBody.notices;
+  const feeText = race.feeNote ?? parsedBody.legacyText;
+  const hasAnyNotice = structuredNotices.length > 0 || Boolean(race.notice);
   const coverUrl = publicAssetUrl(race.coverPath);
   const over = raceIsOver(race);
   const hasAlbum = raceHasAlbum(race, albumLinks);
@@ -306,6 +326,45 @@ export default async function RacePage({ params }: PageProps) {
           </Section>
         )}
 
+        {/* 4.5 賽前須知與注意事項（多項目自由設定，取代群組重複發放；支援舊單段 notice） */}
+        {hasAnyNotice && (
+          <Section
+            id="notices"
+            title="賽前須知與注意事項"
+            icon={<Info size={15} />}
+          >
+            <div className="space-y-3">
+              {structuredNotices.map((item, idx) => (
+                <article
+                  key={item.id}
+                  data-race-notice-card
+                  className="border border-white/10 bg-white/[0.03] px-4 py-3.5 sm:px-5 sm:py-4"
+                >
+                  <div className="flex items-baseline gap-2.5">
+                    <span className="tnum shrink-0 text-xs font-bold tracking-wider text-vital-bright">
+                      {String(idx + 1).padStart(2, "0")}
+                    </span>
+                    <h3 className="min-w-0 break-words text-[15px] font-bold text-white">
+                      {item.title}
+                    </h3>
+                  </div>
+                  {item.content && (
+                    <div className="mt-2 pl-6">
+                      <FreeText text={item.content} />
+                    </div>
+                  )}
+                </article>
+              ))}
+
+              {race.notice && (
+                <div className="border border-white/10 bg-white/[0.02] px-4 py-3.5 sm:px-5 sm:py-4">
+                  <FreeText text={race.notice} />
+                </div>
+              )}
+            </div>
+          </Section>
+        )}
+
         {/* 5. 攝影收費服務說明（events.photographer_note；有值才出，§10.3／§12） */}
         {race.photographerNote && (
           <Section title="攝影收費服務說明" icon={<Camera size={15} />}>
@@ -335,13 +394,6 @@ export default async function RacePage({ params }: PageProps) {
         {feeText && (
           <Section title="費用說明" icon={<Wallet size={15} />}>
             <FreeText text={feeText} />
-          </Section>
-        )}
-
-        {/* 7. 注意事項 */}
-        {race.notice && (
-          <Section title="注意事項" icon={<Info size={15} />}>
-            <FreeText text={race.notice} />
           </Section>
         )}
 

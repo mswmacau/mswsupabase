@@ -49,6 +49,14 @@ import {
 } from "@/lib/admin-form-validation";
 import { AssetUploader } from "@/components/AssetUploader";
 import { AlbumLinksEditor } from "./AlbumLinksEditor";
+import { RaceNoticesEditor } from "./RaceNoticesEditor";
+import {
+  RACE_NOTICES_MAX_CHARS,
+  parseRaceBody,
+  serializeRaceNotices,
+  serializedNoticesLength,
+  type RaceNoticeItem,
+} from "@/lib/race-notices";
 import {
   RACE_STATUS_OPTIONS,
   deadlineApiToInput,
@@ -80,6 +88,8 @@ interface FormState {
   logistics: string;
   /** 攝影收費服務說明（events.photographer_note，≤1000；前台有值才顯示） */
   photographerNote: string;
+  /** 多項目賽前須知與注意事項（序列化存於既有 events.body，≤5000） */
+  notices: RaceNoticeItem[];
   notice: string;
   albumUrl: string;
   albumLabel: string;
@@ -103,6 +113,7 @@ function emptyForm(): FormState {
     fee: "",
     logistics: "",
     photographerNote: "",
+    notices: [],
     notice: "",
     albumUrl: "",
     albumLabel: "",
@@ -113,6 +124,13 @@ function emptyForm(): FormState {
 }
 
 function formFromRace(race: AdminRace): FormState {
+  const parsedBody = parseRaceBody(race.body);
+  const initialNotices: RaceNoticeItem[] =
+    parsedBody.notices.length > 0
+      ? parsedBody.notices
+      : parsedBody.legacyText
+        ? [{ id: "legacy-1", title: "賽事說明", content: parsedBody.legacyText }]
+        : [];
   return {
     title: race.title,
     startDate: race.event_date,
@@ -126,6 +144,7 @@ function formFromRace(race: AdminRace): FormState {
     fee: race.fee_cents ? String(race.fee_cents / 100) : "",
     logistics: race.logistics_note ?? "",
     photographerNote: race.photographer_note ?? "",
+    notices: initialNotices,
     notice: race.registration_note ?? "",
     albumUrl: race.album_url ?? "",
     albumLabel: race.album_label ?? "",
@@ -203,6 +222,7 @@ export function RaceForm({ mode, race, onClose, onSaved }: RaceFormProps) {
         form.logistics.trim() === "" ? null : form.logistics.trim(),
       photographer_note:
         form.photographerNote.trim() === "" ? null : form.photographerNote.trim(),
+      body: serializeRaceNotices(form.notices),
       registration_note:
         form.notice.trim() === "" ? null : form.notice.trim(),
       album_url: form.albumUrl.trim() === "" ? null : form.albumUrl.trim(),
@@ -242,6 +262,14 @@ export function RaceForm({ mode, race, onClose, onSaved }: RaceFormProps) {
     }
     if (form.photographerNote.trim().length > 1000) {
       out.photographer_note = "攝影收費服務說明最多 1000 個字。";
+    }
+    const nonEmptyNotices = form.notices.filter(
+      (n) => n.title.trim() !== "" || n.content.trim() !== ""
+    );
+    if (nonEmptyNotices.some((n) => n.title.trim() === "")) {
+      out.body = "每個注意事項項目都必須填寫標題（或刪除空白項目）。";
+    } else if (serializedNoticesLength(form.notices) > RACE_NOTICES_MAX_CHARS) {
+      out.body = `賽前須知與注意事項總長度超出上限（最多 ${RACE_NOTICES_MAX_CHARS} 字），請稍微精簡內容。`;
     }
     if (form.assembly.trim().length > 20) {
       out.start_time = "集合與出發最多 20 個字。";
@@ -549,6 +577,13 @@ export function RaceForm({ mode, race, onClose, onSaved }: RaceFormProps) {
               </p>
               <FieldError message={fields.photographer_note} />
             </div>
+
+            {/* 賽前須知與注意事項（多項目自由新增，所有賽事通用；存於既有 events.body） */}
+            <RaceNoticesEditor
+              items={form.notices}
+              onChange={(next) => setField("notices", next)}
+              error={fields.body}
+            />
           </section>
 
           {/* ───────────── 第三段：進階（預設收合）───────────── */}
