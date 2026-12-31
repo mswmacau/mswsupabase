@@ -48,10 +48,12 @@ import { Loader2 } from "lucide-react";
 import { AdminModal } from "@/components/admin/ui";
 
 /**
- * "dual"：21:9＋4:3 兩張；"square"：1:1 一張（Logo 用）；
- * "coach"：教練卡照片 3:4（900×1200）＋頭像 1:1（512×512）兩張（2026-12-18）
+ * "dual"：21:9＋4:3 兩張（HYROX／橫幅輪播）；
+ * "hero"：首頁全幅電影感背景 16:9（1920×1080）＋手機直式 3:4（900×1200）；
+ * "square"：1:1 一張（Logo 用）；
+ * "coach"：教練卡照片 3:4（900×1200）＋頭像 1:1（512×512）兩張
  */
-export type ImageCropMode = "dual" | "square" | "coach";
+export type ImageCropMode = "dual" | "hero" | "square" | "coach";
 
 /**
  * 裁剪結果；desktop 一律有值。
@@ -82,12 +84,34 @@ interface FrameSpec {
 
 const DUAL_FRAMES: readonly FrameSpec[] = [
   /*
-   * 2026-12-03：首頁輪播桌面顯示由 16:9 改為 21:9（ISSUE-28 的桌面取景問題）。
-   * 裁切框同步改成 21:9，站主在後台框到的範圍＝前台實際看到的範圍。
-   * 舊圖仍是 16:9，前台會被上下再裁一點，重新上傳／重裁一次即可對齊。
+   * 橫幅輪播（例如 HYROX 頁）維持 21:9 桌面 ＋ 4:3 手機。
    */
   { key: "desktop", w: 1680, h: 720, label: "電腦版 21:9 選取範圍", short: "電腦版" },
   { key: "mobile", w: 1200, h: 900, label: "手機版 4:3 選取範圍", short: "手機版" },
+];
+
+const HERO_FRAMES: readonly FrameSpec[] = [
+  /*
+   * 首頁全幅電影感 Hero 背景（Direction E）：
+   *   · 電腦全幅 1440×812 ≈ 16:9（輸出 1920×1080 高清寬螢幕）
+   *   · 手機全幅 390×780 直式取景，用 3:4 直式（輸出 900×1200）保留主體不裁切過頭
+   */
+  {
+    key: "desktop",
+    w: 1920,
+    h: 1080,
+    label: "電腦版全幅背景 16:9 選取範圍",
+    short: "電腦版 16:9",
+    caption: "電腦版全幅背景 16:9 · 輸出 1920×1080",
+  },
+  {
+    key: "mobile",
+    w: 900,
+    h: 1200,
+    label: "手機版全幅背景 3:4 直式選取範圍",
+    short: "手機版 3:4",
+    caption: "手機版全幅背景 3:4 直式 · 輸出 900×1200",
+  },
 ];
 
 const SQUARE_FRAMES: readonly FrameSpec[] = [
@@ -274,7 +298,9 @@ export function ImageCropDialog({
       ? SQUARE_FRAMES
       : mode === "coach"
         ? COACH_FRAMES
-        : DUAL_FRAMES;
+        : mode === "hero"
+          ? HERO_FRAMES
+          : DUAL_FRAMES;
 
   /**
    * objectURL：在第一次渲染時建立，卸載時 revoke（避免記憶體持續增長）。
@@ -660,7 +686,9 @@ export function ImageCropDialog({
               ? "mx-auto w-full max-w-[240px]"
               : mode === "coach"
                 ? "grid grid-cols-1 gap-3 sm:grid-cols-[3fr_4fr]"
-                : "grid grid-cols-1 gap-3 sm:grid-cols-[3fr_2fr]"
+                : mode === "hero"
+                  ? "grid grid-cols-1 items-start gap-4 sm:grid-cols-[16fr_9fr]"
+                  : "grid grid-cols-1 gap-3 sm:grid-cols-[3fr_2fr]"
           }
         >
           {frames.map(renderBox)}

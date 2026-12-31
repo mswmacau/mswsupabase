@@ -32,8 +32,7 @@ export default async function AdminSlidesPage() {
       <div>
         <h2 className="text-2xl font-bold">首頁輪播</h2>
         <p className="mt-2 text-sm leading-relaxed text-white/75">
-          上傳首頁形象圖並調整顯示順序。輪播出現在首頁主視覺下方，
-          停用或未到排程時間的圖片不會顯示給訪客。
+          上傳首頁全幅電影感 Hero 背景輪播圖（自動裁剪電腦 16:9 ＋ 手機 3:4 直式）或 HYROX 頁輪播圖並調整順序；停用或未到排程時間的圖片不會顯示給訪客。
         </p>
       </div>
 

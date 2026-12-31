@@ -376,8 +376,8 @@ export function SettingsForm({ initialTheme }: { initialTheme: SiteTheme }) {
                 setField("hero_bg_mobile_path", mobilePath ?? null);
               }}
               aspect="16/9"
-              cropMode="dual"
-              hint="首頁大圖背景；建議 1600×900 以上，留空則使用預設漸層背景。"
+              cropMode="hero"
+              hint="首頁全幅電影感大圖背景；裁剪時會同時輸出電腦 16:9（1920×1080）與手機 3:4 直式（900×1200），留空則使用首頁輪播或預設暗色背景。"
             />
             <FieldHint>影響：首頁最上方大圖區的背景照片。</FieldHint>
             {fields.hero_bg_path && (

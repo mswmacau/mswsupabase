@@ -945,13 +945,13 @@ export function SlidesManager({ initialSlides }: { initialSlides: HomeSlide[] })
         </ul>
       )}
 
-      {/* ===== 裁剪彈窗（逐張；一次裁出 16:9 桌面 ＋ 4:3 手機） ===== */}
+      {/* ===== 裁剪彈窗（首頁全幅背景：16:9 電腦＋3:4 手機直式；HYROX 橫幅：21:9＋4:3） ===== */}
       {cropFile && (
         <ImageCropDialog
           // id 每張圖都不同：換圖就換實例，objectURL／縮放／中心點全部重來
           key={cropFile.id}
           file={cropFile.file}
-          mode="dual"
+          mode={placement === "home" ? "hero" : "dual"}
           onCancel={() => finishCrop(null)}
           onConfirm={(result) => finishCrop(result)}
         />
