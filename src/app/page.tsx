@@ -489,6 +489,58 @@ export default async function HomePage({
   const heroBgUrl = publicAssetUrl(heroBgPair.src);
   const heroBgMobileUrl = publicAssetUrl(heroBgPair.mobileSrc);
   const heroOverlayOpacity = theme.hero_overlay_opacity;
+  const logoUrl = publicAssetUrl(theme.logo_path);
+
+  const HOME_DISCIPLINES = [
+    {
+      no: "01",
+      title: "街健基礎力量",
+      en: "CALISTHENICS STRENGTH",
+      color: "#639922",
+      desc: "引體向上、雙槓臂屈伸與核心控制，打造紮實自重力量底座。",
+      href: "/training",
+    },
+    {
+      no: "02",
+      title: "街健花式動態",
+      en: "FREESTYLE & SKILLS",
+      color: "#1D9E75",
+      desc: "雙力臂、俄式挺身、前水平等高階街頭健身動作系統訓練。",
+      href: "/training",
+    },
+    {
+      no: "03",
+      title: "HYROX 專項訓練",
+      en: "ENGINE / POWER / FOUNDATION",
+      color: "#EF9F27",
+      desc: "官方認證場館課表，全面強化 8 大功能站與轉場配速。",
+      href: "/hyrox",
+    },
+    {
+      no: "04",
+      title: "Running Club",
+      en: "MONTHLY 300KM CLUB",
+      color: "#378ADD",
+      desc: "社區約跑與月度里程挑戰，每一公里累積積分換獎賞。",
+      href: "/run",
+    },
+    {
+      no: "05",
+      title: "HYROX Elite / 內訓",
+      en: "ELITE SQUAD",
+      color: "#534AB7",
+      desc: "針對澳門與大灣區 HYROX 賽事的高強度比賽節奏模擬。",
+      href: "/races",
+    },
+    {
+      no: "06",
+      title: "戶外 HYROX 專場",
+      en: "OUTDOOR CHALLENGE",
+      color: "#F9761F",
+      desc: "走出室內、真實戶外體能對決，團隊接力與個人實戰測試。",
+      href: "/hyrox",
+    },
+  ] as const;
 
   /**
    * 輪播有冇實際可顯示嘅圖（與 SlideCarousel 內部同一套過濾：組不出公開網址就當冇）。
@@ -589,16 +641,12 @@ export default async function HomePage({
         </>
       )}
 
-      {/* 單側大光暈（只在右上，刻意不對稱） */}
+      {/* Direction E 競技場俐落光影與紅線幾何（去除 AI 模糊大光球） */}
+      <div aria-hidden className="arena-hero-accent pointer-events-none absolute inset-0" />
       <div
-        className="pointer-events-none absolute -right-[22%] -top-[32%] h-[760px] w-[760px] rounded-full blur-[140px]"
-        style={{
-          background:
-            "radial-gradient(circle, color-mix(in srgb, var(--color-cobalt) 78%, transparent), transparent 66%)",
-          opacity: 0.5,
-        }}
+        aria-hidden
+        className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-vital via-vital-bright/60 to-transparent"
       />
-      {/* 左下用幾何色塊代替第二顆光暈，避免左右對稱 */}
       <div className="clip-notch pointer-events-none absolute -bottom-10 -left-20 h-72 w-72 bg-vital/10" />
 
       {/* 手工質感：細網格 + 噪點 */}
@@ -650,6 +698,22 @@ export default async function HomePage({
             <div className="lg:grid lg:grid-cols-12 lg:items-end lg:gap-8">
               {/* 標題欄 */}
               <div className="min-w-0 lg:col-span-7">
+                {/* Direction E 競技場 HUD 識別標籤 */}
+                <div
+                  className="mb-3 flex flex-wrap items-center gap-2.5"
+                  data-fx-reveal
+                  style={fxDelay(0.08)}
+                >
+                  <span className="eyebrow">MACAU STREET WORKOUT</span>
+                  <span className="cinema-hud-badge font-mono">
+                    <span
+                      aria-hidden
+                      className="h-1.5 w-1.5 rounded-full bg-vital-bright"
+                    />
+                    HYROX OFFICIAL AFFILIATE · EST. 2026
+                  </span>
+                </div>
+
                 {/* h1 本身就是視覺主標：display-hero 掛在 h1 上，
                     內層 span 只負責換行與顏色（字級／字重由 h1 繼承）。
                     描邊副本改用 data-dup + ::before 產生，避免同一串字
@@ -736,11 +800,63 @@ export default async function HomePage({
               )}
             </div>
 
-            {/* 賽事推廣帶（站主要求：hero 內部、標題與標語下方附近、最醒目）。
-                位置刻意放在 CTA 之後、hero 結束之前：不與主 CTA 爭第一眼，
-                但仍在首屏。沒有賽事時 RacePromoBand 回傳 null，
-                不留空 div、不留 margin —— 主頁總高與改動前一致。 */}
+            {/* 賽事推廣帶（站主要求：hero 內部、標題與標語下方附近、最醒目）。 */}
             <RacePromoBand race={promoRace} />
+
+            {/* Direction E 競技場碼錶數據帶（玻璃金屬質感、三欄關鍵指標） */}
+            <div
+              className="cinema-telemetry-strip mt-6 grid grid-cols-1 divide-y divide-white/10 rounded-xl sm:grid-cols-3 sm:divide-x sm:divide-y-0 md:mt-8"
+              data-fx="tilt"
+              data-glare="cobalt"
+              data-tilt-max="3"
+            >
+              <div className="px-4 py-3.5 md:px-5 md:py-4">
+                <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.2em] text-white/55">
+                  <span aria-hidden className="h-1.5 w-1.5 bg-vital-bright" />
+                  MONTHLY TARGET
+                </div>
+                <div className="mt-1.5 flex items-baseline gap-2">
+                  <span className="stat-figure text-2xl text-white md:text-3xl">
+                    {pointRules.monthlyGoalKm}
+                  </span>
+                  <span className="font-mono text-xs font-bold uppercase text-vital-bright">
+                    KM / MONTH
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] text-white/55">
+                  月度跑步達標即享 +{pointRules.monthlyBonus} 額外獎分
+                </p>
+              </div>
+              <div className="px-4 py-3.5 md:px-5 md:py-4">
+                <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.2em] text-white/55">
+                  <span aria-hidden className="h-1.5 w-1.5 bg-cobalt-bright" />
+                  OFFICIAL AFFILIATE
+                </div>
+                <div className="mt-1.5 text-lg font-black tracking-tight text-white md:text-xl">
+                  HYROX 官方認證場館
+                </div>
+                <p className="mt-1 text-[11px] text-white/55">
+                  澳門街頭健身 × 功能體能賽事基地
+                </p>
+              </div>
+              <div className="px-4 py-3.5 md:px-5 md:py-4">
+                <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.2em] text-white/55">
+                  <span aria-hidden className="h-1.5 w-1.5 bg-emerald-400" />
+                  COMMUNITY ENGINE
+                </div>
+                <div className="mt-1.5 flex items-baseline gap-2">
+                  <span className="stat-figure text-2xl text-white md:text-3xl">
+                    {formatKm(stats.total_km)}
+                  </span>
+                  <span className="font-mono text-xs font-bold uppercase text-accent-blue">
+                    TOTAL KM
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] text-white/55">
+                  {stats.members} 位會員 · {stats.total_sessions} 場已開訓練
+                </p>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -856,21 +972,38 @@ export default async function HomePage({
           </h2>
         </div>
 
-        <div className="pub-head-body border-t border-white/10">
+        <div
+          className="pub-head-body grid gap-4 md:grid-cols-3"
+          data-fx="spotlight-grid"
+        >
           {features.map((f) => (
             <div
               key={f.no}
-              className="group -mx-4 border-b border-white/10 px-4 py-4 transition-colors hover:bg-white/[0.03] lg:grid lg:grid-cols-[7rem_1fr_1.1fr] lg:items-center lg:gap-10 lg:py-8"
+              data-fx="tilt"
+              data-tilt-max="6"
+              className="cinema-card clip-notch-br group relative flex flex-col justify-between overflow-hidden p-6 md:p-7"
             >
-              <div className="pub-ghost-figure text-white/25 transition-colors group-hover:text-vital-bright">
-                {f.no}
+              <span
+                aria-hidden
+                className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-vital via-vital-bright/60 to-transparent opacity-80"
+              />
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="stat-figure text-4xl text-vital-bright/85 md:text-5xl">
+                    {f.no}
+                  </span>
+                  <span className="font-mono text-[10px] font-bold uppercase tracking-[0.22em] text-white/35">
+                    MSW DRIVE
+                  </span>
+                </div>
+                <h3 className="mt-5 text-xl font-black tracking-tight text-white md:text-2xl">
+                  {f.title}
+                </h3>
+                <p className="mt-3 text-sm leading-relaxed text-white/70">
+                  {f.desc}
+                </p>
               </div>
-              <h3 className="mt-2 text-xl font-black tracking-tight md:text-2xl lg:mt-0 lg:text-3xl">
-                {f.title}
-              </h3>
-              <p className="mt-2 text-sm leading-snug text-white/70 md:leading-relaxed lg:mt-0 lg:max-w-md">
-                {f.desc}
-              </p>
+              <div className="mt-6 h-px w-12 bg-white/15 transition-all duration-300 group-hover:w-20 group-hover:bg-vital-bright" />
             </div>
           ))}
         </div>
@@ -908,33 +1041,48 @@ export default async function HomePage({
 
         <div className="lg:col-span-7">
           {leaders.length ? (
-            <ol className="border-t border-white/10">
-              {leaders.map((l, i) => (
-                <li
-                  key={`home-leader-${i + 1}`}
-                  className="group flex items-center gap-4 border-b border-white/10 py-3.5 md:gap-5 md:py-5"
-                >
-                  <span className="stat-figure w-10 shrink-0 text-2xl text-white/25 transition-colors group-hover:text-vital-bright md:w-12 md:text-4xl">
-                    {String(i + 1).padStart(2, "0")}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-base font-semibold">
-                      {l.name}
+            <ol className="space-y-2.5">
+              {leaders.map((l, i) => {
+                const medal =
+                  i === 0
+                    ? { text: "text-gold", border: "border-gold/45", glare: "gold" as const }
+                    : i === 1
+                      ? { text: "text-silver", border: "border-silver/35", glare: "silver" as const }
+                      : i === 2
+                        ? { text: "text-bronze", border: "border-bronze/35", glare: "bronze" as const }
+                        : { text: "text-white/40", border: "border-white/10", glare: undefined };
+                return (
+                  <li
+                    key={`home-leader-${i + 1}`}
+                    data-fx="tilt"
+                    data-glare={medal.glare}
+                    data-tilt-max="4"
+                    className={`cinema-card group flex items-center gap-4 rounded-xl px-4 py-3.5 md:gap-5 md:px-5 md:py-4 ${medal.border}`}
+                  >
+                    <span
+                      className={`stat-figure w-10 shrink-0 text-2xl md:w-12 md:text-3xl ${medal.text}`}
+                    >
+                      {String(i + 1).padStart(2, "0")}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-base font-bold text-white">
+                        {l.name}
+                      </div>
+                      <div className="mt-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-white/50">
+                        {l.runs} 次提交 · {l.points} 積分
+                      </div>
                     </div>
-                    <div className="mt-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-white/50">
-                      {l.runs} 次提交 · {l.points} 積分
+                    <div className="shrink-0 text-right">
+                      <div className="stat-figure text-xl text-white md:text-2xl">
+                        {formatKm(l.total_km)}
+                      </div>
+                      <div className="text-accent-blue text-[11px] font-semibold uppercase tracking-[0.22em]">
+                        km
+                      </div>
                     </div>
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <div className="stat-figure text-xl text-white md:text-2xl">
-                      {formatKm(l.total_km)}
-                    </div>
-                    <div className="text-accent-blue text-[11px] font-semibold uppercase tracking-[0.22em]">
-                      km
-                    </div>
-                  </div>
-                </li>
-              ))}
+                  </li>
+                );
+              })}
             </ol>
           ) : (
             <div className="border-y border-white/10 px-6 py-10 text-center text-sm text-white/70 md:py-14">
@@ -1058,6 +1206,82 @@ export default async function HomePage({
             本月班表尚未公布，公布後會出現在這裡。
           </p>
         )}
+
+        {/* 六大訓練項目：手機橫滑卡槽（01–06）、桌面 3 欄立體聚焦卡（暫以 MSW Logo 徽章呈現） */}
+        <div className="mt-12 border-t border-white/10 pt-10 md:mt-16 md:pt-12">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <span className="eyebrow">Training Disciplines</span>
+              <h3 className="mt-2 text-2xl font-black tracking-tight text-white md:text-3xl">
+                六大核心訓練項目
+              </h3>
+            </div>
+            <span className="font-mono text-[11px] text-white/45 md:hidden">
+              ← 左右滑動 01–06 →
+            </span>
+          </div>
+
+          <div
+            data-fx="spotlight-grid"
+            className="-mx-5 mt-6 flex snap-x snap-mandatory gap-4 overflow-x-auto px-5 pb-3 md:mx-0 md:grid md:grid-cols-3 md:overflow-visible md:px-0 md:pb-0"
+          >
+            {HOME_DISCIPLINES.map((item) => (
+              <Link
+                key={item.no}
+                href={item.href}
+                data-fx="tilt"
+                data-tilt-max="6"
+                className="cinema-card clip-notch-br group relative flex w-[272px] shrink-0 snap-start flex-col overflow-hidden md:w-auto"
+              >
+                <span
+                  aria-hidden
+                  className="pointer-events-none absolute inset-x-0 top-0 h-[3px]"
+                  style={{ backgroundColor: item.color }}
+                />
+                {/* MSW Logo 預設形象區（待日後補上實拍圖前保持一致專業質感） */}
+                <div className="relative flex h-28 items-center justify-between overflow-hidden border-b border-white/10 bg-gradient-to-br from-[#171923] via-[#101116] to-[#0a0a0c] px-5">
+                  <div aria-hidden className="grid-lines absolute inset-0 opacity-45" />
+                  <span className="relative stat-figure text-3xl text-white/20">
+                    {item.no}
+                  </span>
+                  {logoUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={logoUrl}
+                      alt="MSW 街健館"
+                      width={64}
+                      height={64}
+                      decoding="async"
+                      className="relative h-14 w-14 object-contain opacity-90 drop-shadow-[0_8px_20px_rgba(0,0,0,0.65)] transition-transform duration-300 group-hover:scale-105"
+                    />
+                  ) : (
+                    <span className="relative clip-notch flex h-12 w-12 items-center justify-center bg-vital text-xs font-black text-white">
+                      MSW
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-1 flex-col p-5">
+                  <span
+                    className="font-mono text-[10px] font-bold uppercase tracking-[0.18em]"
+                    style={{ color: item.color }}
+                  >
+                    {item.en}
+                  </span>
+                  <h4 className="mt-1.5 text-lg font-black tracking-tight text-white">
+                    {item.title}
+                  </h4>
+                  <p className="mt-2 text-xs leading-relaxed text-white/65">
+                    {item.desc}
+                  </p>
+                  <span className="mt-auto inline-flex items-center gap-1.5 pt-4 text-xs font-semibold text-white/75 transition group-hover:text-vital-bright">
+                    查看場次 <ArrowRight size={14} aria-hidden />
+                  </span>
+                </div>
+              </Link>
+            ))}
+          </div>
+        </div>
 
         <div className="mt-6">
           <Link href="/events" className="btn-base btn-ghost btn-slab min-h-11">

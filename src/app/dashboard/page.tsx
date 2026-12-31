@@ -50,7 +50,8 @@ import { getPointRules } from "@/lib/queries";
 import { currentMonth, formatDate, formatKm, monthLabel, todayISO, weekdayLabel } from "@/lib/utils";
 import { PaymentBadge } from "@/components/hyrox/PaymentBadge";
 import { eventDateValue, feeLabel, pickNextEvent } from "@/components/hyrox/shared";
-import { DashboardCockpit } from "./_components/DashboardCockpit";
+import { DashboardCockpit, type ActivityDayPoint } from "./_components/DashboardCockpit";
+import { shiftISODate } from "@/lib/queries";
 
 export const dynamic = "force-dynamic";
 
@@ -143,6 +144,28 @@ export default async function DashboardPage() {
   }
 
   const activeCoupons = coupons.filter((c) => c.status === "active").length;
+  // 近 28 天訓練活躍度熱圖資料（由真實跑步提交與簽到紀錄彙總，純讀取）
+  const today = todayISO();
+  const kmByDate = new Map<string, number>();
+  for (const s of submissions) {
+    if (s.status === "rejected") continue;
+    const d = (s.created_at ?? "").slice(0, 10);
+    if (d) kmByDate.set(d, (kmByDate.get(d) ?? 0) + Number(s.km ?? 0));
+  }
+  const checkinsByDate = new Map<string, number>();
+  for (const c of checkins) {
+    if (c.status === "rejected" || c.status === "cancelled") continue;
+    const d = (c.session?.session_date ?? c.created_at ?? "").slice(0, 10);
+    if (d) checkinsByDate.set(d, (checkinsByDate.get(d) ?? 0) + 1);
+  }
+  const activityDays: ActivityDayPoint[] = Array.from({ length: 28 }, (_, i) => {
+    const date = shiftISODate(today, -(27 - i));
+    return {
+      date,
+      km: kmByDate.get(date) ?? 0,
+      checkins: checkinsByDate.get(date) ?? 0,
+    };
+  });
   // ISSUE-16：積分規則以 DB 為準（後台改了就生效），讀不到才回落 config 預設
   const pointRules = await getPointRules();
   const goal = pointRules.monthlyGoalKm;
@@ -239,6 +262,7 @@ export default async function DashboardPage() {
         <DashboardCockpit
           racesCount={myRaces.filter((r) => r.status !== "cancelled").length}
           couponsCount={activeCoupons}
+          activityDays={activityDays}
           overviewSlot={
             <>
               {/* ===== 不對稱 Bento：積分／里程用超大數字主導 ===== */}

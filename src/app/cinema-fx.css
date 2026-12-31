@@ -240,11 +240,54 @@
 /* ---------- Direction E Architectural Arena Surface (Anti-AI-Slop) ---------- */
 .arena-hero-accent {
   background:
-    linear-gradient(135deg, rgba(227, 0, 27, 0.14) 0%, transparent 46%),
-    linear-gradient(315deg, rgba(0, 87, 255, 0.12) 0%, transparent 48%);
+    radial-gradient(ellipse 70% 55% at 88% 12%, rgba(227, 0, 27, 0.16) 0%, transparent 62%),
+    radial-gradient(ellipse 55% 45% at 12% 88%, rgba(0, 87, 255, 0.13) 0%, transparent 60%),
+    linear-gradient(180deg, rgba(10, 10, 12, 0.2) 0%, rgba(10, 10, 12, 0.85) 100%);
 }
 
-/* ---------- App-Grade Mobile Fixed Bottom Navigation Bar (< 1024px) ---------- */
+.cinema-card {
+  position: relative;
+  background: linear-gradient(
+    158deg,
+    rgba(28, 30, 38, 0.92) 0%,
+    rgba(16, 17, 22, 0.96) 58%,
+    rgba(11, 12, 16, 0.98) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 20px 44px -22px rgba(0, 0, 0, 0.85);
+}
+
+.cinema-telemetry-strip {
+  background: linear-gradient(
+    180deg,
+    rgba(24, 26, 34, 0.82) 0%,
+    rgba(12, 13, 18, 0.9) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 20px 40px -24px rgba(0, 0, 0, 0.85);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.cinema-hud-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(12, 13, 18, 0.72);
+  padding: 5px 11px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.76);
+}
+
+/* ---------- App-Grade Mobile & Touch-Tablet Fixed Bottom Navigation Bar ---------- */
 .msw-bottom-nav {
   position: fixed;
   left: 0;
@@ -256,14 +299,15 @@
   align-items: stretch;
   height: calc(64px + env(safe-area-inset-bottom, 0px));
   padding: 0 4px env(safe-area-inset-bottom, 0px);
-  background: rgba(12, 12, 15, 0.94);
+  background: rgba(10, 10, 14, 0.95);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
-  border-top: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.55);
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.58);
 }
 
-@media (min-width: 1024px) {
+/* 只在「桌面滑鼠大屏」隱藏；手機與平板／摺疊機觸控畫面一律保留底部 5 鍵導覽 */
+@media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
   .msw-bottom-nav {
     display: none;
   }
