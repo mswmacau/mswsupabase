@@ -42,21 +42,21 @@ export function RacePromoBand({ race }: Props) {
 
   return (
     <div
-      className="relative mt-6 overflow-hidden border border-white/12 border-l-2 border-l-vital bg-white/[0.035] px-3.5 py-2.5 md:mt-8 md:px-5 md:py-3"
+      className="cinema-card relative overflow-hidden border-l-2 border-l-vital px-4 py-3.5 md:px-5 md:py-4"
       data-race-promo
       data-fx="tilt"
       data-tilt-max="4"
       data-fx-reveal
       style={fxDelay(0.62)}
     >
-      <div className="flex flex-col gap-2 md:flex-row md:items-center md:gap-5">
+      <div className="flex flex-col gap-3 md:flex-row md:items-center md:gap-5">
         {/* 文字區：所有子項都 min-w-0，否則 truncate 在 flex 內不生效 */}
         <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-baseline gap-2">
-            <span className="flex-shrink-0 text-[10px] font-bold uppercase tracking-[0.2em] text-vital-bright">
-              HYROX
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <span className="clip-slab shrink-0 bg-vital px-2 py-0.5 text-[10px] font-black uppercase tracking-[0.16em] text-white">
+              HYROX RACE
             </span>
-            <span className="min-w-0 truncate text-[15px] font-bold leading-tight text-white">
+            <span className="min-w-0 truncate text-[15px] font-black leading-tight text-white md:text-base">
               {displayTitle}
             </span>
           </div>

@@ -3,8 +3,8 @@ import { Fragment } from "react";
 import Link from "next/link";
 import { ArrowRight, ChevronLeft, ChevronRight, Trophy } from "lucide-react";
 import { BrandIntro } from "@/components/BrandIntro";
-/* 首頁圖片輪播：資料由後台 /admin/slides 維護（表 public.home_slides） */
-import { SlideCarousel } from "@/components/home/SlideCarousel";
+/* 首頁電影感全幅背景輪播：資料由後台 /admin/slides 維護（表 public.home_slides） */
+import { CinemaHeroBackdrop } from "@/components/home/CinemaHeroBackdrop";
 import { getActiveSlides } from "@/lib/home-slides";
 import {
   getAvailableMonths,
@@ -62,8 +62,6 @@ import { MarqueeBoost } from "@/components/fx/home/MarqueeBoost";
 import { HoverFx } from "@/components/fx/home/HoverFx";
 import { ScrubText } from "@/components/fx/home/ScrubText";
 import { DriftWord } from "@/components/fx/home/DriftWord";
-/** E05 Hero 背景圖單層視差：沿用 useRafScroll，零依賴、冇新增 scroll listener */
-import { HeroParallax } from "@/components/fx/home/HeroParallax";
 import { StatCountUp } from "@/components/fx/home/StatCountUp";
 
 export const dynamic = "force-dynamic";
@@ -488,7 +486,6 @@ export default async function HomePage({
   const heroBgPair = pickImagePair(theme.hero_bg_path, theme.hero_bg_mobile_path);
   const heroBgUrl = publicAssetUrl(heroBgPair.src);
   const heroBgMobileUrl = publicAssetUrl(heroBgPair.mobileSrc);
-  const heroOverlayOpacity = theme.hero_overlay_opacity;
   const logoUrl = publicAssetUrl(theme.logo_path);
 
   const HOME_DISCIPLINES = [
@@ -541,13 +538,6 @@ export default async function HomePage({
       href: "/hyrox",
     },
   ] as const;
-
-  /**
-   * 輪播有冇實際可顯示嘅圖（與 SlideCarousel 內部同一套過濾：組不出公開網址就當冇）。
-   * 用途：輪播本身會回 null，但外面嗰層留白容器仍然會佔高度，
-   * 所以要喺呢邊先判斷，冇圖就整塊（連留白）都唔渲染。
-   */
-  const hasSlides = slides.some((slide) => Boolean(publicAssetUrl(slide.path)));
 
   // H-15 背景漂移大字：用既有品牌字串做裝飾（aria-hidden，唔新增文案）。
   // T-4：英文名改讀 site_theme.brand_name_en（Nav/Footer 同源），回落 BRAND.nameEn。
@@ -608,281 +598,197 @@ export default async function HomePage({
      渲染順序由 HOME_SECTION_ORDER 決定） ============ */
 
   const heroSection = (
-    <section
-      className="pub-shell pub-band-0 relative overflow-hidden border-b border-ink-line"
-      data-fx-hero
-    >
-      {heroBgUrl && (
-        <>
-          {/* E05：背景圖單層視差。JS 冇跑就係原本位置（無 transform）、100% 可見 */}
-          <HeroParallax>
-            {heroBgMobileUrl ? (
-              <>
-                <div
-                  className="absolute inset-0 hidden bg-center bg-cover md:block"
-                  style={{ backgroundImage: `url("${heroBgUrl}")` }}
-                />
-                <div
-                  className="absolute inset-0 bg-center bg-cover md:hidden"
-                  style={{ backgroundImage: `url("${heroBgMobileUrl}")` }}
-                />
-              </>
-            ) : (
+    <>
+      <section
+        className="pub-shell pub-band-0 relative flex min-h-[calc(100svh-56px)] flex-col justify-end overflow-hidden border-b border-ink-line md:min-h-[min(86vh,820px)]"
+        data-fx-hero
+      >
+        {/* Direction E 全幅電影感實景背景輪播（後台 home_slides 直轉全幅電影背景＋暗角遮罩） */}
+        <CinemaHeroBackdrop
+          slides={slides}
+          fallbackDesktopUrl={heroBgUrl}
+          fallbackMobileUrl={heroBgMobileUrl}
+        />
+
+        {/* 細網格與電影感噪點 */}
+        <div className="grid-lines pointer-events-none absolute inset-0 z-[2] opacity-40" />
+        <div className="noise-overlay z-[2]" />
+
+        <div className="container-msw relative z-10 pb-8 pt-24 md:pb-12 md:pt-32">
+          <div className="grid grid-cols-1 items-end gap-6 lg:grid-cols-[28px_minmax(0,1fr)]">
+            {/* 桌面左側豎排飾線 */}
+            <div className="hidden flex-col items-center gap-3 pb-2 lg:flex" aria-hidden>
+              <span className="h-14 w-px bg-gradient-to-b from-vital-bright to-white/15" />
+              <span className="vlabel text-white/45">Macau · Est. 2026</span>
+            </div>
+
+            <div className="min-w-0 max-w-[820px]">
+              {/* Direction E 競技場 HUD 識別列 */}
               <div
-                className="absolute inset-0 bg-center bg-cover"
-                style={{ backgroundImage: `url("${heroBgUrl}")` }}
-              />
-            )}
-          </HeroParallax>
-          <div
-            className="absolute inset-0 bg-ink"
-            style={{ opacity: heroOverlayOpacity }}
-          />
-        </>
-      )}
+                className="flex flex-wrap items-center gap-2.5"
+                data-fx-reveal
+                style={fxDelay(0.06)}
+              >
+                <span className="eyebrow">MACAU STREET WORKOUT</span>
+                <span className="cinema-hud-badge font-mono">
+                  HYROX OFFICIAL TRAINING CLUB
+                </span>
+              </div>
 
-      {/* Direction E 競技場俐落光影與紅線幾何（去除 AI 模糊大光球） */}
-      <div aria-hidden className="arena-hero-accent pointer-events-none absolute inset-0" />
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-vital via-vital-bright/60 to-transparent"
-      />
-      <div className="clip-notch pointer-events-none absolute -bottom-10 -left-20 h-72 w-72 bg-vital/10" />
+              {/* 俐落兩行電影感主標題（純白＋活力紅，去除舊版雜亂雙重描邊） */}
+              <h1
+                className="mt-4 text-[2.25rem] font-black leading-[1.12] tracking-[-0.03em] text-white drop-shadow-[0_8px_28px_rgba(0,0,0,0.65)] sm:text-5xl lg:text-[4.25rem]"
+                data-fx-reveal
+                style={fxDelay(0.14)}
+              >
+                <span className="block">{content.hero.title_line1}</span>
+                <span className="mt-1 block text-vital-bright">
+                  {content.hero.title_line2}
+                </span>
+              </h1>
 
-      {/* 手工質感：細網格 + 噪點 */}
-      <div className="grid-lines absolute inset-0" />
-      <div className="noise-overlay" />
+              {/* 簡介緊貼標題下方（單欄集中閱讀，對齊預覽圖） */}
+              <p
+                className="mt-4 max-w-[580px] break-words text-[15px] leading-[1.72] text-white/85 sm:text-base"
+                data-fx-reveal
+                style={fxDelay(0.24)}
+              >
+                {renderHeroDesc(content.hero.desc, pointRules.monthlyGoalKm)}
+              </p>
 
-      {/* 首頁圖片輪播：主標題之前、導覽列之下。
-          包一層 relative z-10 蓋過上面嘅 absolute 裝飾層（.noise-overlay z-1），
-          否則輪播會被網格／噪點壓住。
-          pt-20 / md:pt-24 讓開 fixed Nav（h-16 / md:h-20，量得 65px / 81px）；
-          其餘內距由 SlideCarousel 自己嘅 pt-8 / md:pt-12 提供。輪播根節點自帶
-          container-msw，所以唔可以再放進下面嗰個 container-msw 內
-          （會變雙層內距、與 h1 不對齊）。
-          冇圖時整塊唔渲染，避免留一段空白內距。 */}
-      {hasSlides && (
-        <div className="relative z-10 pt-20">
-          <SlideCarousel slides={slides} />
-        </div>
-      )}
+              {/* 兩顆切角主按鈕（手機滿寬上下排、桌面並排） */}
+              <div
+                className="mt-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center"
+                data-fx-reveal
+                style={fxDelay(0.32)}
+              >
+                {isLoggedIn ? (
+                  <>
+                    <Link
+                      href="/dashboard"
+                      className="btn-base btn-vital btn-slab pub-press min-h-12 w-full !px-6 !py-3 text-[15px] sm:w-auto"
+                      data-fx-sheen
+                      data-fx-magnet
+                    >
+                      {content.hero.cta_primary_member} <ArrowRight size={17} />
+                    </Link>
+                    <Link
+                      href="/run"
+                      className="btn-base btn-ghost btn-slab min-h-12 w-full !px-6 !py-3 text-[15px] sm:w-auto"
+                      data-fx-sheen
+                      data-fx-magnet
+                    >
+                      {content.hero.cta_secondary_member} <ArrowRight size={16} />
+                    </Link>
+                  </>
+                ) : (
+                  <>
+                    <Link
+                      href="/signup"
+                      className="btn-base btn-vital btn-slab pub-press min-h-12 w-full !px-6 !py-3 text-[15px] sm:w-auto"
+                      data-fx-sheen
+                      data-fx-magnet
+                    >
+                      {content.hero.cta_primary_guest} <ArrowRight size={17} />
+                    </Link>
+                    <Link
+                      href="/events"
+                      className="btn-base btn-ghost btn-slab min-h-12 w-full !px-6 !py-3 text-[15px] sm:w-auto"
+                      data-fx-sheen
+                      data-fx-magnet
+                    >
+                      {content.hero.cta_secondary_guest} <ArrowRight size={16} />
+                    </Link>
+                  </>
+                )}
+              </div>
 
-      <div className="container-msw relative z-10">
-        {/* 有輪播時：頂部留白只需做「輪播與大字之間」嘅呼吸空間（Nav 已由上面
-            嗰層讓開）。冇輪播時：回落原本嘅 pt-24/md:pt-32/lg:pt-36，靠佢讓開
-            fixed Nav，與改動前完全一致。 */}
-        <div
-          className={`relative pb-10 lg:pb-16 ${
-            hasSlides
-              ? "pt-4 md:pt-5 lg:pt-6"
-              : "pt-24 md:pt-32 lg:pt-36"
-          }`}
-        >
-          {/* 豎排小標籤 */}
-          <div className="absolute left-0 top-44 hidden lg:block">
-            <span className="vlabel text-white/50">Macau · Est. 2026</span>
-          </div>
-
-          {/* Hero 視覺（人形 + 單杠的裝飾 SVG）已於「刪裝飾視覺」一次下架：
-              它純屬 aria-hidden 裝飾，手機卻佔 144px、桌面出血到右側壓住日期卡。
-              下方背景裝飾層（光暈／網格／噪點）與輪播、h1、CTA 全部保留。 */}
-          <div className="relative z-10 lg:pl-14">
-            {/* 2026-11 改版（站主要求）：
-                ─ 桌面：大標題在左、標語在右，同一列（12 欄切 7／5、底部對齊）。
-                ─ 手機：窄屏沒有一列兩欄的空間，標語仍在大標題下方。
-                ─ h1 的 lg:-ml-[3vw] lg:w-[112%] 出血設計保留（站主要的大字），
-                  但外層兩欄都加了 min-w-0，出血量只吃掉欄距，不會壓到標語、
-                  也不會把標語推出視窗右緣。
-                ─ 原 hero 右欄（我的帳戶 CTA／上傳跑步紀錄 CTA／下一場定期訓練卡）
-                  整塊下架；兩顆 CTA 移到下方一行，入口不消失。 */}
-            <div className="lg:grid lg:grid-cols-12 lg:items-end lg:gap-8">
-              {/* 標題欄 */}
-              <div className="min-w-0 lg:col-span-7">
-                {/* Direction E 競技場 HUD 識別標籤 */}
-                <div
-                  className="mb-3 flex flex-wrap items-center gap-2.5"
-                  data-fx-reveal
-                  style={fxDelay(0.08)}
-                >
-                  <span className="eyebrow">MACAU STREET WORKOUT</span>
-                  <span className="cinema-hud-badge font-mono">
-                    <span
-                      aria-hidden
-                      className="h-1.5 w-1.5 rounded-full bg-vital-bright"
-                    />
-                    HYROX OFFICIAL AFFILIATE · EST. 2026
-                  </span>
-                </div>
-
-                {/* h1 本身就是視覺主標：display-hero 掛在 h1 上，
-                    內層 span 只負責換行與顏色（字級／字重由 h1 繼承）。
-                    描邊副本改用 data-dup + ::before 產生，避免同一串字
-                    在文字節點裡出現兩次（h1.textContent 只會有一份）。 */}
-                <h1
-                  className="pub-display-hero mt-4 md:mt-5 lg:w-[112%]"
-                  data-fx-reveal
-                  style={fxDelay(0.18)}
-                >
-                  <span className="block text-white">
-                    {content.hero.title_line1}
-                  </span>
-                  <span className="relative mt-1 block">
-                    {/* 錯位描邊副本：純裝飾，文字由 CSS content 產生 */}
-                    <span
-                      aria-hidden
-                      data-dup={content.hero.title_line2}
-                      className="text-outline text-outline-vital absolute left-[0.05em] top-[0.05em] block before:content-[attr(data-dup)]"
-                    />
-                    <span className="relative block text-vital-bright">
-                      {content.hero.title_line2}
+              {/* Direction E 3 格玻璃碼錶數據條（手機上排 2 格＋下排 1 格滿寬，電腦 3 格橫排） */}
+              <div
+                className="cinema-telemetry-strip mt-7 grid grid-cols-2 rounded-xl md:mt-8 md:grid-cols-3"
+                data-fx="tilt"
+                data-glare="cobalt"
+                data-tilt-max="3"
+              >
+                <div className="border-r border-white/10 px-4 py-3.5 md:px-5 md:py-4">
+                  <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-white/55">
+                    <span aria-hidden className="h-1.5 w-1.5 shrink-0 bg-vital-bright" />
+                    <span className="truncate">全站累計里程 · DISTANCE</span>
+                  </div>
+                  <div className="mt-1.5 flex items-baseline gap-1">
+                    <span className="stat-figure text-2xl text-white sm:text-3xl">
+                      {formatKm(stats.total_km)}
                     </span>
-                  </span>
-                </h1>
-              </div>
+                    <span className="font-mono text-xs font-bold text-white/75">km</span>
+                  </div>
+                  <p className="mt-1 text-[11px] leading-snug text-white/55">
+                    每月 {pointRules.monthlyGoalKm} 公里累積挑戰實時同步
+                  </p>
+                </div>
 
-              {/* 標語欄（= site_content.hero.desc，文案一字未改） */}
-              <div className="min-w-0 lg:col-span-5 lg:pb-1">
-                <p
-                  className="mt-6 break-words text-base leading-relaxed text-white/70 sm:text-lg lg:mt-0"
-                  data-fx-reveal
-                  style={fxDelay(0.34)}
-                >
-                  {renderHeroDesc(content.hero.desc, pointRules.monthlyGoalKm)}
-                </p>
+                <div className="px-4 py-3.5 md:border-r md:border-white/10 md:px-5 md:py-4">
+                  <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-white/55">
+                    <span aria-hidden className="h-1.5 w-1.5 shrink-0 bg-cobalt-bright" />
+                    <span className="truncate">活躍會員 · MEMBERS</span>
+                  </div>
+                  <div className="mt-1.5 flex items-baseline gap-1">
+                    <span className="stat-figure text-2xl text-white sm:text-3xl">
+                      {stats.members}+
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] leading-snug text-white/55">
+                    澳門街頭健身與 HYROX 備賽社群
+                  </p>
+                </div>
+
+                <div className="col-span-2 border-t border-white/10 px-4 py-3.5 md:col-span-1 md:border-t-0 md:px-5 md:py-4">
+                  <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-white/55">
+                    <span aria-hidden className="h-1.5 w-1.5 shrink-0 bg-vital-bright" />
+                    <span>認證資格 · ACCREDITATION</span>
+                  </div>
+                  <div className="mt-1.5 text-base font-black tracking-tight text-white sm:text-lg">
+                    HYROX 官方認證場館
+                  </div>
+                  <p className="mt-1 text-[11px] leading-snug text-white/55">
+                    Street Workout · Calisthenics · HYROX
+                  </p>
+                </div>
               </div>
             </div>
+          </div>
+        </div>
 
-            {/* 兩顆 CTA：搬到標題下方一行（文案、類別與登入／未登入兩套分支原樣保留） */}
-            <div
-              className="mt-6 flex flex-wrap items-center gap-3 md:mt-8"
-              data-fx-reveal
-              style={fxDelay(0.48)}
-            >
-              {isLoggedIn ? (
-                <>
-                  {/* 首屏唯一實心主色 CTA：加大尺寸與字級拉開與次要動作的差距 */}
-                  <Link
-                    href="/dashboard"
-                    className="btn-base btn-vital btn-slab pub-press !px-6 !py-3.5 text-[15px]"
-                    data-fx-sheen
-                    data-fx-magnet
-                  >
-                    {content.hero.cta_primary_member} <ArrowRight size={18} />
-                  </Link>
-                  <Link
-                    href="/run"
-                    className="btn-base btn-ghost btn-slab"
-                    data-fx-sheen
-                    data-fx-magnet
-                  >
-                    {content.hero.cta_secondary_member}
-                  </Link>
-                </>
-              ) : (
-                <>
-                  <Link
-                    href="/signup"
-                    className="btn-base btn-vital btn-slab pub-press !px-6 !py-3.5 text-[15px]"
-                    data-fx-sheen
-                    data-fx-magnet
-                  >
-                    {content.hero.cta_primary_guest} <ArrowRight size={18} />
-                  </Link>
-                  <Link
-                    href="/events"
-                    className="btn-base btn-ghost btn-slab"
-                    data-fx-sheen
-                    data-fx-magnet
-                  >
-                    {content.hero.cta_secondary_guest}
-                  </Link>
-                </>
-              )}
+        {/* 跑馬燈：細邊框上下包夾 */}
+        <div className="relative z-10 border-t border-white/10 bg-black/45 py-3 backdrop-blur-sm">
+          <div className="marquee" aria-hidden>
+            <div className="marquee-track" data-fx-marquee>
+              {[0, 1].map((copy) => (
+                <div key={copy} className="flex shrink-0 items-center">
+                  {marqueeItems.map((w) => (
+                    <span
+                      key={`${copy}-${w}`}
+                      className="flex items-center whitespace-nowrap px-6 text-[11px] font-semibold uppercase tracking-[0.28em] text-white/60"
+                    >
+                      {w}
+                      <span className="ml-6 inline-block h-1.5 w-1.5 rotate-45 bg-vital-bright" />
+                    </span>
+                  ))}
+                </div>
+              ))}
             </div>
+          </div>
+        </div>
+      </section>
 
-            {/* 賽事推廣帶（站主要求：hero 內部、標題與標語下方附近、最醒目）。 */}
+      {/* 賽事推廣帶緊接首屏跑馬燈之下（對齊預覽圖一，不擠壓首屏高度） */}
+      {promoRace && (
+        <section className="pub-shell pub-band-0 border-b border-ink-line py-5 md:py-6">
+          <div className="container-msw">
             <RacePromoBand race={promoRace} />
-
-            {/* Direction E 競技場碼錶數據帶（玻璃金屬質感、三欄關鍵指標） */}
-            <div
-              className="cinema-telemetry-strip mt-6 grid grid-cols-1 divide-y divide-white/10 rounded-xl sm:grid-cols-3 sm:divide-x sm:divide-y-0 md:mt-8"
-              data-fx="tilt"
-              data-glare="cobalt"
-              data-tilt-max="3"
-            >
-              <div className="px-4 py-3.5 md:px-5 md:py-4">
-                <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.2em] text-white/55">
-                  <span aria-hidden className="h-1.5 w-1.5 bg-vital-bright" />
-                  MONTHLY TARGET
-                </div>
-                <div className="mt-1.5 flex items-baseline gap-2">
-                  <span className="stat-figure text-2xl text-white md:text-3xl">
-                    {pointRules.monthlyGoalKm}
-                  </span>
-                  <span className="font-mono text-xs font-bold uppercase text-vital-bright">
-                    KM / MONTH
-                  </span>
-                </div>
-                <p className="mt-1 text-[11px] text-white/55">
-                  月度跑步達標即享 +{pointRules.monthlyBonus} 額外獎分
-                </p>
-              </div>
-              <div className="px-4 py-3.5 md:px-5 md:py-4">
-                <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.2em] text-white/55">
-                  <span aria-hidden className="h-1.5 w-1.5 bg-cobalt-bright" />
-                  OFFICIAL AFFILIATE
-                </div>
-                <div className="mt-1.5 text-lg font-black tracking-tight text-white md:text-xl">
-                  HYROX 官方認證場館
-                </div>
-                <p className="mt-1 text-[11px] text-white/55">
-                  澳門街頭健身 × 功能體能賽事基地
-                </p>
-              </div>
-              <div className="px-4 py-3.5 md:px-5 md:py-4">
-                <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.2em] text-white/55">
-                  <span aria-hidden className="h-1.5 w-1.5 bg-emerald-400" />
-                  COMMUNITY ENGINE
-                </div>
-                <div className="mt-1.5 flex items-baseline gap-2">
-                  <span className="stat-figure text-2xl text-white md:text-3xl">
-                    {formatKm(stats.total_km)}
-                  </span>
-                  <span className="font-mono text-xs font-bold uppercase text-accent-blue">
-                    TOTAL KM
-                  </span>
-                </div>
-                <p className="mt-1 text-[11px] text-white/55">
-                  {stats.members} 位會員 · {stats.total_sessions} 場已開訓練
-                </p>
-              </div>
-            </div>
           </div>
-        </div>
-      </div>
-
-      {/* 跑馬燈：細邊框上下包夾 */}
-      <div className="relative z-10 border-y border-white/10 py-3">
-        <div className="marquee" aria-hidden>
-          {/* H-10：data-fx-marquee 會由 MarqueeBoost 接管（含捲動加速） */}
-          <div className="marquee-track" data-fx-marquee>
-            {[0, 1].map((copy) => (
-              <div key={copy} className="flex shrink-0 items-center">
-                {marqueeItems.map((w) => (
-                  <span
-                    key={`${copy}-${w}`}
-                    className="flex items-center whitespace-nowrap px-6 text-[11px] font-semibold uppercase tracking-[0.28em] text-white/55"
-                  >
-                    {w}
-                    <span className="ml-6 inline-block h-1 w-1 rotate-45 bg-vital-bright" />
-                  </span>
-                ))}
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-    </section>
+        </section>
+      )}
+    </>
   );
 
   const statsSection = (
