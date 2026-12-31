@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { ArrowUpRight, AtSign, Mail, MapPin, Shield } from "lucide-react";
-import { BRAND } from "@/lib/config";
+import { ArrowUpRight, AtSign, Camera, Mail, MapPin, Shield } from "lucide-react";
+import { BRAND, PHOTOGRAPHY_PARTNER } from "@/lib/config";
 import type { NextSessionInfo } from "@/lib/types";
 import { DEFAULT_CONTACT, DEFAULT_NAV, type NavLink, type SiteContact } from "@/lib/content";
 
@@ -227,16 +227,30 @@ export function Footer({
           <span>
             © {new Date().getFullYear()} {brandName} · {brandNameEn}
           </span>
-          {isAdmin && (
-            <div className="flex flex-wrap items-center gap-5">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <a
+              href={PHOTOGRAPHY_PARTNER.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-photography-partner="footer"
+              className="inline-flex min-h-11 items-center gap-1.5 text-white/55 transition hover:text-white sm:min-h-0"
+            >
+              <Camera size={13} aria-hidden className="text-white/45" />
+              <span>
+                影像合作 · {PHOTOGRAPHY_PARTNER.name}
+              </span>
+              <ArrowUpRight size={13} aria-hidden className="opacity-65" />
+              <span className="sr-only">（另開新視窗）</span>
+            </a>
+            {isAdmin && (
               <Link
                 href="/admin"
-                className="inline-flex min-h-11 items-center gap-1.5 transition hover:text-white"
+                className="inline-flex min-h-11 items-center gap-1.5 transition hover:text-white sm:min-h-0"
               >
                 <Shield size={13} /> 管理員入口
               </Link>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </div>
     </footer>

@@ -417,6 +417,29 @@ export default async function RacePage({ params }: PageProps) {
           </p>
         )}
 
+        {/* 方案一：若本場賽事尚未上傳相簿亦未填攝影備註，仍在賽事頁低調顯示 1 行合作攝影署名（不重複） */}
+        {albumLinks.length === 0 && !race.photographerNote && (
+          <p
+            data-photography-partner="race-footer"
+            className="mt-6 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-white/10 pt-5 text-xs text-white/45"
+          >
+            <Camera size={13} aria-hidden className="shrink-0 text-white/40" />
+            <span>
+              賽事影像合作 · {PHOTOGRAPHY_PARTNER.name}（{PHOTOGRAPHY_PARTNER.subtitle}）
+            </span>
+            <a
+              href={PHOTOGRAPHY_PARTNER.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-11 items-center gap-1 font-semibold text-white/70 underline-offset-4 transition hover:text-white hover:underline md:min-h-0"
+            >
+              {PHOTOGRAPHY_PARTNER.cta}
+              <ExternalLink size={12} aria-hidden />
+              <span className="sr-only">（另開新視窗）</span>
+            </a>
+          </p>
+        )}
+
         {/* 9. 底部 CTA：依狀態切換（§4.D 賽後三態） */}
         <div className="mt-12 border-t border-white/10 pt-8">
           {race.status === "open" && (
