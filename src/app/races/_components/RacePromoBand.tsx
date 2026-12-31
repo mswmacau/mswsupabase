@@ -42,8 +42,10 @@ export function RacePromoBand({ race }: Props) {
 
   return (
     <div
-      className="mt-6 border border-white/10 bg-white/[0.03] px-3.5 py-2.5 md:mt-8 md:px-5 md:py-3"
+      className="relative mt-6 overflow-hidden border border-white/12 border-l-2 border-l-vital bg-white/[0.035] px-3.5 py-2.5 md:mt-8 md:px-5 md:py-3"
       data-race-promo
+      data-fx="tilt"
+      data-tilt-max="4"
       data-fx-reveal
       style={fxDelay(0.62)}
     >

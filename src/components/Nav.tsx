@@ -330,14 +330,13 @@ export function Nav({
           : "border-b-transparent bg-gradient-to-b from-black/70 to-transparent backdrop-blur-[14px] backdrop-saturate-[130%]"
       }`}
     >
-      <div className="container-msw flex h-16 items-center justify-between gap-4 md:h-20">
-        {/* min-h-11 min-w-11：LOGO 圖本身是 40×40，但整塊連結的可點區域要墊到
-            44×44（WCAG 2.5.8 / Apple HIG）。Nav 高度固定 h-16 / md:h-20，
-            所以不會造成任何版位位移。 */}
-        <Link href="/" className="group flex min-h-11 min-w-11 items-center gap-3">
+      <div className="container-msw flex h-14 items-center justify-between gap-4 md:h-20">
+        {/* min-h-11 min-w-11：LOGO 圖本身是 36–40px，但整塊連結的可點區域要墊到
+            44×44（WCAG 2.5.8 / Apple HIG）。手機頂欄收斂至 56px（App 級精簡感）。 */}
+        <Link href="/" className="group flex min-h-11 min-w-11 items-center gap-2.5 md:gap-3">
           {logoUrl && !logoFailed ? (
             // width/height = 原圖 1015×1024 的固有尺寸：載入前就讓瀏覽器
-            // 推出正確寬高比，避免 CLS；實際顯示仍由 h-10 w-auto 控制（40px 高）。
+            // 推出正確寬高比，避免 CLS；手機 34px、桌面 40px 高。
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={logoUrl}
@@ -347,21 +346,21 @@ export function Nav({
               decoding="async"
               fetchPriority="high"
               onError={() => setLogoFailed(true)}
-              className="h-10 w-auto"
+              className="h-[34px] w-auto md:h-10"
             />
           ) : (
             <span
               style={CUT_SM}
-              className="clip-notch flex h-10 w-10 flex-none items-center justify-center bg-vital text-sm font-black tracking-tight text-white"
+              className="clip-notch flex h-9 w-9 flex-none items-center justify-center bg-vital text-sm font-black tracking-tight text-white md:h-10 md:w-10"
             >
               MSW
             </span>
           )}
-          <span className="hidden flex-col leading-tight sm:flex">
-            <span className="text-[15px] font-extrabold tracking-wide">
+          <span className="flex flex-col leading-tight">
+            <span className="text-[14px] font-extrabold tracking-wide md:text-[15px]">
               {brandName}
             </span>
-            <span className="text-[10px] font-medium uppercase tracking-[0.22em] text-white/70">
+            <span className="hidden text-[10px] font-medium uppercase tracking-[0.22em] text-white/70 sm:block">
               {brandNameEn}
             </span>
           </span>

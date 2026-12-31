@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
-import { Download, Eye, EyeOff, Loader2 } from "lucide-react";
+import { CalendarDays, Download, Eye, EyeOff, List, Loader2 } from "lucide-react";
 import { SessionDetailPanel } from "./SessionDetailPanel";
 import { ScheduleLegend } from "./ScheduleLegend";
 import { exportScheduleCalendarPng } from "./export-calendar-image";
@@ -11,6 +11,7 @@ import {
   RACE_HEX,
   RACE_LABEL,
   WEEKDAY_LABELS,
+  formatDayLong,
   formatDayShort,
   formatMonthTitle,
   sessionAccentHex,
@@ -103,6 +104,8 @@ export function ScheduleCalendar({
 }) {
   /** 第二層：哪一場被打開（有值時開單場詳情面板） */
   const [selected, setSelected] = useState<ScheduleSessionView | null>(null);
+  /** 檢視模式：月曆（預設）｜清單（手機／桌面一鍵查看整月逐日完整課名與報名入口） */
+  const [viewMode, setViewMode] = useState<"calendar" | "list">("calendar");
   /** 展開全部：打開後手機與桌面每一格都顯示完整顏色＋文字名稱（不收成色條或 +N） */
   const [showAll, setShowAll] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -173,31 +176,68 @@ export function ScheduleCalendar({
           {monthNav}
         </div>
 
-        {/* 右側操作列：顯示全部（展開完整色塊＋文字）＋ 輸出整月圖片（手機與桌面皆可用） */}
+        {/* 右側操作列：月曆／清單切換 ＋ 顯示全部 ＋ 輸出整月圖片（手機與桌面皆可用） */}
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            data-act="toggle-calendar-all"
-            aria-pressed={showAll}
-            onClick={() => setShowAll((v) => !v)}
-            className={`inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
-              showAll
-                ? "border-vital/60 bg-vital/20 text-white"
-                : "border-white/20 bg-white/[0.04] text-white/85 hover:border-white/40 hover:bg-white/[0.08]"
-            }`}
+          <div
+            role="group"
+            aria-label="班表檢視方式"
+            className="inline-flex rounded-lg border border-white/15 bg-white/[0.03] p-0.5"
           >
-            {showAll ? (
-              <>
-                <EyeOff size={14} aria-hidden />
-                收合色條
-              </>
-            ) : (
-              <>
-                <Eye size={14} aria-hidden />
-                顯示全部
-              </>
-            )}
-          </button>
+            <button
+              type="button"
+              data-act="calendar-view-grid"
+              aria-pressed={viewMode === "calendar"}
+              onClick={() => setViewMode("calendar")}
+              className={`inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md px-2.5 text-xs font-semibold transition ${
+                viewMode === "calendar"
+                  ? "bg-vital text-white"
+                  : "text-white/65 hover:text-white"
+              }`}
+            >
+              <CalendarDays size={13} aria-hidden />
+              月曆
+            </button>
+            <button
+              type="button"
+              data-act="calendar-view-list"
+              aria-pressed={viewMode === "list"}
+              onClick={() => setViewMode("list")}
+              className={`inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md px-2.5 text-xs font-semibold transition ${
+                viewMode === "list"
+                  ? "bg-vital text-white"
+                  : "text-white/65 hover:text-white"
+              }`}
+            >
+              <List size={13} aria-hidden />
+              清單
+            </button>
+          </div>
+
+          {viewMode === "calendar" && (
+            <button
+              type="button"
+              data-act="toggle-calendar-all"
+              aria-pressed={showAll}
+              onClick={() => setShowAll((v) => !v)}
+              className={`inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                showAll
+                  ? "border-vital/60 bg-vital/20 text-white"
+                  : "border-white/20 bg-white/[0.04] text-white/85 hover:border-white/40 hover:bg-white/[0.08]"
+              }`}
+            >
+              {showAll ? (
+                <>
+                  <EyeOff size={14} aria-hidden />
+                  收合色條
+                </>
+              ) : (
+                <>
+                  <Eye size={14} aria-hidden />
+                  顯示全部
+                </>
+              )}
+            </button>
+          )}
 
           <button
             type="button"
@@ -273,16 +313,120 @@ export function ScheduleCalendar({
         </p>
       )}
 
-      {showAll && (
+      {viewMode === "calendar" && showAll && (
         <p className="mt-3 text-xs text-white/55 md:hidden">
           已展開整月完整課名與顏色；可左右滑動查看 7 日，或按「輸出整月圖片」直接存檔分享。
         </p>
       )}
 
-      {/* ================= 月曆 grid：手機／平板／桌面共用 =================
-          預設模式：手機畫精簡顏色短條、平板／桌面畫單行 pill（超量收 +N）。
-          「顯示全部」模式：手機與桌面每一格都展開全部場次的完整顏色＋文字名稱，
-          不收成短條、不截斷、不隱藏 +N；手機提供橫向捲動保留完整 7 欄排版。 */}
+      {/* ================= 清單檢視（App 級速查：手機／桌面直接看完整日期、課名、時間與報名入口） ================= */}
+      {viewMode === "list" ? (
+        <div className="mt-5 space-y-3" data-calendar-list>
+          {days
+            .filter((day) => day.inMonth && day.sessions.length > 0)
+            .map((day) => (
+              <div
+                key={day.date}
+                className={`overflow-hidden rounded-xl border ${
+                  day.isToday
+                    ? "border-cobalt-bright/60 bg-cobalt/[0.08]"
+                    : "border-white/10 bg-ink-soft/60"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-white/[0.03] px-3.5 py-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-white">
+                      {formatDayLong(day.date)}
+                    </span>
+                    {day.isToday && (
+                      <span className="rounded bg-vital/20 px-1.5 py-0.5 text-[10px] font-bold text-vital-bright">
+                        今天
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[11px] text-white/45">
+                    {day.sessions.length} 場
+                  </span>
+                </div>
+                <ul className="divide-y divide-white/[0.07]">
+                  {day.sessions.map((session) => {
+                    const accent = sessionAccentHex(session);
+                    const cancelled = session.status === "cancelled";
+                    const time =
+                      session.startTime && session.endTime
+                        ? `${session.startTime}–${session.endTime}`
+                        : session.startTime ?? (session.kind === "race" ? "全天" : "待定");
+                    const href =
+                      session.cta?.href ??
+                      (session.kind === "race"
+                        ? `/races/${session.id}`
+                        : `/training/${day.date}`);
+                    return (
+                      <li
+                        key={`${session.kind}-${session.id}-${session.date}`}
+                        className="flex flex-wrap items-center gap-3 px-3.5 py-3"
+                      >
+                        <span
+                          aria-hidden
+                          className="h-9 w-1 shrink-0 rounded-full"
+                          style={{ backgroundColor: accent }}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-xs font-semibold tabular-nums text-white/65">
+                              {time}
+                            </span>
+                            <span
+                              className={`text-sm font-bold ${
+                                cancelled
+                                  ? "text-white/40 line-through"
+                                  : "text-white"
+                              }`}
+                            >
+                              {session.title}
+                            </span>
+                            {session.kind === "race" && !cancelled && (
+                              <span
+                                className="rounded px-1.5 py-0.5 text-[10px] font-bold text-white"
+                                style={{
+                                  backgroundColor: `color-mix(in srgb, ${accent} 32%, transparent)`,
+                                }}
+                              >
+                                {RACE_LABEL}
+                              </span>
+                            )}
+                            {session.paid && !cancelled && (
+                              <span
+                                className="rounded px-1.5 py-0.5 text-[10px] font-bold text-white"
+                                style={{
+                                  backgroundColor: `color-mix(in srgb, ${accent} 32%, transparent)`,
+                                }}
+                              >
+                                付費
+                              </span>
+                            )}
+                          </div>
+                          {(session.location || session.coachName) && (
+                            <p className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-white/55">
+                              {session.coachName && <span>教練 {session.coachName}</span>}
+                              {session.location && <span>場地 {session.location}</span>}
+                            </p>
+                          )}
+                        </div>
+                        <Link
+                          href={href}
+                          className="inline-flex min-h-10 shrink-0 items-center rounded-lg border border-white/20 bg-white/[0.04] px-3 text-xs font-semibold text-white/85 transition hover:border-vital/60 hover:bg-vital/15 hover:text-white"
+                        >
+                          {session.cta?.label ?? "查看詳情"}
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
+        </div>
+      ) : (
       <div className={`mt-5 min-w-0 ${showAll ? "overflow-x-auto pb-2" : ""}`}>
         <div
           className={`grid grid-cols-7 border-l border-t border-white/10 ${
@@ -472,6 +616,7 @@ export function ScheduleCalendar({
           })}
         </div>
       </div>
+      )}
 
       {/* 面板只剩「單場詳情」一種模式：當日清單已由 `/training/[date]` 承接，
           點格子是換頁而不是開面板（面板關掉後什麼都不留，也不能分享）。 */}

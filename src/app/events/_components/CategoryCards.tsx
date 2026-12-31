@@ -41,11 +41,13 @@ const CARDS = [
 
 export function CategoryCards() {
   return (
-    <div className="grid gap-5 md:grid-cols-3">
+    <div className="grid gap-5 md:grid-cols-3" data-fx="spotlight-grid">
       {CARDS.map(({ href, tag, title, desc, Icon, accent }) => (
         <Link
           key={href}
           href={href}
+          data-fx="tilt"
+          data-tilt-max="6"
           className="clip-notch group relative flex min-h-[196px] flex-col overflow-hidden border border-white/10 bg-ink-soft p-6 z-raise"
         >
           <span

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import {
   getSiteContent,
   getSitePages,
+  getSiteTheme,
   getVisibleCoaches,
 } from "@/lib/queries";
 import { publicAssetUrl } from "@/lib/assets";
@@ -35,12 +36,14 @@ export async function generateMetadata(): Promise<Metadata> {
  * 帶 `id="about"`，`/coaches#about` 可直接定位。
  */
 export default async function CoachesPage() {
-  const [coaches, pages, content] = await Promise.all([
+  const [coaches, pages, content, theme] = await Promise.all([
     getVisibleCoaches(50),
     getSitePages(),
     getSiteContent(),
+    getSiteTheme(),
   ]);
   const t = pages.coaches;
+  const logoUrl = publicAssetUrl(theme.logo_path);
 
   return (
     <>
@@ -89,7 +92,10 @@ export default async function CoachesPage() {
             <p className="text-sm text-white/70">{t.empty_state}</p>
           </div>
         ) : (
-          <ul className="grid gap-4 sm:grid-cols-2 md:gap-8 lg:grid-cols-3">
+          <ul
+            data-fx="spotlight-grid"
+            className="grid gap-4 sm:grid-cols-2 md:gap-8 lg:grid-cols-3"
+          >
             {coaches.map((c, idx) => {
               const img = publicAssetUrl(c.photo_path);
               return (
@@ -97,6 +103,9 @@ export default async function CoachesPage() {
                   key={c.id}
                   id={`coach-${idx + 1}`}
                   tabIndex={-1}
+                  data-fx="tilt"
+                  data-glare="cobalt"
+                  data-tilt-max="6"
                   className="coach-card fx-weight-card flex flex-col overflow-hidden border border-ink-line bg-ink-soft scroll-mt-24 md:scroll-mt-28"
                 >
                   {img ? (
@@ -110,8 +119,30 @@ export default async function CoachesPage() {
                       className="aspect-[3/4] w-full object-cover"
                     />
                   ) : (
-                    <div className="grid aspect-[3/4] w-full place-items-center bg-[var(--color-surface-avatar)] px-4 text-center text-xs text-white/45">
-                      相片待上載
+                    <div className="relative flex aspect-[4/3] w-full flex-col items-center justify-center overflow-hidden bg-gradient-to-br from-[#161820] via-[#111216] to-[#0b0b0d] px-6 text-center sm:aspect-[3/4]">
+                      <div aria-hidden className="grid-lines absolute inset-0 opacity-45" />
+                      <div
+                        aria-hidden
+                        className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-transparent via-vital/70 to-transparent"
+                      />
+                      {logoUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={logoUrl}
+                          alt="MSW 街健館"
+                          width={96}
+                          height={96}
+                          decoding="async"
+                          className="relative h-20 w-20 object-contain opacity-90 drop-shadow-[0_10px_24px_rgba(0,0,0,0.6)]"
+                        />
+                      ) : (
+                        <span className="relative clip-notch flex h-16 w-16 items-center justify-center bg-vital text-lg font-black tracking-tight text-white">
+                          MSW
+                        </span>
+                      )}
+                      <span className="relative mt-4 text-[10px] font-bold uppercase tracking-[0.24em] text-white/45">
+                        MSW COACH · 官方形象照待更新
+                      </span>
                     </div>
                   )}
 

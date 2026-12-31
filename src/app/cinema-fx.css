@@ -1,0 +1,324 @@
+/* ==========================================================================
+   MSW 街健館 — Plan A Production Visual Upgrade
+   Direction E (Cinematic Arena) + Fei-Po Workbench v3 FX + App-Grade Mobile
+   Specs: A01 (3D Tilt + Radial Glare / Mobile Scroll Sheen), A04 (Arrow CTA),
+          A06 (Spotlight Focus Dimming), C06 (Crimson Scroll Rail),
+          I02 (Subtle Film Grain), J08 (GPU-composited + Reduced-Motion Guard)
+   ========================================================================== */
+
+/* ---------- C06: Top Scroll Progress Rail (public pages only) ---------- */
+#msw-scroll-rail {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2.5px;
+  z-index: 90;
+  pointer-events: none;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+#msw-scroll-rail .msw-scroll-rail-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(
+    90deg,
+    var(--color-cobalt-bright) 0%,
+    var(--color-vital) 48%,
+    var(--color-vital-bright) 100%
+  );
+  transform-origin: left center;
+  transform: scaleX(var(--scroll-progress, 0));
+  will-change: transform;
+}
+
+/* ---------- A01: 3D Tilt + Radial Specular Glare (Desktop) ---------- */
+[data-fx="tilt"] {
+  --rx: 0deg;
+  --ry: 0deg;
+  --gx: 50%;
+  --gy: 50%;
+  --glare-opacity: 0;
+  position: relative;
+  transform: perspective(1000px) rotateX(var(--rx)) rotateY(var(--ry)) translateZ(0);
+  transition:
+    transform 380ms var(--ease-msw, cubic-bezier(0.22, 1, 0.36, 1)),
+    border-color 280ms var(--ease-msw, cubic-bezier(0.22, 1, 0.36, 1)),
+    box-shadow 280ms var(--ease-msw, cubic-bezier(0.22, 1, 0.36, 1));
+  will-change: transform;
+}
+
+[data-fx="tilt"].is-tilting {
+  transition:
+    transform 60ms linear,
+    border-color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+[data-fx="tilt"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 8;
+  opacity: var(--glare-opacity);
+  background: radial-gradient(
+    420px circle at var(--gx) var(--gy),
+    rgba(255, 255, 255, 0.2) 0%,
+    rgba(227, 0, 27, 0.08) 36%,
+    rgba(255, 255, 255, 0) 68%
+  );
+  mix-blend-mode: screen;
+  transition: opacity 280ms ease;
+}
+
+[data-fx="tilt"][data-glare="gold"]::after {
+  background: radial-gradient(
+    420px circle at var(--gx) var(--gy),
+    rgba(255, 232, 160, 0.3) 0%,
+    rgba(212, 175, 55, 0.14) 36%,
+    rgba(255, 255, 255, 0) 70%
+  );
+}
+
+[data-fx="tilt"][data-glare="silver"]::after {
+  background: radial-gradient(
+    420px circle at var(--gx) var(--gy),
+    rgba(235, 242, 252, 0.26) 0%,
+    rgba(192, 192, 192, 0.12) 36%,
+    rgba(255, 255, 255, 0) 70%
+  );
+}
+
+[data-fx="tilt"][data-glare="bronze"]::after {
+  background: radial-gradient(
+    420px circle at var(--gx) var(--gy),
+    rgba(245, 190, 140, 0.26) 0%,
+    rgba(205, 127, 50, 0.14) 36%,
+    rgba(255, 255, 255, 0) 70%
+  );
+}
+
+[data-fx="tilt"][data-glare="cobalt"]::after {
+  background: radial-gradient(
+    420px circle at var(--gx) var(--gy),
+    rgba(140, 190, 255, 0.24) 0%,
+    rgba(0, 87, 255, 0.13) 36%,
+    rgba(255, 255, 255, 0) 70%
+  );
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-fx="tilt"]:hover::after,
+  [data-fx="tilt"].is-tilting::after {
+    --glare-opacity: 1;
+  }
+}
+
+/* ---------- Mobile Touch Parity: Scroll-Driven 3D Specular Sheen ---------- */
+@media (hover: none), (pointer: coarse) {
+  [data-fx="tilt"] {
+    overflow: clip;
+    transform: translate3d(0, 0, 0);
+    transition:
+      transform 400ms var(--ease-msw, cubic-bezier(0.22, 1, 0.36, 1)),
+      border-color 400ms ease,
+      box-shadow 400ms ease;
+  }
+
+  [data-fx="tilt"]::after {
+    width: 72%;
+    left: 0;
+    right: auto;
+    opacity: 0;
+    background: linear-gradient(
+      115deg,
+      rgba(255, 255, 255, 0) 0%,
+      rgba(255, 255, 255, 0.2) 48%,
+      rgba(227, 0, 27, 0.11) 60%,
+      rgba(255, 255, 255, 0) 100%
+    );
+    transform: translate3d(-120%, 0, 0) skewX(-18deg);
+    transition: none;
+  }
+
+  [data-fx="tilt"][data-glare="gold"]::after {
+    background: linear-gradient(
+      115deg,
+      rgba(255, 255, 255, 0) 0%,
+      rgba(255, 232, 160, 0.3) 48%,
+      rgba(212, 175, 55, 0.16) 60%,
+      rgba(255, 255, 255, 0) 100%
+    );
+  }
+
+  [data-fx="tilt"][data-glare="cobalt"]::after {
+    background: linear-gradient(
+      115deg,
+      rgba(255, 255, 255, 0) 0%,
+      rgba(140, 190, 255, 0.24) 48%,
+      rgba(0, 87, 255, 0.13) 60%,
+      rgba(255, 255, 255, 0) 100%
+    );
+  }
+
+  [data-fx="tilt"].is-scroll-sheen {
+    transform: translate3d(0, -2px, 0);
+    border-color: rgba(255, 255, 255, 0.22);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.14),
+      0 16px 34px rgba(0, 0, 0, 0.52);
+  }
+
+  [data-fx="tilt"].is-scroll-sheen::after {
+    animation: msw-mobile-sheen 940ms var(--ease-msw, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  }
+
+  [data-fx="tilt"]:active {
+    transform: scale(0.985) !important;
+    transition: transform 140ms ease;
+  }
+}
+
+@keyframes msw-mobile-sheen {
+  0% {
+    opacity: 0;
+    transform: translate3d(-110%, 0, 0) skewX(-18deg);
+  }
+  28% {
+    opacity: 0.95;
+  }
+  74% {
+    opacity: 0.6;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(220%, 0, 0) skewX(-18deg);
+  }
+}
+
+/* ---------- A06: Spotlight Focus Dimming ---------- */
+[data-fx="spotlight-grid"] > * {
+  transition:
+    opacity 320ms var(--ease-msw, cubic-bezier(0.22, 1, 0.36, 1)),
+    transform 360ms var(--ease-msw, cubic-bezier(0.22, 1, 0.36, 1)),
+    filter 320ms ease,
+    border-color 280ms ease,
+    box-shadow 320ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-fx="spotlight-grid"]:has(> *:hover) > *:not(:hover) {
+    opacity: 0.52;
+    filter: saturate(0.72) brightness(0.88);
+    transform: scale(0.988);
+  }
+
+  [data-fx="spotlight-grid"] > *:hover {
+    z-index: 4;
+    border-color: rgba(227, 0, 27, 0.52);
+    box-shadow:
+      0 22px 48px rgba(0, 0, 0, 0.58),
+      0 0 0 1px rgba(227, 0, 27, 0.22);
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  [data-fx="spotlight-grid"] > * {
+    opacity: 1 !important;
+    filter: none !important;
+  }
+
+  [data-fx="spotlight-grid"] > *:active {
+    transform: scale(0.985);
+    border-color: rgba(227, 0, 27, 0.52);
+  }
+}
+
+/* ---------- Direction E Architectural Arena Surface (Anti-AI-Slop) ---------- */
+.arena-hero-accent {
+  background:
+    linear-gradient(135deg, rgba(227, 0, 27, 0.14) 0%, transparent 46%),
+    linear-gradient(315deg, rgba(0, 87, 255, 0.12) 0%, transparent 48%);
+}
+
+/* ---------- App-Grade Mobile Fixed Bottom Navigation Bar (< 1024px) ---------- */
+.msw-bottom-nav {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 55;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  align-items: stretch;
+  height: calc(64px + env(safe-area-inset-bottom, 0px));
+  padding: 0 4px env(safe-area-inset-bottom, 0px);
+  background: rgba(12, 12, 15, 0.94);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.55);
+}
+
+@media (min-width: 1024px) {
+  .msw-bottom-nav {
+    display: none;
+  }
+}
+
+.msw-bottom-tab {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 54px;
+  padding: 6px 2px;
+  color: rgba(244, 245, 247, 0.62);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  transition: color 180ms ease, transform 120ms ease;
+}
+
+.msw-bottom-tab:active {
+  transform: scale(0.93);
+}
+
+.msw-bottom-tab::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 20%;
+  right: 20%;
+  height: 2px;
+  background: var(--color-vital);
+  transform: scaleX(0);
+  transition: transform 180ms ease;
+}
+
+.msw-bottom-tab.is-active {
+  color: var(--color-vital-bright);
+}
+
+.msw-bottom-tab.is-active::before {
+  transform: scaleX(1);
+}
+
+/* ---------- J08 Reduced Motion Guardrails ---------- */
+@media (prefers-reduced-motion: reduce) {
+  [data-fx="tilt"] {
+    transform: none !important;
+  }
+  [data-fx="tilt"]::after {
+    animation: none !important;
+    opacity: 0 !important;
+  }
+  #msw-scroll-rail {
+    display: none;
+  }
+}

@@ -190,18 +190,11 @@ export default async function HyroxResultsPage({
 
   return (
     <div className="pub-shell pb-16 pt-20 md:pb-20 md:pt-24">
-      {/* ===== Hero（§5-1 凍結文案） ===== */}
-      <section className="relative overflow-hidden">
+      {/* ===== Hero（Direction E 競技場俐落排版，去除 AI 模糊光球） ===== */}
+      <section className="relative overflow-hidden border-b border-ink-line">
+        <div aria-hidden className="arena-hero-accent pointer-events-none absolute inset-0" />
         <div className="grid-lines absolute inset-0" />
         <div className="noise-overlay" />
-        <div
-          className="pointer-events-none absolute -right-[18%] -top-[40%] h-[520px] w-[520px] rounded-full blur-[130px]"
-          style={{
-            background:
-              "radial-gradient(circle, color-mix(in srgb, var(--color-vital) 65%, transparent), transparent 66%)",
-            opacity: 0.32,
-          }}
-        />
 
         <div className="container-msw relative z-10 pb-8 pt-8 md:pb-14 md:pt-12">
           <p className="eyebrow">HYROX Results</p>
@@ -425,9 +418,13 @@ export default async function HyroxResultsPage({
                   {podium.map((row, i) => {
                     const s = PODIUM_STYLES[i];
                     const isFirst = i === 0;
+                    const glare = i === 0 ? "gold" : i === 1 ? "silver" : "bronze";
                     return (
                       <li
                         key={row.public_code || row.id}
+                        data-fx="tilt"
+                        data-glare={glare}
+                        data-tilt-max="6"
                         style={{ animationDelay: `${i * 60}ms` }}
                         className={`card-dark podium-in relative flex min-w-0 flex-col overflow-hidden p-4 ${s.border} ${s.order} ${
                           isFirst

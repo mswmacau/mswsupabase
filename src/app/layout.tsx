@@ -1,8 +1,11 @@
 import type { Metadata, Viewport } from "next";
 import { Suspense } from "react";
 import "./globals.css";
+import "./cinema-fx.css";
 import { Nav } from "@/components/Nav";
+import { MobileBottomNav } from "@/components/MobileBottomNav";
 import { Footer } from "@/components/Footer";
+import { CinemaMotionEngine } from "@/components/fx/CinemaMotionEngine";
 import { SetupBanner } from "@/components/SetupBanner";
 import { NavProgress } from "@/components/NavProgress";
 import { PageViewBeacon } from "@/components/tracking/PageViewBeacon";
@@ -107,6 +110,7 @@ export default async function RootLayout({
         <Suspense fallback={null}>
           <NavProgress />
         </Suspense>
+        <CinemaMotionEngine />
         <SetupBanner />
         <Nav
           isLoggedIn={Boolean(profile)}
@@ -130,6 +134,7 @@ export default async function RootLayout({
           contact={contact}
           navLinks={nav.links}
         />
+        <MobileBottomNav isLoggedIn={Boolean(profile)} />
         {/* 頁面停留追蹤（T-22）：零 UI、零 CLS，只送出匿名 beacon，不出現在 DOM */}
         <PageViewBeacon isMember={Boolean(profile)} />
         <ErrorReporter />

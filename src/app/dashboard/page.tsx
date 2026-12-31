@@ -50,6 +50,7 @@ import { getPointRules } from "@/lib/queries";
 import { currentMonth, formatDate, formatKm, monthLabel, todayISO, weekdayLabel } from "@/lib/utils";
 import { PaymentBadge } from "@/components/hyrox/PaymentBadge";
 import { eventDateValue, feeLabel, pickNextEvent } from "@/components/hyrox/shared";
+import { DashboardCockpit } from "./_components/DashboardCockpit";
 
 export const dynamic = "force-dynamic";
 
@@ -193,16 +194,9 @@ export default async function DashboardPage() {
   }
 
   return (
-    <section className="relative overflow-hidden pb-20 pt-24 md:pt-28">
-      {/* 單側光暈（只在右上，刻意不對稱） */}
-      <div
-        className="pointer-events-none absolute -right-[15%] -top-[25%] h-[520px] w-[520px] rounded-full blur-[130px]"
-        style={{
-          background:
-            "radial-gradient(circle, color-mix(in srgb, var(--color-cobalt) 72%, transparent), transparent 66%)",
-          opacity: 0.32,
-        }}
-      />
+    <section className="relative overflow-hidden pb-20 pt-20 md:pt-28">
+      {/* Direction E 競技場俐落光影（去除 AI 模糊光球） */}
+      <div aria-hidden className="arena-hero-accent pointer-events-none absolute inset-0" />
       <div className="grid-lines absolute inset-0" />
       <div className="noise-overlay" />
 
@@ -242,13 +236,21 @@ export default async function DashboardPage() {
         {showIdLast4Notice && <IdLast4RemovedNotice />}
         {raceNotice && <RaceStageNotice {...raceNotice} />}
 
-        {/* ===== 不對稱 Bento：積分／里程用超大數字主導 ===== */}
-        <div className="mt-10 grid gap-4 lg:grid-cols-12">
-          {/* 會員卡：積分超大數字（跨 2 列 2 行） */}
-          <div
-            style={CUT_MD}
-            className="clip-notch-br relative order-2 overflow-hidden border border-[var(--line-fine)] bg-gradient-to-br from-cobalt/30 via-ink-soft to-ink-soft p-7 md:p-8 lg:order-1 lg:col-span-5 lg:row-span-2"
-          >
+        <DashboardCockpit
+          racesCount={myRaces.filter((r) => r.status !== "cancelled").length}
+          couponsCount={activeCoupons}
+          overviewSlot={
+            <>
+              {/* ===== 不對稱 Bento：積分／里程用超大數字主導 ===== */}
+              <div className="grid gap-4 lg:grid-cols-12">
+                {/* 會員卡：積分超大數字（跨 2 列 2 行） */}
+                <div
+                  style={CUT_MD}
+                  data-fx="tilt"
+                  data-glare="cobalt"
+                  data-tilt-max="5"
+                  className="clip-notch-br relative order-2 overflow-hidden border border-[var(--line-fine)] bg-gradient-to-br from-cobalt/30 via-ink-soft to-ink-soft p-7 md:p-8 lg:order-1 lg:col-span-5 lg:row-span-2"
+                >
             <div className="hero-grid absolute inset-0 opacity-30" />
             <div className="noise-overlay" />
 
@@ -323,7 +325,12 @@ export default async function DashboardPage() {
           </div>
 
           {/* 總里程 */}
-          <div className="clip-notch card-dark z-raise order-3 flex flex-col justify-between p-6 lg:order-2 lg:col-span-4">
+          <div
+            data-fx="tilt"
+            data-glare="cobalt"
+            data-tilt-max="5"
+            className="clip-notch card-dark z-raise order-3 flex flex-col justify-between p-6 lg:order-2 lg:col-span-4"
+          >
             <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.22em] text-white/55">
               <Route size={14} /> Total Distance
             </div>
@@ -343,6 +350,8 @@ export default async function DashboardPage() {
           {/* 優惠券 */}
           <Link
             href="/dashboard/coupons"
+            data-fx="tilt"
+            data-tilt-max="5"
             className="clip-notch card-dark z-raise order-4 flex flex-col justify-between p-6 transition hover:border-vital/50 lg:order-3 lg:col-span-3"
           >
             <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.22em] text-white/55">
@@ -467,9 +476,17 @@ export default async function DashboardPage() {
             </div>
           </div>
         )}
-
-        {/* 我的賽事報名（新增卡；資料來自 race_registrations，只讀本人） */}
-        <div className="clip-notch-br card-dark z-raise mt-4 p-5 md:p-7" data-race-card="">
+            </>
+          }
+          racesSlot={
+        /* 我的賽事報名（新增卡；資料來自 race_registrations，只讀本人） */
+        <div
+          data-fx="tilt"
+          data-glare="cobalt"
+          data-tilt-max="4"
+          className="clip-notch-br card-dark z-raise mt-4 p-5 md:p-7"
+          data-race-card=""
+        >
           <div className="flex flex-wrap items-baseline justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
               <span className="clip-slab flex h-10 w-10 flex-none items-center justify-center bg-vital/15 text-vital-bright">
@@ -653,10 +670,16 @@ export default async function DashboardPage() {
             </ul>
           )}
         </div>
-
-        {/* HYROX 戶外場（優化 M1）：下一場＋我的報名狀態＋完賽榜入口。
-            390 卡片式單欄；所有可點元素 ≥44px。 */}
-        <div className="clip-notch-br card-dark z-raise mt-4 p-5 md:p-7" data-hyrox-card="">
+          }
+          hyroxSlot={
+        /* HYROX 戶外場（優化 M1）：下一場＋我的報名狀態＋完賽榜入口。
+            390 卡片式單欄；所有可點元素 ≥44px。 */
+        <div
+          data-fx="tilt"
+          data-tilt-max="4"
+          className="clip-notch-br card-dark z-raise mt-4 p-5 md:p-7"
+          data-hyrox-card=""
+        >
           <div className="flex flex-wrap items-baseline justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
               <span className="clip-slab flex h-10 w-10 flex-none items-center justify-center bg-cobalt/20 text-accent-blue">
@@ -771,8 +794,9 @@ export default async function DashboardPage() {
             </Link>
           </div>
         </div>
-
-        {/* ===== 紀錄區：節奏式排版 ===== */}
+          }
+          recordsSlot={
+        /* ===== 紀錄區：節奏式排版 ===== */
         <div className="mt-12 grid gap-8 lg:grid-cols-12">
           <div className="lg:col-span-7">
             <div className="flex flex-wrap items-baseline justify-between gap-3">
@@ -929,6 +953,8 @@ export default async function DashboardPage() {
             </div>
           </div>
         </div>
+          }
+        />
       </div>
     </section>
   );

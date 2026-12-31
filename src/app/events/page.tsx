@@ -557,16 +557,9 @@ export default async function EventsPage({
 
   return (
     <>
-      {/* ================= HERO：宣言式排版 ================= */}
+      {/* ================= HERO：Direction E 競技場俐落網格（去 AI 模糊光球） ================= */}
       <section className="relative overflow-hidden border-b border-ink-line">
-        <div
-          className="pointer-events-none absolute -right-[20%] -top-[38%] h-[660px] w-[660px] rounded-full blur-[135px]"
-          style={{
-            background:
-              "radial-gradient(circle, color-mix(in srgb, var(--color-cobalt) 78%, transparent), transparent 66%)",
-            opacity: 0.45,
-          }}
-        />
+        <div aria-hidden className="arena-hero-accent pointer-events-none absolute inset-0" />
         <div className="clip-notch-br pointer-events-none absolute -bottom-14 -left-24 h-64 w-64 bg-vital/10" />
 
         <div className="grid-lines absolute inset-0" />
