@@ -14,7 +14,8 @@ import { useMemo } from "react";
 import Link from "next/link";
 import { AlertCircle, CalendarPlus, Pencil, RotateCw, Trash2, Users } from "lucide-react";
 import type { ScheduleSession, SessionStatus } from "./api";
-import { colorBarClass, dateGroupLabel, timeRange } from "./format";
+import { dateGroupLabel, timeRange } from "./format";
+import { resolveScheduleColorHex } from "@/lib/schedule-colors";
 
 const STATUS_META: Record<SessionStatus, { label: string; className: string }> = {
   open: {
@@ -76,9 +77,10 @@ function SessionRow({
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2.5">
             <span
-              className={`h-6 w-1 shrink-0 rounded-full ${colorBarClass(
-                session.class_color_key
-              )}`}
+              className="h-6 w-1 shrink-0 rounded-full"
+              style={{
+                backgroundColor: resolveScheduleColorHex(session.class_color_key),
+              }}
               aria-hidden="true"
             />
             <span

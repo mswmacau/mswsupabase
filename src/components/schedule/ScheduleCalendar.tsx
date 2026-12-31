@@ -19,6 +19,7 @@ import {
   type ScheduleSessionView,
 } from "./schedule-utils";
 import type { ScheduleLegendItem } from "@/lib/types";
+import { getScheduleColorLabel, scheduleColorOrder } from "@/lib/schedule-colors";
 
 /** 桌面每格最多顯示幾個 pill，其餘收成 +N */
 const MAX_PILLS_DESKTOP = 3;
@@ -121,16 +122,43 @@ export function ScheduleCalendar({
   );
 
   /**
-   * 圖例 = 後台維護的課程色票 + （有賽事時）一項「比賽」。
-   *
-   * 「比賽」刻意**不寫進資料庫**的 schedule_legend：那張表是站主編輯課程顏色的地方，
-   * 賽事顏色由程式定義（RACE_HEX），寫進 DB 反而會多一份要同步的真相。
-   * 這裡只是把一個靜態項接在後台資料前面，color_key 用 "race"，
-   * 讓 ScheduleLegend 走同一個 colorHex() 解析，色塊與格子上的顏色必然一致。
+   * 圖例 = （有賽事時）一項「比賽」＋ 後台維護的課程色票 ＋
+   *        任何在 training_classes 已啟用但尚未寫進舊 6 色 schedule_legend 表的新色。
+   * 這樣管理員把新課程設成正紅／冰青／檸檬黃等新色後，前台月曆與輸出圖片會即時自動出現對應圖例，
+   * 無須手動改 DB 表。
    */
-  const legendItems: ScheduleLegendItem[] = hasRaceDay
-    ? [{ color_key: "race", label: RACE_LABEL, sort_order: -1 }, ...legend]
-    : legend;
+  const legendItems: ScheduleLegendItem[] = (() => {
+    const seen = new Set<string>();
+    const out: ScheduleLegendItem[] = [];
+
+    if (hasRaceDay) {
+      out.push({ color_key: "race", label: RACE_LABEL, sort_order: -1 });
+      seen.add("race");
+    }
+
+    for (const item of legend) {
+      const k = (item.color_key ?? "").trim().toLowerCase();
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      out.push(item);
+    }
+
+    if (classesByColor) {
+      const extraKeys = Object.keys(classesByColor)
+        .filter((k) => !seen.has(k) && (classesByColor[k]?.length ?? 0) > 0)
+        .sort((a, b) => scheduleColorOrder(a) - scheduleColorOrder(b));
+      for (const k of extraKeys) {
+        seen.add(k);
+        out.push({
+          color_key: k,
+          label: classesByColor[k]?.join("／") || getScheduleColorLabel(k),
+          sort_order: 100 + scheduleColorOrder(k),
+        });
+      }
+    }
+
+    return out;
+  })();
 
   function openSession(session: ScheduleSessionView) {
     setSelected(session);

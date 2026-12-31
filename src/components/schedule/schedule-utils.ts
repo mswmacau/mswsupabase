@@ -15,6 +15,11 @@
  */
 
 import type { TrainingSessionRow } from "@/lib/types";
+import {
+  SCHEDULE_NEUTRAL_HEX,
+  SCHEDULE_RACE_HEX,
+  resolveScheduleColorHex,
+} from "@/lib/schedule-colors";
 
 /**
  * 月曆上一筆資料的種類。
@@ -196,46 +201,22 @@ export function formatDayLong(iso: string): string {
  * 前台手機格子只畫顏色短條、不寫字，色差一眼就看得出來，
  * 所以圖例色塊與短條都走這一個函式，不要另開一套 hex。
  */
-const COLOR_HEX: Record<string, string> = {
-  blue: "#378ADD",
-  green: "#639922",
-  amber: "#EF9F27",
-  teal: "#1D9E75",
-  violet: "#534AB7",
-  purple: "#534AB7",
-  orange: "#F9761F",
-  red: "#fb7185",
-  rose: "#fb7185",
-  pink: "#fb7185",
-  gray: "#9ca3af",
-  grey: "#9ca3af",
-  // 賽事用的洋紅：讓「比賽」的圖例項（color_key = "race"）也能走同一個解析函式
-  race: "#D946EF",
-};
-
-export const NEUTRAL_HEX = "#9ca3af";
+export const NEUTRAL_HEX = SCHEDULE_NEUTRAL_HEX;
 
 /** 已取消的顏色條／色塊統一用灰（日曆、圖例、詳情面板共用同一支） */
 export const CANCELLED_HEX = "#6b7280";
 
 /**
- * 賽事（kind = "race"）固定用洋紅。
- *
- * 為什麼是洋紅：課程圖例已經用到 blue / green / amber / teal / violet / orange
- * 六色，橙（PAID_HEX）又保留給「HYROX 付費場」，賽事再用相近色會讓手機上的
- * 顏色短條完全分不出來。洋紅（#D946EF）與這七個都拉得開。
- *
- * ⚠️ 顏色不是唯一區分手段：日曆格與 pill 上一定同時有「比賽」文字徽章，
- *    色盲使用者靠文字辨識（可及性要求）。
+ * 賽事（kind = "race"）固定用洋紅（#D946EF），刻意與 14 種課程色票區分開。
+ * ⚠️ 顏色不是唯一區分手段：日曆格與 pill 上一定同時有「比賽」文字徽章。
  */
-export const RACE_HEX = "#D946EF";
+export const RACE_HEX = SCHEDULE_RACE_HEX;
 
 /** 賽事在圖例與徽章上的文字 */
 export const RACE_LABEL = "比賽";
 
 export function colorHex(key: string | null): string {
-  if (!key) return NEUTRAL_HEX;
-  return COLOR_HEX[key.trim().toLowerCase()] ?? NEUTRAL_HEX;
+  return resolveScheduleColorHex(key);
 }
 
 /**

@@ -126,7 +126,7 @@ export async function POST(request: Request) {
       return jsonValidation({ category: "請選擇有效的課程分類。" }, "請檢查表單內容。");
     }
 
-    const colorKey = text(body.color_key);
+    const colorKey = text(body.color_key).toLowerCase();
     if (colorKey.length > LIMITS.colorKey)
       return jsonValidation({ color_key: "顏色代號過長（上限 20 字）。" }, "請檢查表單內容。");
 
@@ -181,6 +181,42 @@ export async function POST(request: Request) {
       is_active: body.is_active !== false,
       sort_order: clampInt(body.sort_order, 0, -9999, 9999),
     };
+
+    /* ---------- 唯一顏色鎖定檢查（啟用中課程不可撞色） ---------- */
+    if (payload.is_active && payload.color_key) {
+      let existingColorKey = "";
+      let wasActive = false;
+      if (action === "update" && id) {
+        const { data: prev } = await supabase
+          .from("training_classes")
+          .select("color_key, is_active")
+          .eq("id", id)
+          .maybeSingle();
+        existingColorKey = (prev?.color_key ?? "").trim().toLowerCase();
+        wasActive = prev?.is_active !== false;
+      }
+
+      const colorChangedOrActivating =
+        action === "create" || payload.color_key !== existingColorKey || !wasActive;
+
+      if (colorChangedOrActivating) {
+        let query = supabase
+          .from("training_classes")
+          .select("id, name")
+          .eq("is_active", true)
+          .ilike("color_key", payload.color_key)
+          .limit(1);
+        if (action === "update" && id) {
+          query = query.neq("id", id);
+        }
+        const { data: conflict } = await query;
+        if (conflict && conflict.length > 0) {
+          return jsonConflict(
+            `這個顏色已被「${conflict[0].name}」使用，每個啟用課程需使用不同顏色，請改選其他尚未使用的顏色。`
+          );
+        }
+      }
+    }
 
     /* ---------- 寫入 ---------- */
     if (action === "update" && id) {
