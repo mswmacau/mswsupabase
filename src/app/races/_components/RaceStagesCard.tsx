@@ -43,6 +43,8 @@ type Props = {
   signedIn: boolean;
   /** 已登入者本場的報名（含已取消）；未報名／訪客 → null */
   registration: StageRegistrationLike | null;
+  /** ② 賽前準備（賽前須知與注意事項）是否已上架開放按鈕 */
+  prepOpen?: boolean;
 };
 
 const CARD = "flex min-w-0 flex-col border border-white/10 bg-ink-soft/70 p-3.5";
@@ -69,7 +71,13 @@ function Cta({ href, children }: { href: string; children: React.ReactNode }) {
   );
 }
 
-export function RaceStagesCard({ race, albumLinks, signedIn, registration }: Props) {
+export function RaceStagesCard({
+  race,
+  albumLinks,
+  signedIn,
+  registration,
+  prepOpen = false,
+}: Props) {
   const over = raceIsOver(race);
   const hasAlbum = raceHasAlbum(race, albumLinks);
   const showsAlbum = raceShowsAlbum(race, albumLinks);
@@ -173,8 +181,11 @@ export function RaceStagesCard({ race, albumLinks, signedIn, registration }: Pro
           )}
         </li>
 
-        {/* ── ② 賽前準備（本期固定未開放；唔出連結）───────────── */}
-        <li data-stage="2" className={CARD_NEXT}>
+        {/* ── ② 賽前準備（由後台「賽前須知與注意事項」上架／下架控制）───────────── */}
+        <li
+          data-stage="2"
+          className={prepOpen ? CARD_DONE : CARD_NEXT}
+        >
           <div className="flex min-w-0 items-center gap-2">
             <span className={STAGE_NO} aria-hidden>
               ②
@@ -182,9 +193,23 @@ export function RaceStagesCard({ race, albumLinks, signedIn, registration }: Pro
             <h3 className="min-w-0 text-sm font-black text-white">
               {RACE_STAGE_LABELS[2]}
             </h3>
+            {prepOpen && (
+              <span className={`ml-auto ${STATUS_PILL_DONE}`}>已開放</span>
+            )}
           </div>
-          <p className={MUTED}>{RACE_STAGE2_STATUS}</p>
-          <p className={SMALL}>{RACE_STAGE2_NOTE}</p>
+          {prepOpen ? (
+            <>
+              <p className="mt-2.5 text-[13px] font-semibold leading-relaxed text-white/75">
+                已開放查閱註冊、場地圈數與比賽留意事項。
+              </p>
+              <Cta href={`/races/${race.slug}/prep`}>查看賽前須知</Cta>
+            </>
+          ) : (
+            <>
+              <p className={MUTED}>{RACE_STAGE2_STATUS}</p>
+              <p className={SMALL}>{RACE_STAGE2_NOTE}</p>
+            </>
+          )}
         </li>
 
         {/* ── ③ 賽後回顧 ─────────────────────────────────────── */}

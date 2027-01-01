@@ -90,6 +90,8 @@ interface FormState {
   photographerNote: string;
   /** 多項目賽前須知與注意事項（序列化存於既有 events.body，≤5000） */
   notices: RaceNoticeItem[];
+  /** 是否上架開放前台「② 賽前準備」按鈕 */
+  noticesPublished: boolean;
   notice: string;
   albumUrl: string;
   albumLabel: string;
@@ -114,6 +116,7 @@ function emptyForm(): FormState {
     logistics: "",
     photographerNote: "",
     notices: [],
+    noticesPublished: false,
     notice: "",
     albumUrl: "",
     albumLabel: "",
@@ -145,6 +148,7 @@ function formFromRace(race: AdminRace): FormState {
     logistics: race.logistics_note ?? "",
     photographerNote: race.photographer_note ?? "",
     notices: initialNotices,
+    noticesPublished: parsedBody.published,
     notice: race.registration_note ?? "",
     albumUrl: race.album_url ?? "",
     albumLabel: race.album_label ?? "",
@@ -222,7 +226,7 @@ export function RaceForm({ mode, race, onClose, onSaved }: RaceFormProps) {
         form.logistics.trim() === "" ? null : form.logistics.trim(),
       photographer_note:
         form.photographerNote.trim() === "" ? null : form.photographerNote.trim(),
-      body: serializeRaceNotices(form.notices),
+      body: serializeRaceNotices(form.notices, form.noticesPublished),
       registration_note:
         form.notice.trim() === "" ? null : form.notice.trim(),
       album_url: form.albumUrl.trim() === "" ? null : form.albumUrl.trim(),
@@ -268,7 +272,10 @@ export function RaceForm({ mode, race, onClose, onSaved }: RaceFormProps) {
     );
     if (nonEmptyNotices.some((n) => n.title.trim() === "")) {
       out.body = "每個注意事項項目都必須填寫標題（或刪除空白項目）。";
-    } else if (serializedNoticesLength(form.notices) > RACE_NOTICES_MAX_CHARS) {
+    } else if (
+      serializedNoticesLength(form.notices, form.noticesPublished) >
+      RACE_NOTICES_MAX_CHARS
+    ) {
       out.body = `賽前須知與注意事項總長度超出上限（最多 ${RACE_NOTICES_MAX_CHARS} 字），請稍微精簡內容。`;
     }
     if (form.assembly.trim().length > 20) {
@@ -581,7 +588,9 @@ export function RaceForm({ mode, race, onClose, onSaved }: RaceFormProps) {
             {/* 賽前須知與注意事項（多項目自由新增，所有賽事通用；存於既有 events.body） */}
             <RaceNoticesEditor
               items={form.notices}
+              published={form.noticesPublished}
               onChange={(next) => setField("notices", next)}
+              onPublishedChange={(next) => setField("noticesPublished", next)}
               error={fields.body}
             />
           </section>

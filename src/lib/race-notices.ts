@@ -1,13 +1,16 @@
 /**
  * src/lib/race-notices.ts — 賽事「注意事項／賽前須知」多項目序列化與解析
  *
- * 儲存於既有的 `events.body` 欄位（`MSW_RACE_NOTICES_V1:` 前綴 + JSON 陣列）：
- *   · 零 SQL migration，所有既有與日後新增的賽事（含複製賽事）立即具備此功能。
- *   · 向下相容：舊純文字 `events.body`（無前綴）會原樣回傳於 `legacyText`，不會遺失或錯解析。
- *   · 長度上限與 DB check 約束 `length(body) <= 5000` 一致。
+ * 儲存於既有的 `events.body` 欄位（零 SQL migration，所有既有與日後新增賽事通用）：
+ *   · V2 格式（現行）：`MSW_RACE_NOTICES_V2:{"published":true|false,"items":[...]}`
+ *     支援後台獨立「上架／下架」開關，控制前台「② 賽前準備」按鈕是否開放。
+ *   · V1 格式（向下相容）：`MSW_RACE_NOTICES_V1:[...]`
+ *     自動解析 items，`published` 預設 `false`（待站主在後台按「上架」開放）。
+ *   · 舊純文字 `events.body`（無前綴）：原樣回傳於 `legacyText`，不會遺失。
  */
 
 export const RACE_NOTICES_PREFIX = "MSW_RACE_NOTICES_V1:";
+export const RACE_NOTICES_V2_PREFIX = "MSW_RACE_NOTICES_V2:";
 export const RACE_NOTICES_MAX_CHARS = 5000;
 export const RACE_NOTICE_TITLE_MAX = 60;
 export const RACE_NOTICE_MAX_ITEMS = 20;
@@ -50,57 +53,100 @@ function cpLength(s: string): number {
   return Array.from(s).length;
 }
 
-/**
- * 解析 `events.body`：
- *   · 若為 `MSW_RACE_NOTICES_V1:...` → 回傳結構化項目陣列，`legacyText = null`
- *   · 否則 → 視為舊純文字，`notices = []`
- */
-export function parseRaceBody(raw: string | null | undefined): {
-  notices: RaceNoticeItem[];
-  legacyText: string | null;
-} {
-  if (typeof raw !== "string") return { notices: [], legacyText: null };
-  const trimmed = raw.trim();
-  if (!trimmed) return { notices: [], legacyText: null };
-
-  if (!trimmed.startsWith(RACE_NOTICES_PREFIX)) {
-    return { notices: [], legacyText: trimmed };
+function normalizeItems(rawList: unknown): RaceNoticeItem[] {
+  if (!Array.isArray(rawList)) return [];
+  const notices: RaceNoticeItem[] = [];
+  for (let i = 0; i < rawList.length && notices.length < RACE_NOTICE_MAX_ITEMS; i += 1) {
+    const entry = rawList[i];
+    if (!entry || typeof entry !== "object") continue;
+    const obj = entry as Record<string, unknown>;
+    const title = typeof obj.title === "string" ? obj.title.trim() : "";
+    const content = typeof obj.content === "string" ? obj.content.trim() : "";
+    if (!title && !content) continue;
+    const id =
+      typeof obj.id === "string" && obj.id.trim() !== ""
+        ? obj.id.trim()
+        : `n-${i + 1}`;
+    notices.push({
+      id,
+      title: title.slice(0, RACE_NOTICE_TITLE_MAX),
+      content,
+    });
   }
-
-  try {
-    const jsonPart = trimmed.slice(RACE_NOTICES_PREFIX.length);
-    const parsed: unknown = JSON.parse(jsonPart);
-    if (!Array.isArray(parsed)) return { notices: [], legacyText: null };
-
-    const notices: RaceNoticeItem[] = [];
-    for (let i = 0; i < parsed.length && notices.length < RACE_NOTICE_MAX_ITEMS; i += 1) {
-      const entry = parsed[i];
-      if (!entry || typeof entry !== "object") continue;
-      const obj = entry as Record<string, unknown>;
-      const title = typeof obj.title === "string" ? obj.title.trim() : "";
-      const content = typeof obj.content === "string" ? obj.content.trim() : "";
-      if (!title && !content) continue;
-      const id =
-        typeof obj.id === "string" && obj.id.trim() !== ""
-          ? obj.id.trim()
-          : `n-${i + 1}`;
-      notices.push({
-        id,
-        title: title.slice(0, RACE_NOTICE_TITLE_MAX),
-        content,
-      });
-    }
-
-    return { notices, legacyText: null };
-  } catch {
-    return { notices: [], legacyText: null };
-  }
+  return notices;
 }
 
 /**
- * 序列化為寫入 `events.body` 的字串；全部留空時回傳 `null`。
+ * 解析 `events.body`：
+ *   · `MSW_RACE_NOTICES_V2:{published,items}` → 回傳結構化項目＋published 開關
+ *   · `MSW_RACE_NOTICES_V1:[...]` → 向下相容回傳結構化項目，published 預設 false
+ *   · 其餘 → 視為舊純文字，`notices = []`, `published = false`
  */
-export function serializeRaceNotices(items: RaceNoticeItem[]): string | null {
+export function parseRaceBody(raw: string | null | undefined): {
+  notices: RaceNoticeItem[];
+  published: boolean;
+  legacyText: string | null;
+} {
+  if (typeof raw !== "string") {
+    return { notices: [], published: false, legacyText: null };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { notices: [], published: false, legacyText: null };
+  }
+
+  if (trimmed.startsWith(RACE_NOTICES_V2_PREFIX)) {
+    try {
+      const jsonPart = trimmed.slice(RACE_NOTICES_V2_PREFIX.length);
+      const parsed: unknown = JSON.parse(jsonPart);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return { notices: [], published: false, legacyText: null };
+      }
+      const obj = parsed as Record<string, unknown>;
+      return {
+        notices: normalizeItems(obj.items),
+        published: obj.published === true,
+        legacyText: null,
+      };
+    } catch {
+      return { notices: [], published: false, legacyText: null };
+    }
+  }
+
+  if (trimmed.startsWith(RACE_NOTICES_PREFIX)) {
+    try {
+      const jsonPart = trimmed.slice(RACE_NOTICES_PREFIX.length);
+      const parsed: unknown = JSON.parse(jsonPart);
+      return {
+        notices: normalizeItems(parsed),
+        published: false,
+        legacyText: null,
+      };
+    } catch {
+      return { notices: [], published: false, legacyText: null };
+    }
+  }
+
+  return { notices: [], published: false, legacyText: trimmed };
+}
+
+/** 判斷本場賽事的「② 賽前準備／賽前須知」是否已上架開放 */
+export function isRaceNoticesOpen(
+  rawBody: string | null | undefined,
+  legacyNotice?: string | null
+): boolean {
+  const parsed = parseRaceBody(rawBody);
+  if (!parsed.published) return false;
+  return parsed.notices.length > 0 || Boolean(legacyNotice?.trim());
+}
+
+/**
+ * 序列化為寫入 `events.body` 的 V2 字串；全部留空時回傳 `null`。
+ */
+export function serializeRaceNotices(
+  items: RaceNoticeItem[],
+  published = false
+): string | null {
   const cleaned = items
     .map((item, idx) => ({
       id: item.id.trim() || `n-${idx + 1}`,
@@ -110,11 +156,17 @@ export function serializeRaceNotices(items: RaceNoticeItem[]): string | null {
     .filter((item) => item.title !== "" || item.content !== "");
 
   if (cleaned.length === 0) return null;
-  return `${RACE_NOTICES_PREFIX}${JSON.stringify(cleaned)}`;
+  return `${RACE_NOTICES_V2_PREFIX}${JSON.stringify({
+    published: Boolean(published),
+    items: cleaned,
+  })}`;
 }
 
 /** 計算序列化後的字元長度（與伺服器 `cpLength` / Postgres `length()` 口徑一致） */
-export function serializedNoticesLength(items: RaceNoticeItem[]): number {
-  const serialized = serializeRaceNotices(items);
+export function serializedNoticesLength(
+  items: RaceNoticeItem[],
+  published = false
+): number {
+  const serialized = serializeRaceNotices(items, published);
   return serialized ? cpLength(serialized) : 0;
 }

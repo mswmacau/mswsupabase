@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Eye, EyeOff, Plus, Trash2 } from "lucide-react";
 import {
   RACE_NOTICES_MAX_CHARS,
   RACE_NOTICE_MAX_ITEMS,
@@ -14,6 +14,7 @@ import {
  * 後台賽事「賽前須知與注意事項」多項目編輯器
  *
  * 適用於香港 HYROX 及日後所有賽事：
+ *   · 內建「上架／下架」開關，控制前台賽事頁與會員中心的「② 賽前準備」按鈕是否開放。
  *   · 可一鍵套用常用分類（註冊與報到、場地圈數、比賽時留意事項、集合與交通），
  *     或自由新增任意自訂標題與多行內容（最多 20 項、總計 5000 字內）。
  *   · 支援上下調整順序與刪除；資料存在既有 events.body，複製賽事時會自動帶走。
@@ -27,14 +28,18 @@ function createNoticeId(): string {
 
 export function RaceNoticesEditor({
   items,
+  published,
   onChange,
+  onPublishedChange,
   error,
 }: {
   items: RaceNoticeItem[];
+  published: boolean;
   onChange: (next: RaceNoticeItem[]) => void;
+  onPublishedChange: (next: boolean) => void;
   error?: string;
 }) {
-  const usedChars = serializedNoticesLength(items);
+  const usedChars = serializedNoticesLength(items, published);
   const overLimit = usedChars > RACE_NOTICES_MAX_CHARS;
   const canAdd = items.length < RACE_NOTICE_MAX_ITEMS;
 
@@ -85,6 +90,56 @@ export function RaceNoticesEditor({
           {items.length}/{RACE_NOTICE_MAX_ITEMS} 項 · {usedChars}/
           {RACE_NOTICES_MAX_CHARS} 字
         </span>
+      </div>
+
+      {/* 前台「② 賽前準備」上架／下架控制列 */}
+      <div
+        data-race-notices-publish-bar
+        className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 ${
+          published
+            ? "border-emerald-500/40 bg-emerald-500/10"
+            : "border-amber-500/35 bg-amber-500/10"
+        }`}
+      >
+        <div className="min-w-0 flex-1">
+          <p
+            className={`text-xs font-bold ${
+              published ? "text-emerald-200" : "text-amber-200"
+            }`}
+          >
+            {published
+              ? "目前狀態：已上架（前台「② 賽前準備」已開放按鈕）"
+              : "目前狀態：已下架（前台「② 賽前準備」顯示未開放）"}
+          </p>
+          <p className="mt-0.5 text-[11px] leading-relaxed text-white/65">
+            {published
+              ? "前台賽事頁與會員中心會開放按鈕，點擊進入後才看到以下注意事項內容（記得按最下方「儲存變更」）。"
+              : "編輯完成後按右側「上架並開放」並儲存變更，前台「② 賽前準備」才會開放按鈕。"}
+          </p>
+        </div>
+        <button
+          type="button"
+          data-act="toggle-notices-publish"
+          aria-pressed={published}
+          onClick={() => onPublishedChange(!published)}
+          className={`inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-3.5 text-xs font-bold transition ${
+            published
+              ? "border-white/25 bg-ink text-white/85 hover:border-amber-400/60 hover:text-amber-200"
+              : "border-emerald-400/60 bg-emerald-600 text-white hover:bg-emerald-500"
+          }`}
+        >
+          {published ? (
+            <>
+              <EyeOff size={14} aria-hidden />
+              下架隱藏
+            </>
+          ) : (
+            <>
+              <Eye size={14} aria-hidden />
+              上架並開放
+            </>
+          )}
+        </button>
       </div>
 
       {/* 一鍵快速新增常用分項 + 自訂項目 */}

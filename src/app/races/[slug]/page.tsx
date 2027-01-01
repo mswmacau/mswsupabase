@@ -54,7 +54,7 @@ import { getCurrentUser } from "@/lib/supabase/server";
 import { getMyRaceRegistrations } from "@/lib/races";
 import { publicAssetUrl } from "@/lib/assets";
 import { PHOTOGRAPHY_PARTNER } from "@/lib/config";
-import { parseRaceBody } from "@/lib/race-notices";
+import { isRaceNoticesOpen, parseRaceBody } from "@/lib/race-notices";
 /* 公開頁視覺語彙（觸控 44 / 卡片三級 / 白圈 focus） */
 import "../../public-ui.css";
 
@@ -189,9 +189,8 @@ export default async function RacePage({ params }: PageProps) {
 
   const dateLabel = formatRaceDate(race);
   const parsedBody = parseRaceBody(race.body);
-  const structuredNotices = parsedBody.notices;
   const feeText = race.feeNote ?? parsedBody.legacyText;
-  const hasAnyNotice = structuredNotices.length > 0 || Boolean(race.notice);
+  const prepOpen = isRaceNoticesOpen(race.body, race.notice);
   const coverUrl = publicAssetUrl(race.coverPath);
   const over = raceIsOver(race);
   const hasAlbum = raceHasAlbum(race, albumLinks);
@@ -255,6 +254,7 @@ export default async function RacePage({ params }: PageProps) {
           albumLinks={albumLinks}
           signedIn={Boolean(user)}
           registration={myRegistration}
+          prepOpen={prepOpen}
         />
 
         {/* 3. 相片回顧（§4.D／§9.3；已完賽有相簿或管理員 photos override 才出） */}
@@ -326,44 +326,7 @@ export default async function RacePage({ params }: PageProps) {
           </Section>
         )}
 
-        {/* 4.5 賽前須知與注意事項（多項目自由設定，取代群組重複發放；支援舊單段 notice） */}
-        {hasAnyNotice && (
-          <Section
-            id="notices"
-            title="賽前須知與注意事項"
-            icon={<Info size={15} />}
-          >
-            <div className="space-y-3">
-              {structuredNotices.map((item, idx) => (
-                <article
-                  key={item.id}
-                  data-race-notice-card
-                  className="border border-white/10 bg-white/[0.03] px-4 py-3.5 sm:px-5 sm:py-4"
-                >
-                  <div className="flex items-baseline gap-2.5">
-                    <span className="tnum shrink-0 text-xs font-bold tracking-wider text-vital-bright">
-                      {String(idx + 1).padStart(2, "0")}
-                    </span>
-                    <h3 className="min-w-0 break-words text-[15px] font-bold text-white">
-                      {item.title}
-                    </h3>
-                  </div>
-                  {item.content && (
-                    <div className="mt-2 pl-6">
-                      <FreeText text={item.content} />
-                    </div>
-                  )}
-                </article>
-              ))}
-
-              {race.notice && (
-                <div className="border border-white/10 bg-white/[0.02] px-4 py-3.5 sm:px-5 sm:py-4">
-                  <FreeText text={race.notice} />
-                </div>
-              )}
-            </div>
-          </Section>
-        )}
+        {/* 4.5 賽前須知與注意事項已改由「② 賽前準備」按鈕進入 /races/[slug]/prep 獨立查看（後台控制上架／下架） */}
 
         {/* 5. 攝影收費服務說明（events.photographer_note；有值才出，§10.3／§12） */}
         {race.photographerNote && (

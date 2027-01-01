@@ -50,6 +50,7 @@ import { getPointRules } from "@/lib/queries";
 import { currentMonth, formatDate, formatKm, monthLabel, todayISO, weekdayLabel } from "@/lib/utils";
 import { PaymentBadge } from "@/components/hyrox/PaymentBadge";
 import { eventDateValue, feeLabel, pickNextEvent } from "@/components/hyrox/shared";
+import { isRaceNoticesOpen } from "@/lib/race-notices";
 import { DashboardCockpit, type ActivityDayPoint } from "./_components/DashboardCockpit";
 import { shiftISODate } from "@/lib/queries";
 
@@ -119,7 +120,13 @@ export default async function DashboardPage() {
   const raceEventIds = Array.from(new Set(myRaces.map((r) => r.event_id)));
   const raceEvents = new Map<
     string,
-    { title: string; event_date: string; end_date: string | null }
+    {
+      title: string;
+      event_date: string;
+      end_date: string | null;
+      body: string | null;
+      registration_note: string | null;
+    }
   >();
   if (raceEventIds.length > 0) {
     try {
@@ -127,13 +134,15 @@ export default async function DashboardPage() {
       if (supabase) {
         const { data } = await supabase
           .from("events")
-          .select("id,title,event_date,end_date")
+          .select("id,title,event_date,end_date,body,registration_note")
           .in("id", raceEventIds);
         for (const row of (data ?? []) as Array<{
           id: string;
           title: string;
           event_date: string;
           end_date: string | null;
+          body: string | null;
+          registration_note: string | null;
         }>) {
           raceEvents.set(row.id, row);
         }
@@ -567,6 +576,9 @@ export default async function DashboardPage() {
                    唔查 album_url（實際有冇相簿由賽事頁講） */
                 const lastDay = ev ? (ev.end_date ?? ev.event_date) : null;
                 const eventOver = Boolean(lastDay && lastDay < todayISO());
+                const prepOpen = ev
+                  ? isRaceNoticesOpen(ev.body, ev.registration_note)
+                  : false;
                 const rows = stage1Rows(r);
                 const stageNo =
                   "inline-flex h-[22px] w-[22px] flex-none items-center justify-center rounded-full border border-white/25 text-[11px] font-extrabold leading-none text-white/80";
@@ -632,7 +644,13 @@ export default async function DashboardPage() {
                         )}
                       </div>
 
-                      <div className="slab flex min-w-0 flex-col border border-white/10 bg-white/[0.02] p-3">
+                      <div
+                        className={`slab flex min-w-0 flex-col border p-3 ${
+                          prepOpen
+                            ? "border-emerald-400/30 bg-ink-soft/70"
+                            : "border-white/10 bg-white/[0.02]"
+                        }`}
+                      >
                         <div className="flex items-center gap-1.5">
                           <span className={stageNo} aria-hidden>
                             ②
@@ -640,13 +658,30 @@ export default async function DashboardPage() {
                           <h3 className="min-w-0 text-sm font-black text-white">
                             {RACE_STAGE_LABELS[2]}
                           </h3>
+                          {prepOpen && (
+                            <span className="ml-auto shrink-0 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                              已開放
+                            </span>
+                          )}
                         </div>
-                        <p className="mt-2 text-[13px] font-extrabold leading-relaxed text-white/45">
-                          {`${RACE_STAGE_LABELS[2]}：${RACE_STAGE2_STATUS}`}
-                        </p>
-                        <p className="mt-1 text-[11.5px] leading-relaxed text-white/45">
-                          {RACE_STAGE2_NOTE}
-                        </p>
+                        {prepOpen ? (
+                          <Link
+                            href={`/races/${r.event_id}/prep`}
+                            className="mt-2 inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-emerald-300 transition hover:text-white"
+                          >
+                            查看賽前須知
+                            <ArrowRight size={14} aria-hidden />
+                          </Link>
+                        ) : (
+                          <>
+                            <p className="mt-2 text-[13px] font-extrabold leading-relaxed text-white/45">
+                              {`${RACE_STAGE_LABELS[2]}：${RACE_STAGE2_STATUS}`}
+                            </p>
+                            <p className="mt-1 text-[11.5px] leading-relaxed text-white/45">
+                              {RACE_STAGE2_NOTE}
+                            </p>
+                          </>
+                        )}
                       </div>
 
                       <div className="slab flex min-w-0 flex-col border border-white/10 bg-white/[0.02] p-3">
