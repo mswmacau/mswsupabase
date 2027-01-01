@@ -194,6 +194,14 @@ export default async function HyroxPage() {
                   <span className="slab border border-white/15 bg-white/5 px-3 py-1 text-[11px] font-semibold text-white/75">
                     HYROX 系列
                   </span>
+                  {/* 已上架（status='published'，next 本身就係已上架場次）＋ 有日期 ＋ 未開始
+                      → 先叫得「已開放報名」（plan-20270101 §2.5）。日期待定唔出，避免同上面
+                      「日期待定」pill 重複講。容器已有 flex-wrap，390 寬唔會撐爆。 */}
+                  {next.event_date && !nextStarted && (
+                    <span className="slab inline-flex items-center border border-vital/50 bg-vital/15 px-3 py-1 text-[11px] font-semibold text-vital-bright">
+                      已開放報名
+                    </span>
+                  )}
                 </div>
 
                 <h3 className="mt-4 break-words text-xl font-black leading-snug tracking-tight md:text-2xl">

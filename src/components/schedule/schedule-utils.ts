@@ -220,6 +220,18 @@ export const RACE_HEX = SCHEDULE_RACE_HEX;
 /** 賽事在圖例與徽章上的文字 */
 export const RACE_LABEL = "比賽";
 
+/**
+ * HYROX 戶外活動（kind = "hyrox"）在月曆／面板／日期頁的固定徽章文字
+ * （plan-20270101 §2.4 定案，站主原話「字樣可沿用」＝沿用課程名 `Hyrox (Outdoor)`）。
+ *
+ * ⚠️ 顏色沿用付費橙（`PAID_HEX`，見 `sessionAccentHex`），唔另開顏色；
+ *   「Hyrox (Outdoor)」徽章同「付費」小標**並存**，不是取代。
+ */
+export const HYROX_OUTDOOR_LABEL = "Hyrox (Outdoor)";
+
+/** 月曆格仔收合／窄格用嘅短版（cell 只有 ~100px，全名會撐爆 pill） */
+export const HYROX_OUTDOOR_LABEL_SHORT = "HYROX";
+
 export function colorHex(key: string | null): string {
   return resolveScheduleColorHex(key);
 }

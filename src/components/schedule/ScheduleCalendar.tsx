@@ -10,6 +10,8 @@ import {
   PAID_HEX,
   RACE_HEX,
   RACE_LABEL,
+  HYROX_OUTDOOR_LABEL,
+  HYROX_OUTDOOR_LABEL_SHORT,
   WEEKDAY_LABELS,
   formatDayLong,
   formatDayShort,
@@ -424,6 +426,18 @@ export function ScheduleCalendar({
                                 {RACE_LABEL}
                               </span>
                             )}
+                            {/* HYROX 戶外活動固定徽章（plan-20270101 §2.4）；容器已有 flex-wrap，
+                                窄屏會自動換行，不會撐爆。 */}
+                            {session.kind === "hyrox" && !cancelled && (
+                              <span
+                                className="rounded px-1.5 py-0.5 text-[10px] font-bold text-white"
+                                style={{
+                                  backgroundColor: `color-mix(in srgb, ${accent} 32%, transparent)`,
+                                }}
+                              >
+                                {HYROX_OUTDOOR_LABEL}
+                              </span>
+                            )}
                             {session.paid && !cancelled && (
                               <span
                                 className="rounded px-1.5 py-0.5 text-[10px] font-bold text-white"
@@ -686,6 +700,7 @@ function SessionPill({
 }) {
   const cancelled = session.status === "cancelled";
   const isRace = session.kind === "race";
+  const isHyrox = session.kind === "hyrox";
   const accent = sessionAccentHex(session);
   const time = session.startTime ?? (isRace ? "全天" : "待定");
 
@@ -695,7 +710,9 @@ function SessionPill({
       onClick={() => onSelect(session)}
       aria-label={`${formatDayShort(session.date)} ${time} ${session.title}${
         isRace ? "，比賽" : ""
-      }${session.paid ? "，付費場次" : ""}${cancelled ? "，已取消" : ""}`}
+      }${isHyrox ? `，${HYROX_OUTDOOR_LABEL}` : ""}${
+        session.paid ? "，付費場次" : ""
+      }${cancelled ? "，已取消" : ""}`}
       className={`pointer-events-auto flex w-full min-w-0 cursor-pointer text-left transition hover:bg-white/[0.07] ${
         expanded
           ? "flex-col items-start gap-0.5 rounded-[2px] px-1.5 py-1"
@@ -712,7 +729,7 @@ function SessionPill({
     >
       {expanded ? (
         <>
-          <span className="flex w-full items-center justify-between gap-1 text-[10px] leading-tight">
+          <span className="flex w-full flex-wrap items-center justify-between gap-1 text-[10px] leading-tight">
             <span
               className={`font-mono tabular-nums ${
                 cancelled ? "text-white/35 line-through" : "text-white/70"
@@ -729,6 +746,18 @@ function SessionPill({
                 }}
               >
                 {RACE_LABEL}
+              </span>
+            )}
+            {/* 展開態（顯示全部模式）格仔仍然窄 → 徽章可換行，唔會壓住標題 */}
+            {isHyrox && !cancelled && (
+              <span
+                className="shrink-0 rounded px-1 text-[9px] font-bold"
+                style={{
+                  backgroundColor: `color-mix(in srgb, ${accent} 26%, transparent)`,
+                  color: "#ffffff",
+                }}
+              >
+                {HYROX_OUTDOOR_LABEL}
               </span>
             )}
             {session.paid && !cancelled && (
@@ -769,6 +798,16 @@ function SessionPill({
               style={{ color: accent }}
             >
               {compact ? "賽" : RACE_LABEL}
+            </span>
+          )}
+          {/* 收合態格仔最窄（~100px），用短版「HYROX」；compact（平板）同樣保留，
+              同賽事「賽」一致——色盲使用者唔可以只靠顏色分。 */}
+          {isHyrox && !cancelled && (
+            <span
+              className="shrink-0 text-[9px] font-bold leading-none"
+              style={{ color: accent }}
+            >
+              {HYROX_OUTDOOR_LABEL_SHORT}
             </span>
           )}
           {!compact && session.paid && !cancelled && (

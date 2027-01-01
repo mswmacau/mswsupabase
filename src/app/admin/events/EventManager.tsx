@@ -950,6 +950,12 @@ export function EventManager({ events }: { events: Event[] }) {
           event={hyroxEditing}
           slugAvailable={slugAvailable}
           existingSlugs={existingSlugs}
+          /*
+           * 這裡只會以「編輯」模式開啟（hyroxEditing 一律來自 openEdit 的既有場次），
+           * 而「複製上一場資料」按鈕只在新增模式出現 → 唔需要來源，明確傳 null。
+           * 新增 HYROX 場次的入口在 /admin/events?tab=hyrox（HyroxAdmin），那邊會計好傳入。
+           */
+          previousEvent={null}
           onClose={() => setHyroxEditing(null)}
           onSaved={(msg) => {
             setSuccess(msg);

@@ -1,0 +1,249 @@
+-- ============================================================================
+-- migration-20270101-hyrox-outdoor-retire.sql
+--
+-- 用途：把「Hyrox (Outdoor)」（training_classes.slug = 'hyrox-outdoor'）標記為停用。
+-- 性質：**資料變更**（單表、單列 update），**唔係** schema 變更。
+-- 作者：白客（後端）
+-- 對象：站主手動貼進 Supabase SQL Editor 執行。
+-- 狀態：未執行、未在真 DB 驗證（見檔尾「未做既事」）。
+-- ============================================================================
+--
+-- 【呢份檔係咩、唔係咩】
+--   · 係資料變更：全檔只有一句 update（第 1 段），其餘全部係註釋。
+--   · 唔係 schema 變更：無 create / alter / drop 表或欄、「無」index、「無」view、
+--     「無」RPC、「無」grant / revoke、「無」policy 或 RLS 改動。
+--     所以唔會影響任何 API 既回傳結構（欄位名／狀態碼不變），
+--     亦唔會影響任何 RLS 判定。
+--   · 完全唔碰 events 表（series = 'hyrox'）：前台 /hyrox 讀既係 events，
+--     同 training_classes / training_sessions 兩張表冇任何關聯，
+--     呢份檔對 /hyrox 零影響。
+--   · 前端過濾同呢句 SQL 互相獨立：src/app/admin/schedule/class-filter.ts 既
+--     isCalendarClass() 已經按 slug 擋走 'hyrox-outdoor'（SessionFormDialog、
+--     BatchGenerateDialog 兩個下拉都經佢過濾）。即係話 ——
+--     **唔執行呢句，下拉都唔會再出現 Hyrox (Outdoor)**。
+--     呢句既價值係「連 DB 都標記為停用」，令以下兩處都唔再揀到該列：
+--       (1) generate_month() 生成器：supabase/migration-training-schedule.sql:237-238
+--           既 where r.is_active and c.is_active；
+--       (2) 前台圖例查詢 getClassNamesByColor()：
+--           src/lib/queries.ts:671 既 .eq("is_active", true)。
+--
+-- 【執行身分】
+--   · 請用 Supabase 專案既 SQL Editor（postgres / service_role 身分）。
+--   · training_classes 有開 RLS（supabase/migration-training-schedule.sql:56），
+--     postgres / service_role 唔受 RLS 限制。
+--     ⚠️ 若果用 anon key 經 REST/SQL 打，classes_admin_all 呢條 policy 要求
+--     public.is_admin()，會被擋成「0 行受影響」——唔會報錯、亦唔會改到野。
+--     所以既然要跑就喺 SQL Editor 跑，唔好用 anon key。
+--   · training_classes 上冇自訂 trigger，所以呢句唔會引發任何連鎖寫入；
+--     表上亦冇 updated_at 欄（supabase/migration-training-schedule.sql:47-48
+--     只有 is_active / sort_order / created_at），唔會有時間戳被偷偷改到。
+--
+-- 【建議執行次序】（⚠️ 站主請照呢個次序做，三段都要做齊）
+--   步驟 1：先跑【第 2 段】既診斷查詢，記低每一場既 checkins 數
+--           （有簽到 = checkins > 0；冇簽到 = checkins = 0）。
+--   步驟 2：checkins > 0 既場次 → 跑【第 3 段】，改成 status = 'cancelled'
+--           （唔可以硬刪：training_checkins.session_id 係 on delete cascade）。
+--           checkins = 0 既場次 → 跑【第 3-2 段】硬刪（或者唔想刪就一併轉 cancelled，等價）。
+--   步驟 3：跑【第 1 段】把課程停用（is_active = false）。
+--
+--   · 第 1 段同第 3／3-2 段**兩者都要做**，次序上「先停用、後清場次」都可以，
+--     但千萬唔可以只做第 1 段就收工 ——
+--     因為 copy_month_sessions() 唔睇 is_active（supabase/migration-training-months.sql:280），
+--     只睇 status <> 'cancelled'；只停用課程、留住未取消既舊場次，
+--     下個月「複製上一場」就會再複製出橙色鬼場次（詳見附註 A）。
+--   · 建議「先跑第 2 段診斷」既原因：功課做得清楚，站主先知道邊幾場有會員簽到、
+--     要保留紀錄（走第 3 段），邊幾場係空場可以清走（走第 3-2 段）。
+--
+-- 【幂等性】
+--   第 1 段帶 where slug = 'hyrox-outdoor'，重跑只係「把已經係 false 既列
+--   再設一次 false」。受影響列數：第一次 UPDATE 1；之後重跑 UPDATE 1
+--   （條件仍然命中）或者 UPDATE 0（若該列已被站主手動刪走）。兩者都唔算失敗。
+--   其餘段落全部係註釋，或者本身就帶幂等條件（見第 3 段）。
+--
+-- 【執行後前台／後台會見到既變化】（核查結果，見交付報告）
+--   · 前台日曆圖例：getClassNamesByColor()（src/lib/queries.ts:663-673）只收
+--     is_active = true 既課程 ⇒ 橙色圖例既文字由「Hyrox (Outdoor)」退回
+--     schedule_legend.label，即「戶外付費」（supabase/migration-schedule-legend.sql:111）。
+--     ⚠️ 橙色圖例本身仍然會顯示，而且應該顯示：前台 /hyrox 既戶外活動同付費
+--     場次一律用同一隻橙（PAID_HEX = #F9761F，src/components/schedule/schedule-utils.ts:243）。
+--     即係呢個「退回 label」係正確結果，唔係甩字。
+--   · 前台月曆：getMonthSchedule()（src/lib/queries.ts:200-238，查詢欄位定義在
+--     src/lib/queries.ts:170-171）**冇**按
+--     class_id 對應課程既 is_active 過濾。所以若仲有舊場次（status <> 'cancelled'），
+--     佢地照樣會出現喺月曆（橙色條、課名由 join 拎到），只係圖例文字變「戶外付費」。
+--     要清乾淨就跑第 3 段／3-2 段。
+--   · 後台 /admin/schedule → 課程項目管理（ClassManager）：停用課程照樣列出，
+--     課名加刪除線 + 「已停用」小標
+--     （src/app/admin/schedule/ClassManager.tsx:335、351），仍然可以按「編輯」
+--     勾返「啟用」還原，唔會被鎖死。
+--   · 後台 GET /api/admin/training/classes **冇**過濾 is_active
+--     （src/app/api/admin/training/classes/route.ts:63-84），所以管理員照樣見到該列。
+--   · 快取：前台相關查詢係 unstable_cache + revalidate 60
+--     （src/lib/queries.ts:260、693），所以最多 60 秒後生效。
+-- ============================================================================
+
+
+-- ============================================================================
+-- 第 1 段（建議執行）：把課程標記為停用
+-- ============================================================================
+-- 全檔唯一一句會改資料既語句。
+--
+-- ⚠️ 唔好只跑呢一段就收工：請先睇檔頭【建議執行次序】——
+--    舊場次仲未清（第 3 段／第 3-2 段）既話，copy_month_sessions() 會繼續
+--    把未取消既 hyrox-outdoor 場次複製到下個月。
+--
+-- 預期結果：
+--   UPDATE 1  → 該列存在且原本 is_active = true（正常情況）
+--   UPDATE 0  → 該列已經唔存在（例如站主早前手動刪過），或者原本已經 false
+--   兩者都算成功，唔會出錯、亦唔會影響其他列。
+
+update public.training_classes
+   set is_active = false
+ where slug = 'hyrox-outdoor';
+
+
+-- ============================================================================
+-- 第 2 段（診斷查詢，預設註釋；站主要跑就自行反註釋）
+-- ============================================================================
+-- 目的：睇清楚「仲有幾多場 hyrox-outdoor 場次殘留喺 training_sessions」，
+--       同埋每一場有冇簽到（有簽到就唔可以硬刪，見第 3 段）。
+--
+-- 為咩用 cls.id 而唔係直接 where slug：training_sessions 只有 class_id（uuid），
+-- 冇 slug 欄 —— 見 supabase/migration-training-schedule.sql:112-116 既 C-1 加欄。
+-- 呢句係 select，唔會改任何野，跑幾多次都安全。
+
+-- select s.session_date,
+--        s.start_time,
+--        s.end_time,
+--        s.title,
+--        s.location,
+--        s.location_override,
+--        s.coach_name,
+--        s.status,
+--        (select count(*) from public.training_checkins c
+--          where c.session_id = s.id)                              as checkins,
+--        (select count(*) from public.training_checkins c
+--          where c.session_id = s.id and c.status = 'approved')    as checkins_approved
+--   from public.training_sessions s
+--   join public.training_classes cls on cls.id = s.class_id
+--  where cls.slug = 'hyrox-outdoor'
+--  order by s.session_date, s.start_time nulls first;
+
+-- 順手確認第 1 段真係生效（預期見到一行、is_active = false）：
+-- select slug, name, category, color_key, is_active, sort_order
+--   from public.training_classes
+--  where slug = 'hyrox-outdoor';
+
+-- 順手確認呢個 slug 冇週期規則（預期 0 行；當初刻意冇為佢建規則，
+-- 見 supabase/migration-training-schedule.sql:356 既 E-2 註解「Hyrox (Outdoor)
+-- 刻意不建規則：它是每月一次的付費活動」）：
+-- select r.id, r.weekday, r.start_time, r.end_time, r.is_active
+--   from public.training_rules r
+--   join public.training_classes cls on cls.id = r.class_id
+--  where cls.slug = 'hyrox-outdoor';
+
+
+-- ============================================================================
+-- 第 3 段（有簽到既場次：改做已取消；預設註釋，睇完第 2 段再決定）
+-- ============================================================================
+-- 為咩唔可以硬刪：training_checkins.session_id 係 on delete cascade
+-- （supabase/schema.sql:238）。delete from training_sessions 會連會員既簽到紀錄
+-- 一齊刪走，冇得救 —— 會員會無故少咗簽到／少咗分。
+--
+-- 為咩 'cancelled' 係安全選項：
+--   · 合法值：training_sessions.status 有 check 約束
+--     status in ('open', 'closed', 'cancelled')（supabase/schema.sql:229）。
+--   · 前台會畫成灰色（CANCELLED_HEX，src/components/schedule/schedule-utils.ts:212）。
+--   · copy_month_sessions() 會跳過 cancelled 既場次
+--     （supabase/migration-training-months.sql:280：and s.status <> 'cancelled'），
+--     所以改成 cancelled 之後唔會被複製到下個月。
+--   · 簽到紀錄原封不動保留（後台仍然查得返）。
+--
+-- 幂等：where 已帶 s.status <> 'cancelled'，第二次重跑受影響 0 行。
+
+-- update public.training_sessions s
+--    set status = 'cancelled'
+--  where s.status <> 'cancelled'
+--    and s.class_id in (
+--          select cls.id
+--            from public.training_classes cls
+--           where cls.slug = 'hyrox-outdoor'
+--        )
+--    and exists (
+--          select 1
+--            from public.training_checkins c
+--           where c.session_id = s.id
+--        );
+
+
+-- ----------------------------------------------------------------------------
+-- 第 3-2 段（可選，預設註釋）：冇任何簽到既場次可以硬刪
+-- ----------------------------------------------------------------------------
+-- 只在第 2 段確認 checkins = 0 之後才好跑。呢句唔會令任何會員既資料消失
+-- （not exists 已經保證冇簽到），亦唔會影響 events 表。
+--
+-- 幂等：刪完之後再跑，條件已經唔命中，受影響 0 行。
+--
+-- 注意：若站主唔想刪，可以改成同 3 段一樣只設 status = 'cancelled'，
+-- 兩者效果等價（cancelled 場次唔會被 copy_month_sessions 複製走）。
+
+-- delete from public.training_sessions s
+--  where s.class_id in (
+--          select cls.id
+--            from public.training_classes cls
+--           where cls.slug = 'hyrox-outdoor'
+--        )
+--    and not exists (
+--          select 1
+--            from public.training_checkins c
+--           where c.session_id = s.id
+--        );
+
+
+-- ============================================================================
+-- 第 4 段（還原方法，預設註釋）：把課程重新啟用
+-- ============================================================================
+-- 站主日後想還原（例如真要再開戶外班堂），跑呢一句即可；
+-- 幂等，重跑無害。
+-- 還原之後，「前台圖例文字會變返課程名 Hyrox (Outdoor)」只係跟住 is_active 走，
+-- 唔需要改任何程式碼；但下拉既過濾（class-filter.ts）係另一套機制，
+-- 要一齊還原就要改 src/app/admin/schedule/class-filter.ts 既 isCalendarClass()。
+
+-- update public.training_classes
+--    set is_active = true
+--  where slug = 'hyrox-outdoor';
+
+
+-- ============================================================================
+-- 附註 A：copy_month_sessions() 需唔需要一齊改？（核查結論：唔需要）
+-- ============================================================================
+-- 事實：supabase/migration-training-months.sql:273-281 既迴圈只過濾
+--   「s.session_date 落在來源月」＋「s.status <> 'cancelled'」，
+--   **冇**按 class_id 對應課程既 is_active 過濾，亦冇按 slug 過濾。
+--   即係話：只要來源月仲有 hyrox-outdoor 場次而 status <> 'cancelled'，
+--   佢就會被一齊複製到目標月（複製邏輯見同檔 308-317 行）。
+--
+-- 但站主按第 3 段／3-2 段清乾淨（全部 cancelled 或刪除）之後，
+--   來源月就再冇未取消既 hyrox-outdoor 場次，RPC 自然唔會複製到任何野，
+--   ⇒ 唔需要為呢件事改 RPC（本輪建議不改，避免為一次性清理去動一支
+--     已被多處共用既 RPC，增加回歸面）。
+--
+-- 反過來講：如果站主只跑第 1 段、唔跑第 3 段，舊場次會繼續被複製到下個月。
+--   所以「第 1 段」＋「第 3 段（或 3-2）」要當成一組睇。
+--
+-- 補充：generate_month() 唔會有同類問題 —— 佢有 where r.is_active and c.is_active
+--   （supabase/migration-training-schedule.sql:237-238），而且 hyrox-outdoor
+--   本來就冇週期規則；停用之後就算日後有人幫佢補規則，都唔會被生成。
+
+
+-- ============================================================================
+-- 附註 B：未做既事（白客如實申報）
+-- ============================================================================
+--   · 未執行任何 SQL（無 Supabase 憑證），所以上面所有「預期結果」都係讀碼推論，
+--     **未在真 DB 驗證**。
+--   · 未跑 build／typecheck（本檔只係 .sql，唔入編譯範圍）。
+--   · 未改 supabase/README-執行順序.md —— 呢份係一次性資料清理，唔屬「重建順序」
+--     既一員；若站主想留紀錄，可以自行在該檔尾部加一行指向本檔。
+--   · 未確認線上 DB 既 training_classes 有冇被手動改過（例如站主已自行設成
+--     is_active = false）：由第 2 段末尾既 select 確認。
+-- ============================================================================

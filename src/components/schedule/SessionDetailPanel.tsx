@@ -19,6 +19,7 @@ import {
   PAID_HEX,
   RACE_HEX,
   RACE_LABEL,
+  HYROX_OUTDOOR_LABEL,
   formatDayLong,
   sessionAccentHex,
   sessionPhase,
@@ -225,6 +226,7 @@ function DaySessionList({
       {day.sessions.map((session) => {
         const cancelled = session.status === "cancelled";
         const isRace = session.kind === "race";
+        const isHyrox = session.kind === "hyrox";
         const accent = sessionAccentHex(session);
         const phase = sessionPhase(session.date, todayISO);
         const time = session.startTime
@@ -240,9 +242,9 @@ function DaySessionList({
               onClick={() => onSelectSession(session)}
               aria-label={`${time} ${session.title}${
                 isRace ? "，比賽" : ""
-              }${session.paid ? "，付費場次" : ""}${
-                cancelled ? "，已取消" : ""
-              }，看詳情`}
+              }${isHyrox ? `，${HYROX_OUTDOOR_LABEL}` : ""}${
+                session.paid ? "，付費場次" : ""
+              }${cancelled ? "，已取消" : ""}，看詳情`}
               className="flex w-full min-w-0 items-start gap-3 py-3 text-left transition hover:bg-white/[0.06]"
             >
               <span
@@ -311,6 +313,13 @@ function DaySessionList({
                   <span className="break-words">
                     場地 {session.location ?? "待定"}
                   </span>
+                  {/* HYROX 戶外活動固定徽章（plan-20270101 §2.4）：沿用付費橙，
+                      同「付費」並存；容器已有 flex-wrap，窄屏唔會撐爆。 */}
+                  {isHyrox && !cancelled && (
+                    <span className="break-words" style={{ color: PAID_HEX }}>
+                      {HYROX_OUTDOOR_LABEL}
+                    </span>
+                  )}
                   {session.paid && !cancelled && (
                     <span style={{ color: PAID_HEX }}>付費</span>
                   )}
@@ -379,6 +388,18 @@ function SessionDetailBody({
               style={{ backgroundColor: accent }}
             />
             {statusText(session.status, phase)}
+          </span>
+        )}
+        {session.kind === "hyrox" && !cancelled && (
+          <span
+            className="inline-flex items-center border px-2 py-0.5 text-[11px] font-semibold"
+            style={{
+              color: PAID_HEX,
+              borderColor: `color-mix(in srgb, ${PAID_HEX} 45%, transparent)`,
+              backgroundColor: `color-mix(in srgb, ${PAID_HEX} 12%, transparent)`,
+            }}
+          >
+            {HYROX_OUTDOOR_LABEL}
           </span>
         )}
         {session.paid && (

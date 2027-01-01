@@ -37,6 +37,7 @@ import {
   type TrainingClass,
   type YearMonth,
 } from "./api";
+import { isCalendarClass } from "./class-filter";
 import { addMinutes, firstDayOfMonth, pad2, shortTime } from "./format";
 
 const DEFAULT_DURATION = 90;
@@ -79,8 +80,14 @@ function toClockValue(value: string): string {
   return parsed.state === "ok" ? parsed.value : value;
 }
 
+/**
+ * 預設選中的課程。
+ * 必須先過濾（isCalendarClass）：否則 classes 排序上頭一個 active 的課可能正是
+ * 已從下拉隱藏的 `Hyrox (Outdoor)`，表單一開就選中一個看不到的課程。
+ */
 function firstActiveClass(classes: TrainingClass[]): TrainingClass | undefined {
-  return classes.find((c) => c.is_active) ?? classes[0];
+  const calendarClasses = classes.filter(isCalendarClass);
+  return calendarClasses.find((c) => c.is_active) ?? calendarClasses[0];
 }
 
 export function SessionFormDialog({
@@ -143,6 +150,13 @@ export function SessionFormDialog({
   const [pending, setPending] = useState(false);
 
   const classesEmpty = classes.length === 0;
+  /**
+   * 下拉只列「可以用班表開場次」的課程（Hyrox (Outdoor) 走 events 表，不在這裡開）。
+   * 過濾後為空是極端情況（DB 只剩 hyrox-outdoor 一列）→ 下拉顯示 disabled 選項，
+   * 送出鍵停用，避免空白下拉 + 送出才報錯。
+   */
+  const calendarClasses = classes.filter(isCalendarClass);
+  const noCalendarClass = calendarClasses.length === 0;
   const selectedClass = classes.find((c) => c.id === form.class_id);
 
   function handleClassChange(classId: string) {
@@ -283,7 +297,7 @@ export function SessionFormDialog({
           <button
             type="submit"
             form={formId}
-            disabled={pending || classesEmpty}
+            disabled={pending || classesEmpty || noCalendarClass}
             className="btn-base btn-vital"
           >
             {pending ? (
@@ -337,7 +351,8 @@ export function SessionFormDialog({
               required
             >
               <option value="">請選擇課程</option>
-              {classes.map((klass) => (
+              {noCalendarClass && <option disabled>暫無可選課程</option>}
+              {calendarClasses.map((klass) => (
                 <option key={klass.id} value={klass.id}>
                   {klass.name}
                   {klass.is_active ? "" : "（已停用）"}

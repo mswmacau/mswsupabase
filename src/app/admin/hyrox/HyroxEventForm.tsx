@@ -22,7 +22,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, FileText, Loader2, Save } from "lucide-react";
+import { AlertTriangle, Copy, FileText, Loader2, Save } from "lucide-react";
 import { AdminModal, Field, AdminError } from "@/components/admin/ui";
 import { AssetUploader } from "@/components/AssetUploader";
 import { EventPhotoManager } from "@/components/hyrox/EventPhotoManager";
@@ -60,6 +60,7 @@ export function HyroxEventForm({
   focus = null,
   slugAvailable = false,
   existingSlugs = [],
+  previousEvent = null,
 }: {
   /** null = 新增 */
   event: HyroxEvent | null;
@@ -74,6 +75,12 @@ export function HyroxEventForm({
   slugAvailable?: boolean;
   /** 已用嘅 slug（自動建議避開撞名；可唔傳） */
   existingSlugs?: string[];
+  /**
+   * 「複製上一場資料」的來源，由父層（HyroxAdmin）算好：
+   * 最近一場 published／archived 的 HYROX 場次；null = 冇可複製來源（按鈕停用）。
+   * 只在新模式（!isEdit）用到。optional：只開編輯模式的呼叫點（EventManager）唔傳都唔會壞。
+   */
+  previousEvent?: HyroxEvent | null;
 }) {
   const router = useRouter();
   const isEdit = Boolean(event?.id);
@@ -129,6 +136,48 @@ export function HyroxEventForm({
       (s) => typeof s === "string" && s !== "" && s !== (event?.slug ?? null)
     )
   );
+
+  /**
+   * 「複製上一場資料」（docs/plan-20270101-hyrox-outdoor-flow.md §2.6）
+   *
+   * 只覆蓋白名單欄位，而且來源「有值」（非 null／非空字串）才覆蓋 —— 來源是 null
+   * 就保留使用者現值（例：上一場冇收款 QR，唔會清走你已經揀好嘅圖）。
+   *
+   * 白名單：title、start_time、end_time、location、capacity、fee_cents
+   *         （換算成本表單的 feeYuan 元；0 = 免費，係合法值）、
+   *         payment_qr_path、payment_phone、payment_note。
+   * 絕對唔覆蓋：event_date（使用者自己填嘅日期要保留）、end_date、album_url、
+   *   album_label、status（維持 draft）、slug、subtitle、body、sort_order、
+   *   cover_path、id、series、created_by。
+   * registration_config 唔係這張表單嘅 state（屬 /admin/hyrox/<id>/form 嘅
+   *   「從其他場次複製設定」），本期唔一併複製。
+   *
+   * 冇確認框：按一下即時套用，旁邊已寫明「會覆蓋你而家填嘅內容（日期除外）」。
+   */
+  function applyPrevious() {
+    const src = previousEvent;
+    if (!src) return;
+
+    if (src.title.trim() !== "") setTitle(src.title);
+    // 舊場次的時間可能係自由文字（例「晚上七時」）：照樣帶入，儲存時既有時間驗證會提示
+    if (src.start_time && src.start_time.trim() !== "") setStartTime(src.start_time);
+    if (src.end_time && src.end_time.trim() !== "") setEndTime(src.end_time);
+    if (src.location && src.location.trim() !== "") setLocation(src.location);
+    if (src.capacity != null) setCapacity(String(src.capacity));
+    // fee_cents 係「分」；0（免費）係合法值 → 只判 null／undefined，唔可以用 truthy 判斷
+    if (src.fee_cents != null) setFeeYuan(String(src.fee_cents / 100));
+    if (src.payment_qr_path) setQrPath(src.payment_qr_path);
+    if (src.payment_phone && src.payment_phone.trim() !== "") {
+      setPaymentPhone(src.payment_phone);
+    }
+    if (src.payment_note && src.payment_note.trim() !== "") {
+      setPaymentNote(src.payment_note);
+    }
+
+    // 套用後清走先前嘅錯誤提示（欄位值已換，舊錯誤唔再對應）
+    setFieldErrors({});
+    setError(null);
+  }
 
   /** 「自動建議」掣：由標題／日期算 slug（同 RaceForm 同一份演算法；HYROX 系列 fallback 前綴 hyrox-） */
   function applySuggestedSlug() {
@@ -326,6 +375,34 @@ export function HyroxEventForm({
     >
       <div className="space-y-4">
         {error && <AdminError message={error} />}
+
+        {/* 「複製上一場資料」只在新模式出現（編輯模式避免誤覆蓋現有場次）。
+            沒有可複製來源（previousEvent = null，例：全部場次都係 draft 或 0 場）→ 停用。 */}
+        {!isEdit && (
+          <div
+            data-section="copy-last"
+            className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3"
+          >
+            <button
+              type="button"
+              data-act="copy-last"
+              onClick={applyPrevious}
+              disabled={!previousEvent || pending}
+              aria-describedby="hx-copy-last-hint"
+              className="btn-base btn-ghost min-h-11 w-full px-3 py-2 text-sm sm:w-auto"
+            >
+              <Copy size={15} /> 複製上一場資料
+            </button>
+            <p
+              id="hx-copy-last-hint"
+              className="min-w-0 break-words text-xs leading-relaxed text-white/50"
+            >
+              {previousEvent
+                ? "會覆蓋你而家填嘅內容（日期除外）"
+                : "暫時冇上一場可以複製"}
+            </p>
+          </div>
+        )}
 
         {/* 入口②（Wave 4A）：這個彈窗只管場次基本資料，表單題目／價格方案／文案
             在另一個專用編輯器；已存在的場次才給這顆入口（新增時還沒有 id）。 */}

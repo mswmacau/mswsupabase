@@ -18,6 +18,7 @@ import {
   PAID_HEX,
   RACE_HEX,
   RACE_LABEL,
+  HYROX_OUTDOOR_LABEL,
   colorHex,
 } from "@/components/schedule/schedule-utils";
 import { feeLabel } from "@/components/hyrox/shared";
@@ -331,7 +332,11 @@ export function DateSessionList({
                       backgroundColor: `color-mix(in srgb, ${accent} 12%, transparent)`,
                     }}
                   >
-                    {isRace ? RACE_LABEL : "付費場次"}
+                    {isRace
+                      ? RACE_LABEL
+                      : session.kind === "hyrox"
+                        ? HYROX_OUTDOOR_LABEL
+                        : "付費場次"}
                   </span>
                 )}
               </div>

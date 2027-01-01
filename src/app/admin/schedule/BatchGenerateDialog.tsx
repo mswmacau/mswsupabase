@@ -29,6 +29,7 @@ import {
   type TrainingClass,
   type YearMonth,
 } from "./api";
+import { isCalendarClass } from "./class-filter";
 import {
   addMinutes,
   macauTodayISO,
@@ -82,8 +83,14 @@ function toClockValue(value: string): string {
   return parsed.state === "ok" ? parsed.value : value;
 }
 
+/**
+ * 預設選中的課程。
+ * 必須先過濾（isCalendarClass）：否則預設可能選中已從下拉隱藏的 `Hyrox (Outdoor)`，
+ * 令批量生成用錯課程開一整月場次（同 SessionFormDialog 一致）。
+ */
 function firstActiveClass(classes: TrainingClass[]): TrainingClass | undefined {
-  return classes.find((c) => c.is_active) ?? classes[0];
+  const calendarClasses = classes.filter(isCalendarClass);
+  return calendarClasses.find((c) => c.is_active) ?? calendarClasses[0];
 }
 
 /** 'YYYY-MM' → { year, month }；不合法回 null */
@@ -171,6 +178,12 @@ export function BatchGenerateDialog({
   const [result, setResult] = useState<string | null>(null);
 
   const classesEmpty = classes.length === 0;
+  /**
+   * 下拉只列「可以用班表開場次」的課程（Hyrox (Outdoor) 走 events 表，不在這裡批量生成）。
+   * 過濾後為空是極端情況（DB 只剩 hyrox-outdoor 一列）→ 下拉顯示 disabled 選項並停用送出鍵。
+   */
+  const calendarClasses = classes.filter(isCalendarClass);
+  const noCalendarClass = calendarClasses.length === 0;
   const selectedClass = classes.find((c) => c.id === classId);
   const parsed = parseMonth(monthValue);
   const previewDates = parsed
@@ -327,7 +340,7 @@ export function BatchGenerateDialog({
           <button
             type="submit"
             form={formId}
-            disabled={pending || classesEmpty}
+            disabled={pending || classesEmpty || noCalendarClass}
             className="btn-base btn-vital"
           >
             {pending ? (
@@ -433,7 +446,8 @@ export function BatchGenerateDialog({
               required
             >
               <option value="">請選擇課程</option>
-              {classes.map((klass) => (
+              {noCalendarClass && <option disabled>暫無可選課程</option>}
+              {calendarClasses.map((klass) => (
                 <option key={klass.id} value={klass.id}>
                   {klass.name}
                   {klass.is_active ? "" : "（已停用）"}

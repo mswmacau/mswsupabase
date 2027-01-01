@@ -20,7 +20,7 @@
  *      卡片上的「未上傳收款碼」改成可點 → 開啟編輯並滾到收款 QR 區。
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -247,6 +247,30 @@ export function HyroxAdmin({ initialEvents }: { initialEvents: HyroxEvent[] }) {
   const existingSlugs = events
     .map((e) => e.slug)
     .filter((s): s is string => typeof s === "string" && s !== "");
+
+  /*
+   * 「複製上一場資料」的來源（plan-20270101-hyrox-outdoor-flow §2.6）：
+   *   · 只揀已對外辦過／辦緊嘅場（published / archived）—— draft 唔做來源，
+   *     否則會把一份未完成嘅草稿複製落新場；
+   *   · 剔除編輯中嗰場（唔會用自己複製自己）；
+   *   · 排序：event_date 新 → 舊；event_date 為 null（日期待定）排最後（"" 最細）；
+   *     同日 tie-break 用 created_at，新者勝。
+   * 完全在前端算：events state 本身已含 fee_cents / payment_* 等欄位，唔使加 API。
+   */
+  const previousEvent = useMemo(() => {
+    const candidates = events.filter(
+      (e) =>
+        (e.status === "published" || e.status === "archived") &&
+        e.id !== editing?.id
+    );
+    return (
+      [...candidates].sort(
+        (a, b) =>
+          (b.event_date ?? "").localeCompare(a.event_date ?? "") ||
+          (b.created_at ?? "").localeCompare(a.created_at ?? "")
+      )[0] ?? null
+    );
+  }, [events, editing]);
 
   return (
     <div className="min-w-0 space-y-5">
@@ -489,6 +513,7 @@ export function HyroxAdmin({ initialEvents }: { initialEvents: HyroxEvent[] }) {
           focus={formFocus}
           slugAvailable={slugAvailable}
           existingSlugs={existingSlugs}
+          previousEvent={previousEvent}
           onClose={closeForm}
           onSaved={(msg) => {
             showNotice(msg);
