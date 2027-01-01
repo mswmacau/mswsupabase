@@ -11,7 +11,9 @@ import {
   getCachedMonthlyLeaderboard,
   getCachedSiteStats,
   getClassNamesByColor,
+  getHyroxDivisions,
   getHyroxEvents,
+  getHyroxResultsBoard,
   getPointRules,
   getRaceEventsForMonth,
   getScheduleLegend,
@@ -32,7 +34,8 @@ import {
   type ScheduleSessionView,
   type ScheduleStatus,
 } from "@/components/schedule/schedule-utils";
-import type { HyroxEvent } from "@/lib/types";
+import type { HyroxEvent, HyroxResultBoardRow } from "@/lib/types";
+import { formatFinish } from "@/lib/hyrox-format";
 import { RULES } from "@/lib/config";
 import type { BlockId, SiteBlock } from "@/lib/content";
 import { pickImagePair, publicAssetUrl } from "@/lib/assets";
@@ -61,8 +64,6 @@ import { RevealHome } from "@/components/fx/home/RevealHome";
 import { MarqueeBoost } from "@/components/fx/home/MarqueeBoost";
 import { HoverFx } from "@/components/fx/home/HoverFx";
 import { ScrubText } from "@/components/fx/home/ScrubText";
-import { DriftWord } from "@/components/fx/home/DriftWord";
-import { StatCountUp } from "@/components/fx/home/StatCountUp";
 
 export const dynamic = "force-dynamic";
 
@@ -80,11 +81,16 @@ export const dynamic = "force-dynamic";
  * 的區塊。
  *
  * 註：「本月場次」不是 BlockId（DB 沒有這個 id，加進去要改 schema），
- * 它由下方的 scheduleAfterId 掛在統計帶之後。
+ * 它由下方的 scheduleAfterId 掛在排行榜之後。
+ *
+ * 2026-12 站主指示：主頁統計帶（stats）整段取消（「取消」），所以 stats
+ * 不在本表。DB `site_blocks.home` 仍留著 visible=true 的 stats 一列 →
+ * 被 isHomeBlockId 過濾掉（不渲染、不壞排序），不需要改 DB 也不改 BlockId。
+ * 站主同時指示：HYROX 完賽排行榜（新 section，不是 BlockId）要排喺 hero 之後，
+ * 由下方 `{b.id === "hero" ? hyroxResultsSection : null}` 插入。
  */
 const HOME_SECTION_ORDER = [
   "hero",
-  "stats",
   "ranking",
   "reasons",
   "about",
@@ -314,18 +320,38 @@ export default async function HomePage({
   const month = currentMonth();
   // T-5 / T-20：首頁文案與區塊設定改讀 DB（site_content / site_blocks），
   // DB 無值時回落 DEFAULT_*（逐字等於原有硬編碼，沙箱渲染與基線一致）。
-  const [stats, leaders, profile, theme, content, blocks, slides, promoRace] =
-    await Promise.all([
-      getCachedSiteStats(),
-      getCachedMonthlyLeaderboard(month, 5),
-      getCurrentProfile(),
-      getSiteTheme(),
-      getSiteContent(),
-      getSiteBlocks(),
-      getActiveSlides(),
-      // 賽事推廣帶：與上面幾支並行，不增加一個序列化的 DB round trip
-      getPromoRace(),
-    ]);
+  const [
+    stats,
+    leaders,
+    profile,
+    theme,
+    content,
+    blocks,
+    slides,
+    promoRace,
+    /*
+     * 2026-12 站主：主頁要「每個 HYROX 比賽類別的第一名」跑馬燈。
+     * 兩支同一個 Promise.all（並行，不令其他查詢變序列）：
+     *   getHyroxDivisions()      → 類別的**顯示順序**與 label（只有 is_active）
+     *   getHyroxResultsBoard("") → 全部組別的完賽列（已按 finish_seconds 升冪、
+     *                              id 升冪排序，上限 500）。一次查詢在 server 端
+     *                              分組，避免每個組別各打一次（8 個 round trip）。
+     */
+    hyroxDivisions,
+    hyroxBoard,
+  ] = await Promise.all([
+    getCachedSiteStats(),
+    getCachedMonthlyLeaderboard(month, 5),
+    getCurrentProfile(),
+    getSiteTheme(),
+    getSiteContent(),
+    getSiteBlocks(),
+    getActiveSlides(),
+    // 賽事推廣帶：與上面幾支並行，不增加一個序列化的 DB round trip
+    getPromoRace(),
+    getHyroxDivisions(),
+    getHyroxResultsBoard(""),
+  ]);
 
   /*
    * ISSUE-16：月度目標等積分規則改讀 DB（後台改了就生效）。
@@ -544,31 +570,44 @@ export default async function HomePage({
     },
   ] as const;
 
-  // H-15 背景漂移大字：用既有品牌字串做裝飾（aria-hidden，唔新增文案）。
-  // T-4：英文名改讀 site_theme.brand_name_en（Nav/Footer 同源），回落 BRAND.nameEn。
-  const driftText = `${theme.brand_name_en} ・ ${theme.brand_name_en}`;
+  /* ================= HYROX 完賽榜：各組第一名（站主 2026-12）=================
+   * 站主原話：「主頁的 HYROX 完賽排行榜，將每一個比賽類別的第一名以跑馬燈
+   * 形式顯示」。
+   *
+   * 口徑與 /hyrox/results 一致（唔另立一套）：
+   *   · 組別順序 = getHyroxDivisions()（已按 sort_order、只有 is_active）
+   *   · 每組只取 `finish_seconds > 0` 之中最快的一筆；同秒時取排前面那筆
+   *     （查詢已按 finish_seconds 升冪 → id 升冪，所以「先到先贏」= id 細者）
+   *   · 該組完全冇成績 → 跳過（唔出空位、唔出「—」）
+   *   · 顯示名 = athlete_name?.trim() || display_name || "會員"（同榜頁逐字一致）
+   *
+   * 為什麼一次過攞全部組別的列再自己分組：getHyroxResultsBoard("") 一個
+   * round trip 就夠（上限 500 列，已經係最快 500 筆），逐組查會變 8 次查詢。
+   * ⚠️ 已知上限：若某組有超過 500 筆更快的成績，該組冠軍會落喺被截走的
+   * 區間——實務上不會發生（同組同秒數排序穩定），但這是這個做法的邊界。
+   * ========================================================================= */
+  const fastestByDivision = new Map<string, HyroxResultBoardRow>();
+  for (const row of hyroxBoard) {
+    if (!(row.finish_seconds > 0)) continue;
+    const cur = fastestByDivision.get(row.division_code);
+    if (!cur || row.finish_seconds < cur.finish_seconds) {
+      fastestByDivision.set(row.division_code, row);
+    }
+  }
 
-  const statItems = [
-    {
-      value: formatKm(stats.total_km),
-      unit: "km",
-      label: "累積跑步里程",
-      accent: true,
-    },
-    { value: String(stats.members), unit: "人", label: "MSW 會員", accent: false },
-    {
-      value: String(stats.total_sessions),
-      unit: "場",
-      label: "已開訓練場次",
-      accent: false,
-    },
-    {
-      value: String(pointRules.monthlyGoalKm),
-      unit: "km",
-      label: "月度跑步目標",
-      accent: false,
-    },
-  ];
+  const hyroxChampions = hyroxDivisions.flatMap((d) => {
+    const row = fastestByDivision.get(d.code);
+    if (!row) return [];
+    return [
+      {
+        code: d.code,
+        // label 以類別表為準（後台改名即時跟），空值才退回成績列的 label
+        label: d.label || row.division_label || d.code,
+        name: row.athlete_name?.trim() || row.display_name || "會員",
+        finish: formatFinish(row.finish_seconds),
+      },
+    ];
+  });
 
   // T-5：跑馬燈字改讀 site_content.marquee（固定 6 項，編號 01/02/03 依索引產生）
   const marqueeItems = content.marquee;
@@ -592,14 +631,21 @@ export default async function HomePage({
         HOME_SECTION_ORDER.indexOf(a.id) - HOME_SECTION_ORDER.indexOf(b.id)
     );
 
-  /** 「本月場次」緊接統計帶之後；統計帶若被後台隱藏，退回接在第一個區塊之後 */
+  /**
+   * 「本月場次」（活動月曆＋六大核心訓練項目）緊接排行榜之後（站主 2026-12：
+   * HYROX 完賽排行榜(上) → 每月累積跑步排行榜 → 活動月曆）。
+   * 排行榜若被後台隱藏，退回接在最後一個已渲染區塊之後，確保佢唔會整塊消失。
+   */
   const scheduleAfterId: HomeBlockId | undefined = orderedBlocks.some(
-    (b) => b.id === "stats"
+    (b) => b.id === "ranking"
   )
-    ? "stats"
-    : orderedBlocks[0]?.id;
+    ? "ranking"
+    : orderedBlocks[orderedBlocks.length - 1]?.id;
 
-  /* ============ 首頁 6 個區塊（T-20：visible 由 site_blocks 決定，
+  /** 站主指定「HYROX 完賽排行榜」排喺 hero 之後；hero 被後台隱藏時改放最前 */
+  const hasHeroBlock = orderedBlocks.some((b) => b.id === "hero");
+
+  /* ============ 首頁區塊（T-20：visible 由 site_blocks 決定，
      渲染順序由 HOME_SECTION_ORDER 決定） ============ */
 
   const heroSection = (
@@ -796,64 +842,84 @@ export default async function HomePage({
     </>
   );
 
-  const statsSection = (
+  /* ===== HYROX 完賽排行榜（站主 2026-12：由月曆底部獨立成一個 section）=====
+     站主指示：① 完賽排行榜要做到「每個比賽類別第一名跑馬燈」；② 要放到活動
+     月曆上方，而且係「HYROX 完賽排行榜(上) / 每月累積跑步排行榜(下)」
+     → 位置固定在 hero 之後（見 render 端的 `{b.id === "hero" ? …}`），
+       所以原本夾在活動月曆底部那張 card-dark 入口卡已整段移除（一頁唔好兩次）。
+     色帶：hero／賽事推廣帶都是 band-0（各自帶 border-b），此塊用 band-2，
+     下一塊 ranking 是 band-1 → 0 → 2 → 1 三段都唔同色；塊底自己帶一條
+     border-b（ranking 那邊唔再掛 border-t，避免 2px 疊線）。 */
+  const hyroxResultsSection = (
     <section
-      className="pub-shell pub-band-1 relative overflow-hidden border-b border-ink-line"
-      data-fx-drift-scope
+      className="pub-shell pub-band-2 relative border-b border-ink-line"
+      data-fx-seq
     >
-      <div className="grid-lines absolute inset-0" />
-      {/* H-15 背景漂移大字（純裝飾，aria-hidden） */}
-      <DriftWord text={driftText} />
-      <div className="container-msw relative">
-        {/* 數字主次（站主要求：一組數字不要同樣字級排成一列然後都很大）
-            ─ 只有「累積跑步里程」用 .pub-figure-primary 當第一眼的主角，
-              其餘三項一律 .pub-figure-aux 退成佐證。
-            ─ 390：主數字獨佔一行（col-span-3），三項輔助排成一列。
-            ─ 1440：12 欄，主數字 6 欄、其餘各 2 欄，並用左側細線分欄。 */}
-        <div
-          className="grid grid-cols-3 items-end gap-x-3 gap-y-5 py-7 md:grid-cols-12 md:gap-x-6 md:py-14"
-          data-fx-seq
-        >
-          {statItems.map((s, i) => (
-            <div
-              key={s.label}
-              className={`min-w-0 ${
-                i === 0
-                  ? "col-span-3 md:col-span-6"
-                  : "col-span-1 md:col-span-2 md:border-l md:border-white/10 md:pl-5"
-              }`}
-            >
-              <div className="flex items-start gap-1.5">
-                {/* H-08 CountUp：終值同原本字串完全一致 */}
-                <StatCountUp
-                  text={s.value}
-                  className={`${i === 0 ? "pub-figure-primary" : "pub-figure-aux"} ${
-                    s.accent ? "text-vital-bright" : "text-white"
-                  }`}
-                />
-                <span className="text-accent-blue mt-1.5 shrink-0 text-[10px] font-semibold uppercase tracking-[0.18em] md:text-[11px]">
-                  {s.unit}
-                </span>
-              </div>
-              <div className="mt-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-white/55">
-                {s.label}
-              </div>
-              <div
-                className={`mt-2 h-px w-8 bg-white/20 ${
-                  i === 0 ? "" : "hidden md:block"
-                }`}
-              />
-            </div>
-          ))}
+      <div className="container-msw pub-pad">
+        <div className="pub-head">
+          <div className="min-w-0">
+            <p className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.22em] text-white/45">
+              <Trophy size={14} aria-hidden /> Results
+            </p>
+            {/* 字級同「六大核心訓練項目」h3 完全一致（站主要求：兩個排行榜
+                標題都要縮到同其他同級標題一樣大）→ text-2xl / md:text-3xl */}
+            <h2 className="mt-2 text-2xl font-black tracking-tight text-white md:text-3xl">
+              HYROX 完賽排行榜
+            </h2>
+          </div>
+          <Link
+            href="/hyrox/results"
+            className="btn-base btn-vital btn-slab min-h-11 w-full flex-none sm:w-auto"
+            data-fx-sheen
+            data-fx-magnet
+          >
+            查看完賽排行榜 <ArrowRight size={16} aria-hidden />
+          </Link>
         </div>
-        {/*
-          ISSUE-23：這三個數字都會排除管理員與測試帳號（排行榜與匯出同一口徑），
-          但頁面從來沒說，會員看到「MSW 會員 N 人」會以為與後台名單對不上。
-          加一行小字說明口徑，不改數字本身。
-        */}
-        <p className="-mt-3 pb-5 text-[11px] leading-relaxed text-white/40 md:-mt-8 md:pb-10">
-          以上數字只計正式會員與已確認紀錄，不含管理員及測試帳號。
-        </p>
+
+        {hyroxChampions.length > 0 ? (
+          <>
+            {/* 跑馬燈（視覺層）：同 hero 那條一樣複製兩份做無縫循環（-50%）。
+                純 CSS animation，**刻意唔加 `data-fx-marquee`**
+                —— MarqueeBoost 只會接管 querySelector 的第一個節點（hero 那條），
+                加了屬性反而會有一套永遠唔會跑的 track。高度固定 h-11（44px）
+                → 內容幾多條都唔會撐高，唔會令首屏 CLS 變差。 */}
+            <div
+              className="marquee mt-6 flex h-11 items-center border-y border-white/10 bg-black/25"
+              aria-hidden
+            >
+              <div className="marquee-track items-center">
+                {[0, 1].map((copy) => (
+                  <ul key={copy} className="flex shrink-0 items-center">
+                    {hyroxChampions.map((c) => (
+                      <li
+                        key={`${copy}-${c.code}`}
+                        className="flex items-center whitespace-nowrap px-6 text-sm font-semibold text-white/80"
+                      >
+                        <span className="text-white/55">{c.label}</span>
+                        <span className="ml-2 text-white">{c.name}</span>
+                        <span className="text-accent-blue ml-2 font-mono">
+                          {c.finish}
+                        </span>
+                        <span className="ml-6 inline-block h-1.5 w-1.5 shrink-0 rotate-45 bg-vital-bright" />
+                      </li>
+                    ))}
+                  </ul>
+                ))}
+              </div>
+            </div>
+
+            {/* 讀屏用：同一批「組別＋名＋時間」的可讀清單（同一份 hyroxChampions）。
+                跑馬燈係真資料，唔可以只係 aria-hidden 的裝飾 → 一定要有這份。 */}
+            <ul className="sr-only">
+              {hyroxChampions.map((c) => (
+                <li key={`sr-${c.code}`}>
+                  {c.label}：{c.name}，{c.finish}
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : null}
       </div>
     </section>
   );
@@ -922,15 +988,23 @@ export default async function HomePage({
     </section>
   );
 
+  /* 每月累積跑步排行榜。
+     站主 2026-12：① 標題字級縮到同「六大核心訓練項目」一樣大（原本用
+     .pub-head-title = clamp(1.75rem,5.6vw,4rem)，390 是 28px、1440 是 64px）
+     → text-2xl / md:text-3xl（24/30px），同 HYROX 完賽排行榜逐字同級；
+     ② 月份（「2026 年 12 月」）再細一號而且唔同色 → text-sm / md:text-base
+     加 text-accent-blue（原本是 0.4em，即在 1440 是 25.6px，比新標題還大）。
+     邊框：上一塊（HYROX 完賽排行榜）已經自帶 border-b，這裡唔再掛 border-t；
+     下面那條 border-b 就係佢同「活動月曆」之間的分隔線。 */
   const rankingSection = (
     <section
-      className="pub-shell pub-band-1 relative border-t border-ink-line"
+      className="pub-shell pub-band-1 relative border-b border-ink-line"
       data-fx-seq
     >
       <div className="container-msw pub-pad grid gap-8 lg:grid-cols-12">
         <div className="lg:col-span-5">
-          <h2 className="pub-head-title">
-            <span className="text-accent-blue block text-[0.4em] font-semibold uppercase tracking-[0.22em]">
+          <h2 className="text-2xl font-black tracking-tight text-white md:text-3xl">
+            <span className="text-accent-blue block text-sm font-semibold uppercase tracking-[0.18em] md:text-base">
               {monthLabel(month)}
             </span>
             <span className="block">
@@ -1078,9 +1152,12 @@ export default async function HomePage({
    * display）。渲染條件因此改看 `homeDays`，**不再要求 homeSchedule 存在**——
    * 12 月這種「只有 HYROX、班表未發布」的月份也必須畫出月曆。
    *
-   * 位置（站主 2026-02 指定）：緊接在統計帶之後、排行榜之前，
-   * 由 render 端的 scheduleAfterId 插入。色帶用 band-0：前一塊統計帶是
-   * band-1、後一塊排行榜是 band-1，夾在中間剛好深淺交替（0 → 1 → 1 會連成一片）。
+   * 2026-12 站主指示（改位）：完賽排行榜獨立成 section 並上移到 hero 之後，
+   * 活動月曆連同「六大核心訓練項目」改成排喺「每月累積跑步排行榜」之後
+   * （HYROX 完賽排行榜(上) → 每月累積跑步排行榜 → 活動月曆）。
+   * 位置由 render 端的 scheduleAfterId 插入（現時 = "ranking"）。
+   * 色帶用 band-0：前一塊排行榜是 band-1（自帶 border-b）、後一塊 reasons 是
+   * band-2 → 1 → 0 → 2 三段都唔同色。
    */
   const scheduleSection = (
     <section className="pub-shell pub-band-0 pub-pad" data-fx-seq>
@@ -1200,26 +1277,6 @@ export default async function HomePage({
           </Link>
         </div>
 
-        {/* 完賽排行榜入口（站主 2026-11-22：「放到主頁」）。
-            放「本月場次」之後、同一色帶內，不新增 band（避免與下一塊
-            band-1 連成一片）；文案用既有字串（/hyrox 入口卡同一組），
-            不發明新文案。 */}
-        <div className="mt-8 card-dark flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between md:p-6">
-          <div className="min-w-0">
-            <p className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.22em] text-white/45">
-              <Trophy size={14} /> Results
-            </p>
-            <h3 className="mt-2 break-words text-lg font-black tracking-tight md:text-xl">
-              HYROX 完賽排行榜
-            </h3>
-          </div>
-          <Link
-            href="/hyrox/results"
-            className="btn-base btn-vital btn-slab min-h-11 w-full flex-none sm:w-auto"
-          >
-            查看完賽排行榜 <ArrowRight size={16} />
-          </Link>
-        </div>
       </div>
     </section>
   );
@@ -1303,11 +1360,12 @@ export default async function HomePage({
     </section>
   );
 
-  /* 2026-11：programs（兩大核心活動）與 disciplines（各類訓練項目）已整段下架，
-     所以對照表只剩 6 個區塊；型別用 HomeBlockId 子集，BlockId 本身不動。 */
+  /* 2026-11：programs（兩大核心活動）與 disciplines（各類訓練項目）已整段下架；
+     2026-12：stats（統計帶）站主指示「取消」→ 亦不在對照表。
+     對照表因此只剩 5 個區塊；型別用 HomeBlockId 子集，BlockId 本身不動。
+     （DB site_blocks.home 仍有 stats 一列，被 isHomeBlockId 濾掉。） */
   const sections: Record<HomeBlockId, ReactNode> = {
     hero: heroSection,
-    stats: statsSection,
     about: aboutSection,
     reasons: reasonsSection,
     ranking: rankingSection,
@@ -1330,11 +1388,17 @@ export default async function HomePage({
           所以這裡不再跟在 hero 之後插入輪播。
 
           「本月場次」不是 site_blocks 的一個區塊（DB 的 BlockId 沒有這個 id，
-          加進去就要改資料庫），所以固定插在統計帶之後（scheduleAfterId）；
-          若統計帶被後台隱藏，就改插在第一個區塊之後，確保它不會整塊消失。 */}
-      {orderedBlocks.map((b) => (
+          加進去就要改資料庫），所以固定插在排行榜之後（scheduleAfterId）；
+          若排行榜被後台隱藏，就改插在最後一個已渲染區塊之後，確保它不會整塊消失。
+
+          「HYROX 完賽排行榜」同樣不是 BlockId（2026-12 新增）：固定插在 hero
+          之後 —— 站主要求的次序是「HYROX 完賽排行榜(上) → 每月累積跑步排行榜
+          → 活動月曆」。hero 若被後台隱藏，就改放最前面，確保佢唔會消失。 */}
+      {orderedBlocks.map((b, i) => (
         <Fragment key={b.id}>
+          {!hasHeroBlock && i === 0 ? hyroxResultsSection : null}
           {sections[b.id]}
+          {b.id === "hero" ? hyroxResultsSection : null}
           {b.id === scheduleAfterId ? scheduleSection : null}
         </Fragment>
       ))}

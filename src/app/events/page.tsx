@@ -610,7 +610,33 @@ export default async function EventsPage({
         {/* 三聯已全斷點搬到日曆之後（唯一一份），hero 內不再有。 */}
       </section>
 
-      {/* ================= 1. 當月班表日曆（第一段內容：站主反映原本排在第三段＝很難找） ================= */}
+      {/* ================= 1. 三張分類卡（常駐，無活動時也顯示） =================
+          站主指示：「三種參與方式」整塊搬到 #schedule 開頭那句「週一起算…」
+          之前——先講清楚三條路，再進月曆。區塊內容、文案、CategoryCards
+          原封不動照搬，只有外層 padding 依新位置調（原本用 section-pad ＝
+          上下各 var(--space-section) 80px）：上方 hero 自己已有 pb-6（24px），
+          照搬會疊成 104px 的死空白，故收到 pt-12／lg:pt-14（手機 48、桌面 56，
+          桌面 24＋56＝80 剛好回到全站區塊節奏）；下方收到 pb-14／lg:pb-16
+          （56／64），因為緊接的 #schedule 自己帶 border-y 與 pt-10／lg:pt-6，
+          區塊之間已由那條細線＋bg-ink-soft 色差切開，不需要再墊滿 80。 */}
+      <section className="container-msw pt-12 pb-14 lg:pt-14 lg:pb-16">
+        <div className="flex flex-wrap items-end justify-between gap-6 border-b border-white/10 pb-8">
+          <div>
+            <span className="eyebrow">Categories</span>
+            <h2 className="display-xl mt-5">三種參與方式</h2>
+          </div>
+          <p className="max-w-md text-sm leading-relaxed text-white/65">
+            每週固定練、每月一次的付費挑戰、自己安排的里程累積——三條路都算數，
+            選一條先開始就對了。
+          </p>
+        </div>
+
+        <div className="mt-10">
+          <CategoryCards />
+        </div>
+      </section>
+
+      {/* ================= 2. 當月班表日曆（站主反映原本排在第三段＝很難找） ================= */}
       <section
         id="schedule"
         className="relative border-y border-ink-line bg-ink-soft"
@@ -798,32 +824,14 @@ export default async function EventsPage({
       </section>
 
       {/* 大數字三聯：全斷點唯一一份，位置固定在日曆之後。
-          上方接 #schedule（它自己有 border-y border-ink-line），下方接
-          「三種參與方式」，所以這裡只需要一條底線收邊，不要再加 border-t
-          ——加了會和 #schedule 的底線疊成雙線。 */}
+          上方接 #schedule（它自己有 border-y border-ink-line），下方依序是
+          近期活動（條件式，自身無頂線）／往期班表，所以這裡只需要一條底線收邊，
+          不要再加 border-t——加了會和 #schedule 的底線疊成雙線。 */}
       <HeroFacts
         className="border-b border-ink-line"
         monthlyGoalKm={pointRules.monthlyGoalKm}
         monthlyBonus={pointRules.monthlyBonus}
       />
-
-      {/* ================= 2. 三張分類卡（常駐，無活動時也顯示） ================= */}
-      <section className="container-msw section-pad">
-        <div className="flex flex-wrap items-end justify-between gap-6 border-b border-white/10 pb-8">
-          <div>
-            <span className="eyebrow">Categories</span>
-            <h2 className="display-xl mt-5">三種參與方式</h2>
-          </div>
-          <p className="max-w-md text-sm leading-relaxed text-white/65">
-            每週固定練、每月一次的付費挑戰、自己安排的里程累積——三條路都算數，
-            選一條先開始就對了。
-          </p>
-        </div>
-
-        <div className="mt-10">
-          <CategoryCards />
-        </div>
-      </section>
 
       {/* ================= 3. 近期活動（已發布的一般活動） =================
           修復「管理員發布了但會員看不到」的斷裂：/admin/events 發布的一般活動
