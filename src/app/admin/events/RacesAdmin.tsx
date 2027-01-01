@@ -93,6 +93,16 @@ export function RacesAdmin({
   const archivedCount = races.filter(
     (r) => toRaceStatus(r.status) === "archived"
   ).length;
+  /*
+   * slug 欄位降級（保守，plan-20270101 §2.8）：SQL 未貼時每列都冇 `slug` key（undefined）
+   * → RaceForm 唔顯示「網址代稱」欄；列表為空時無法判斷（唔可以用空列表推論為 true）
+   * → 一律當 false。有 slug key（值可為 null）＝已貼。
+   */
+  const slugAvailable =
+    races.length > 0 && races.some((r) => r.slug !== undefined);
+  const existingSlugs = races
+    .map((r) => r.slug)
+    .filter((s): s is string => typeof s === "string" && s !== "");
   const visible = showArchived
     ? races
     : races.filter((r) => toRaceStatus(r.status) !== "archived");
@@ -233,6 +243,8 @@ export function RacesAdmin({
         <RaceForm
           mode="create"
           race={null}
+          existingSlugs={existingSlugs}
+          slugAvailable={slugAvailable}
           onClose={() => setCreating(false)}
           onSaved={(message) => {
             setCreating(false);
@@ -245,6 +257,8 @@ export function RacesAdmin({
         <RaceForm
           mode="edit"
           race={editingRace}
+          existingSlugs={existingSlugs}
+          slugAvailable={slugAvailable}
           onClose={() => setEditingId(null)}
           onSaved={(message) => {
             setEditingId(null);
@@ -471,6 +485,16 @@ function RaceCard({
         {race.source_url && (
           <div className="mt-1 break-words text-xs text-white/45">
             來源：{race.source_name ?? race.source_url}
+          </div>
+        )}
+
+        {/* 對外短網址（plan-20270101 §3.4 可選）：有 slug 才顯示，方便複製 */}
+        {race.slug && (
+          <div
+            data-race-slug
+            className="mt-1 break-all text-xs text-white/45"
+          >
+            網址：/races/{race.slug}
           </div>
         )}
 

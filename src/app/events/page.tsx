@@ -227,7 +227,8 @@ function hyroxToView(
   let cta: ScheduleCta | null;
   if (isPast) {
     // 已結束的付費場：不給報名 CTA，改成回顧頁（該頁自己會寫「已結束」）
-    cta = { label: "查看活動回顧", href: `/hyrox/${event.id}` };
+    // 對外連結用 slug（無 slug → fallback id；uuid 連結永遠有效，plan-20270101 §2.5）
+    cta = { label: "查看活動回顧", href: `/hyrox/${event.slug ?? event.id}` };
   } else {
     /*
      * 2026-11-29 工單 §六-2：不論登入與否都直通報名頁（「立即報名」）。
@@ -240,6 +241,7 @@ function hyroxToView(
 
   return {
     id: event.id,
+    slug: event.slug ?? null,
     kind: "hyrox",
     title: event.title,
     date,
@@ -292,9 +294,11 @@ function raceToViews(
   const end = event.end_date && event.end_date > start ? event.end_date : start;
   const ended = end < todayISO;
 
+  // 對外連結用 slug（SQL 未貼／未設 → fallback id；plan-20270101 §2.5）
+  const raceHref = `/races/${event.slug ?? event.id}`;
   const cta: ScheduleCta = ended
-    ? { label: "查看賽事回顧", href: `/races/${event.id}` }
-    : { label: "查看賽事", href: `/races/${event.id}` };
+    ? { label: "查看賽事回顧", href: raceHref }
+    : { label: "查看賽事", href: raceHref };
 
   const status: ScheduleStatus = event.status === "open" ? "open" : "closed";
 
@@ -304,6 +308,7 @@ function raceToViews(
   for (let i = 0; i < 60; i += 1) {
     views.push({
       id: event.id,
+      slug: event.slug ?? null,
       kind: "race",
       title: event.title,
       date: cursor,

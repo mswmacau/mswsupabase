@@ -156,6 +156,11 @@ export interface RaceRosterPerson {
 export interface AdminRace {
   id: string;
   title: string;
+  /**
+   * 對外短網址代稱（events.slug；migration-20270101 新欄，2–60 字小寫英數＋連字號）。
+   * optional：SQL 未貼時資料層回傳列冇呢個 key（undefined）→ 後台表單「網址代稱」欄唔顯示。
+   */
+  slug?: string | null;
   subtitle: string | null;
   body: string | null;
   /** YYYY-MM-DD */
@@ -224,6 +229,10 @@ export interface RaceFormProps {
   onClose: () => void;
   /** 存檔成功：父層負責顯示訊息 + router.refresh() */
   onSaved: (message: string) => void;
+  /** 「自動建議」避撞名用：現有全部賽事 slug（可選；預設 []） */
+  existingSlugs?: string[];
+  /** slug 欄位是否可用（SQL 未貼＝false → 欄位唔顯示）；預設 true */
+  slugAvailable?: boolean;
 }
 
 /** 名單與彙總 */

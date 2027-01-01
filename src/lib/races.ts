@@ -55,13 +55,11 @@ export const RACES_TAG = "races";
 /** 對外可見的賽事狀態（draft / archived / published 不對外） */
 export const PUBLIC_RACE_STATUSES = ["open", "closed", "photos"] as const;
 
-/**
- * 賽事要抓的欄位。
- * 明確列出而不是 `select("*")`：一來避免把 created_by 之類的內部欄位帶到前端，
- * 二來新欄位若還不存在，PostgREST 會明確回 PGRST204（可被 isSchemaMissing 攔到），
- * 比 `*` 靜默少欄位好除錯。
- */
-const RACE_COLUMNS =
+/** 網址代稱格式（對齊 DB CHECK events_slug_fmt 與 src/proxy.ts 的 SLUG_RE；2–60 字） */
+const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+/** migration-20261221a 的 3 個新欄（a 檔未貼時退呢組；2027-01-01 起再加 slug） */
+const RACE_COLUMNS_NO_SLUG =
   "id,title,subtitle,body,event_date,end_date,start_time,end_time,location," +
   "capacity,registration_url,registration_note,cover_path,status,series,sort_order," +
   "fee_cents,album_url,album_label,promo_on_home,promo_note,registration_deadline," +
@@ -69,9 +67,18 @@ const RACE_COLUMNS =
   "photographer_note,source_url,source_name";
 
 /**
- * 舊欄位清單（migration-20261221a-race-extras.sql 未貼時降級用）：
- * 新 3 欄（photographer_note／source_url／source_name）唔存在 → 42703／PGRST204 →
- * 用呢個清單再查一次，唔會令賽事頁／主頁賽事帶整場消失。
+ * 賽事要抓的欄位（以上 ＋ slug；migration-20270101-events-slug.sql）。
+ * 明確列出而不是 `select("*")`：一來避免把 created_by 之類的內部欄位帶到前端，
+ * 二來新欄位若還不存在，PostgREST 會明確回 PGRST204（可被 isSchemaMissing 攔到），
+ * 比 `*` 靜默少欄位好除錯。
+ */
+const RACE_COLUMNS = `${RACE_COLUMNS_NO_SLUG},slug`;
+
+/**
+ * 舊欄位清單（migration-20261221a／20270101 未貼時降級用）：
+ * 新欄（photographer_note／source_url／source_name／slug）唔存在 → 42703／PGRST204 →
+ * 逐級退回（先剝 slug 退 RACE_COLUMNS_NO_SLUG，再退呢組）；
+ * 唔會令賽事頁／主頁賽事帶整場消失。
  */
 const RACE_COLUMNS_LEGACY =
   "id,title,subtitle,body,event_date,end_date,start_time,end_time,location," +
@@ -177,7 +184,10 @@ function getCachedRacePromo(): Promise<RaceEvent | null> {
 
       let promoRes = await runPromo(RACE_COLUMNS);
       if (promoRes.error && isSchemaMissing(promoRes.error)) {
-        // migration-20261221a 未貼（新 3 欄未存在）→ 退回舊欄位清單重試一次
+        // migration-20270101 未貼（slug 欄未存在）→ 先剝 slug，再退 a 檔之前的舊清單
+        promoRes = await runPromo(RACE_COLUMNS_NO_SLUG);
+      }
+      if (promoRes.error && isSchemaMissing(promoRes.error)) {
         promoRes = await runPromo(RACE_COLUMNS_LEGACY);
       }
       const { data, error } = promoRes;
@@ -207,21 +217,24 @@ export function getActiveRacePromo(): Promise<RaceEvent | null> {
 }
 
 /**
- * 以 id（或 slug）取單場賽事。
+ * 以 id（uuid）或 slug 取單場賽事（2027-01-01 slug 化；migration-20270101-events-slug.sql）。
  *
- * 【關於 slug】events 目前沒有 slug 欄位（線上真實欄位清單見 migration-races.sql 檔頭），
- * 所以這裡的行為是：
- *   · 合法 uuid → 用 id 查
- *   · 其他字串 → 直接回 null（不送進 Postgres，避免 22P02 變成 500）
- * 日後若加了 slug 欄位，只要在下面補一條 .eq("slug", …) 的分支即可，
- * 函式簽名與呼叫端都不用改。
+ * 【解析規則】
+ *   · 合法 uuid → `.eq("id", key)`（舊 uuid 連結永遠有效）
+ *   · 其他字串 → 必須符合 slug 格式（小寫英數＋單一連字號、2–60 字）→ `.eq("slug", key)`
+ *   · 兩者皆非 → 直接回 null（唔送進 Postgres）
+ *   slug 欄未貼（migration 未跑）→ 查詢 42703 → 降級回 null（uuid 路徑照常）；
+ *   前台自動退回 uuid 連結（見 src/app/races/_data.ts〔Race.slug〕）。
  *
  * 查詢用 anonClient：公開賽事詳情頁人人看到的一樣，可走快取。
- * 降級：新欄位不存在 → 回 null。
+ * 降級：欄位不存在 → 逐級退回 RACE_COLUMNS_NO_SLUG → RACE_COLUMNS_LEGACY。
  */
 export function getRaceBySlugOrId(idOrSlug: string): Promise<RaceEvent | null> {
   const key = (idOrSlug ?? "").trim();
-  if (!isUuid(key)) return Promise.resolve(null);
+  const byId = isUuid(key);
+  if (!byId && !(key.length >= 2 && key.length <= 60 && SLUG_RE.test(key))) {
+    return Promise.resolve(null);
+  }
 
   return unstable_cache(
     cache(async (): Promise<RaceEvent | null> => {
@@ -232,14 +245,17 @@ export function getRaceBySlugOrId(idOrSlug: string): Promise<RaceEvent | null> {
         supabase
           .from("events")
           .select(cols)
-          .eq("id", key)
+          .eq(byId ? "id" : "slug", key)
           .eq("series", RACE_SERIES)
           .in("status", [...PUBLIC_RACE_STATUSES])
           .maybeSingle();
 
       let raceRes = await runRace(RACE_COLUMNS);
       if (raceRes.error && isSchemaMissing(raceRes.error)) {
-        // migration-20261221a 未貼（新 3 欄未存在）→ 退回舊欄位清單重試一次
+        // migration-20270101 未貼（slug 欄未存在）→ 先剝 slug；a 檔都未貼 → 再退 LEGACY
+        raceRes = await runRace(RACE_COLUMNS_NO_SLUG);
+      }
+      if (raceRes.error && isSchemaMissing(raceRes.error)) {
         raceRes = await runRace(RACE_COLUMNS_LEGACY);
       }
       const { data, error } = raceRes;

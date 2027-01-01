@@ -387,7 +387,8 @@ export function ScheduleCalendar({
                     const href =
                       session.cta?.href ??
                       (session.kind === "race"
-                        ? `/races/${session.id}`
+                        ? // 對外連結用 slug（無 slug → fallback id；plan-20270101 §2.5）
+                          `/races/${session.slug ?? session.id}`
                         : `/training/${day.date}`);
                     return (
                       <li
@@ -494,7 +495,8 @@ export function ScheduleCalendar({
 
             const cellHref =
               raceOnly && firstRace
-                ? `/races/${firstRace.id}`
+                ? // 對外連結用 slug（無 slug → fallback id；plan-20270101 §2.5）
+                  `/races/${firstRace.slug ?? firstRace.id}`
                 : `/training/${day.date}`;
             const cellLabel =
               raceOnly && firstRace

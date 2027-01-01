@@ -222,7 +222,7 @@ export default async function HyroxRegisterPage({
             </p>
             <div className="mt-6 flex flex-col gap-2 sm:flex-row">
               <Link
-                href={`/hyrox/${endedEvent.id}`}
+                href={`/hyrox/${endedEvent.slug ?? endedEvent.id}`}
                 className="btn-base btn-vital btn-slab min-h-11 w-full sm:w-auto"
               >
                 看活動回顧

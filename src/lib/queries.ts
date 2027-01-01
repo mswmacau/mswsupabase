@@ -1140,22 +1140,28 @@ const HYROX_EVENT_BASE_COLUMNS =
 /** 相簿欄位（migration-races.sql 加在 events；2026-12-17 HYROX 相片回顧嵌入用） */
 const HYROX_ALBUM_COLUMNS = "album_url,album_label";
 
+/** 網址代稱格式（對齊 DB CHECK events_slug_fmt 與 src/proxy.ts 的 SLUG_RE；2–60 字） */
+const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
 /**
  * 本 instance 內實際可用的 events select 字串。
  *
- * 兩個選配欄位群各自探測，未貼對應 migration 時自動略過：
+ * 三個選配欄位群各自探測，未貼對應 migration 時自動略過：
  *   · registration_config → migration-20261208-hyrox-form-builder.sql
  *   · album_url / album_label → migration-races.sql（2026-12-17 起 HYROX 也用）
+ *   · slug → migration-20270101-events-slug.sql（2027-01-01 slug 化）
  * 這樣無論客戶貼到哪一支，前台／後台都不會 42703 整支 400。
  */
 async function hyroxEventColumns(): Promise<string> {
-  const [hasConfig, hasAlbum] = await Promise.all([
+  const [hasConfig, hasAlbum, hasSlug] = await Promise.all([
     hasColumn("events", "registration_config"),
     hasColumn("events", "album_url"),
+    hasColumn("events", "slug"),
   ]);
   let cols = HYROX_EVENT_BASE_COLUMNS;
   if (hasConfig) cols += ",registration_config";
   if (hasAlbum) cols += `,${HYROX_ALBUM_COLUMNS}`;
+  if (hasSlug) cols += ",slug";
   return cols;
 }
 
@@ -1226,10 +1232,19 @@ export async function getHyroxEvents(
  * （草稿不對外，也避免前台用猜的 id 撈到未上架內容）。
  * 匿名讀 archived 需搭配 supabase/migration-hyrox-photos.sql §3 的
  * events_select_archived_public 政策，否則 anon 一樣看不到。
+ *
+ * 【2027-01-01 slug 化】同時收 uuid（`.eq("id")`）同 slug（`.eq("slug")`）：
+ *   · 合法 uuid → 用 id 查（舊連結永遠有效）
+ *   · 其他字串且符合 slug 格式（小寫英數＋單一連字號、2–60 字）→ 用 slug 查
+ *   · 兩者皆非 → 回 null（唔送進 Postgres，避免 22P02）
+ *   slug 欄未貼（migration-20270101 未跑）→ slug 查詢 42703 → 回 null，uuid 照常。
  */
-export async function getHyroxEventById(id: string): Promise<HyroxEvent | null> {
-  // 非 uuid 直接回 null：不讓 Postgres 22P02 變成 500（同 api.ts 的 isUuid 口徑）
-  if (!isUuid(id)) return null;
+export async function getHyroxEventBySlugOrId(
+  idOrSlug: string
+): Promise<HyroxEvent | null> {
+  const key = (idOrSlug ?? "").trim();
+  const byId = isUuid(key);
+  if (!byId && !(key.length >= 2 && key.length <= 60 && SLUG_RE.test(key))) return null;
 
   return unstable_cache(
     cache(async (): Promise<HyroxEvent | null> => {
@@ -1238,17 +1253,20 @@ export async function getHyroxEventById(id: string): Promise<HyroxEvent | null> 
       const { data, error } = await supabase
         .from("events")
         .select(await hyroxEventColumns())
-        .eq("id", id)
+        .eq(byId ? "id" : "slug", key)
         .eq("series", "hyrox")
         .in("status", ["published", "archived"])
         .maybeSingle();
-      logQueryError("getHyroxEventById", error);
+      logQueryError("getHyroxEventBySlugOrId", error);
       return (data as unknown as HyroxEvent) ?? null;
     }),
-    ["hyrox-event", id],
+    ["hyrox-event", key],
     { tags: [HYROX_EVENTS_TAG], revalidate: 60 }
   )();
 }
+
+/** 舊名（相容；同 getHyroxEventBySlugOrId，一樣收 uuid 或 slug） */
+export const getHyroxEventById = getHyroxEventBySlugOrId;
 
 /* =============================================================
  * 賽事（events，series='race'）→ /events 月曆
@@ -1292,11 +1310,19 @@ export interface CalendarRaceRow {
   fee_cents: number | null;
   /** 'open' | 'closed' | 'photos'（draft / archived 由 RLS 與查詢條件擋掉） */
   status: string;
+  /** 網址代稱（migration-20270101-events-slug.sql；未貼／未設 → null 或 undefined） */
+  slug?: string | null;
 }
 
-/** 賽事月曆查詢的欄位（全部是 base schema 既有欄位） */
-const RACE_CALENDAR_COLUMNS =
+/** 賽事月曆查詢的欄位（base schema 既有欄位；slug 由 hasColumn 探測後再拼） */
+const RACE_CALENDAR_BASE_COLUMNS =
   "id,title,event_date,end_date,start_time,end_time,location,fee_cents,status";
+
+/** 賽事月曆查詢實際可用欄位（migration-20270101 未貼 → 唔加 slug，查詢唔會 42703） */
+async function raceCalendarColumns(): Promise<string> {
+  const hasSlug = await hasColumn("events", "slug");
+  return hasSlug ? `${RACE_CALENDAR_BASE_COLUMNS},slug` : RACE_CALENDAR_BASE_COLUMNS;
+}
 
 /**
  * 某年某月要畫在月曆上的賽事。
@@ -1318,7 +1344,7 @@ export const getRaceEventsForMonth = unstable_cache(
 
     const { data, error } = await supabase
       .from("events")
-      .select(RACE_CALENDAR_COLUMNS)
+      .select(await raceCalendarColumns())
       .eq("series", "race")
       .in("status", ["open", "closed", "photos"])
       .not("event_date", "is", null)

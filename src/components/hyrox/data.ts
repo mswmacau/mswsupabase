@@ -37,16 +37,21 @@ export async function loadPastEvents(): Promise<PastEvent[]> {
 }
 
 /**
- * 依 id 取單場：先找往期清單，找不到再退回「已上架場次」查詢。
+ * 依 id 或 slug 取單場（2027-01-01 slug 化）：
+ *   ① 先找往期清單：先按 slug 搵、再按 id 搵（舊 uuid 連結照行）
+ *   ② 找不到再退回「已上架場次」查詢（getHyroxEventById 兩者都收）
  * 都找不到回 null → 上層 notFound()。
  */
-export async function loadPastEvent(id: string): Promise<PastEvent | null> {
+export async function loadPastEvent(idOrSlug: string): Promise<PastEvent | null> {
+  const key = (idOrSlug ?? "").trim();
+  if (!key) return null;
+
   const past = await loadPastEvents();
-  const hit = past.find((e) => e.id === id);
+  const hit = past.find((e) => e.slug === key) ?? past.find((e) => e.id === key);
   if (hit) return hit;
 
   try {
-    const live = await getHyroxEventById(id);
+    const live = await getHyroxEventById(key);
     return live ? { ...live, photo_count: 0 } : null;
   } catch {
     return null;

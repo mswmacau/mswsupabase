@@ -74,6 +74,11 @@ export interface Event {
    * 現有 `.select("*")` 查詢唔使改、唔會影響既有資料。
    */
   category?: string | null;
+  /**
+   * 對外短網址代稱（migration-20270101-events-slug.sql；/races/<slug>、/hyrox/<slug>）。
+   * NULL／undefined＝前台照舊用 id（uuid）。HyroxEvent／HyroxPastEvent 由此繼承。
+   */
+  slug?: string | null;
   sort_order: number;
   created_by: string | null;
   created_at: string;
@@ -617,6 +622,8 @@ export interface RaceEvent {
   source_name?: string | null;
   /** 攝影師服務說明（≤1000；migration-20261221a；未貼時 undefined） */
   photographer_note?: string | null;
+  /** 對外短網址代稱（migration-20270101-events-slug.sql；未貼時 undefined，NULL＝用 uuid） */
+  slug?: string | null;
 }
 
 /**

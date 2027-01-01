@@ -134,6 +134,8 @@ function toView(row: DatedSessionRow): DatedSessionView {
 
 type HyroxDayRow = {
   id: string;
+  /** 對外短網址代稱（events.slug；migration-20270101 新欄，未貼 → undefined，連結 fallback id） */
+  slug?: string | null;
   title: string;
   start_time: string | null;
   end_time: string | null;
@@ -166,7 +168,13 @@ const getHyroxEventsForDate = cache(
         .in("status", ["published", "archived"])
         .order("start_time", { ascending: true });
 
-    let { data, error } = await query(`${baseCols},registration_config`);
+    let { data, error } = await query(`${baseCols},registration_config,slug`);
+    if (error) {
+      // events.slug（migration-20270101）未貼 → 先退走 slug、保留 registration_config
+      const withoutSlug = await query(`${baseCols},registration_config`);
+      data = withoutSlug.data;
+      error = withoutSlug.error;
+    }
     if (error) {
       const fallback = await query(baseCols);
       data = fallback.data;
@@ -210,7 +218,8 @@ function hyroxDayToView(row: HyroxDayRow, isPast: boolean): DatedSessionView {
     colorKey: null,
     categoryLabel: null,
     cta: finished
-      ? { label: "查看活動回顧", href: `/hyrox/${row.id}` }
+      ? // 對外連結用 slug（無 slug → fallback id；plan-20270101 §2.5）
+        { label: "查看活動回顧", href: `/hyrox/${row.slug ?? row.id}` }
       : {
           // 本頁不讀 cookie，所以不在這裡判斷登入狀態：直接把人送到
           // `/hyrox/register?event=…`，登入守衛由該頁自己處理（未登入會
@@ -247,7 +256,8 @@ function raceDayToView(row: CalendarRaceRow, isPast: boolean): DatedSessionView 
     categoryLabel: "賽事",
     cta: {
       label: finished ? "查看賽事回顧" : "查看賽事",
-      href: `/races/${row.id}`,
+      // 對外連結用 slug（無 slug → fallback id；plan-20270101 §2.5）
+      href: `/races/${row.slug ?? row.id}`,
     },
     paid: false,
     feeCents: row.fee_cents,

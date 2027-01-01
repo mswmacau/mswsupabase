@@ -16,8 +16,9 @@
  *                   status 放寬為 draft|published|archived|open|closed|photos
  *   race_summary    (event_id, registrations, entries, bus_seats, …) 只出數字
  *   race_category_summary (event_id, day, name, registrations, …) 只出數字
- *   **events 沒有 slug 欄位** → 對外 slug 一律用 id（uuid），
- *     日後加了 slug 欄位只要改 mapRow 一行。
+ *   events.slug     對外短網址代稱（2027-01-01 slug 化）→ `Race.slug` 用 slug，
+ *                   未設／未貼 migration → 退回 id（uuid）；對外兩者都接受（getRace）。
+ *                   舊註：最早版本 events 沒有 slug 欄位、slug 一律用 id，已由 migration 解決。
  *
  * 【降級是硬要求】站主的 SQL 還沒跑，程式碼比資料庫先上線：
  *   欄位不存在 → PostgREST 回 42703 / PGRST204
@@ -60,7 +61,7 @@ export type RaceStats = {
 
 export type Race = {
   id: string;
-  /** 目前等於 id（events 沒有 slug 欄位） */
+  /** 對外短網址代稱：events.slug；未設或未貼 SQL → 退回 id（永遠有值） */
   slug: string;
   title: string;
   location: string | null;
@@ -278,12 +279,14 @@ function formatFeeCents(cents: number | null): string | null {
 }
 
 /* =====================================================================
- * events 讀取（三段式欄位探測）
+ * events 讀取（多段式欄位探測）
  *
- * 實測到的三種狀態：
- *   FULL：migration-races.sql 執行後（+6 欄位）
- *   MID ：只有 series / fee_cents / registration_note（目前線上的狀態）
- *   BASE：更早期的 schema（連 series 都沒有）
+ * 由新到舊逐級試，任何一級 42703（欄位唔存在）就落下一級：
+ *   FULL＋slug：migration-20261221a ＋ migration-20270101（slug）都貼咗
+ *   FULL      ：a 檔貼咗、slug 未貼（§10.3.3）
+ *   LEGACY    ：a 檔未貼（migration-races 已貼）
+ *   MID       ：只有 series / fee_cents / registration_note
+ *   BASE      ：更早期的 schema（連 series 都沒有）
  * 一定要讀到 series：現有兩筆「MSW 戶外 HYROX」的 series 是 'hyrox'（月度活動），
  * 只有 series='race' 才是賽事，不能靠標題猜。
  * ===================================================================== */
@@ -349,6 +352,11 @@ async function selectRows(
 }
 
 async function loadRaces(supabase: SupabaseClient): Promise<Loaded> {
+  // 第 0 層（2027-01-01 slug 化）：FULL＋slug。migration-20270101 未貼 → 42703 → 落返 FULL
+  // （唔會直接跌落 LEGACY，否則 a 檔欄位都一齊消失）
+  const plusSlug = await selectRows(supabase, `${FULL_COLUMNS},slug`);
+  if (plusSlug) return { rows: plusSlug, seriesKnown: true };
+
   const full = await selectRows(supabase, FULL_COLUMNS);
   if (full) return { rows: full, seriesKnown: true };
 
@@ -419,8 +427,8 @@ function mapRow(row: Row): Race | null {
 
   return {
     id,
-    // events 沒有 slug 欄位 → 用 id；日後新增 slug 只要改這一行
-    slug: id,
+    // events.slug（2027-01-01 slug 化）→ 未設／未貼 SQL 時退回 id（uuid，舊連結照行）
+    slug: str(row.slug) ?? id,
     title,
     location: str(row.location),
     coverPath: str(row.cover_path),
@@ -571,13 +579,16 @@ export const getRace = cache(async (slug: string): Promise<Race | null> => {
   if (!key) return null;
 
   const fake = devFakeRaces();
-  if (fake.length > 0) return fake.find((r) => r.slug === key) ?? null;
+  if (fake.length > 0) {
+    return (fake.find((r) => r.slug === key) ?? fake.find((r) => r.id === key)) ?? null;
+  }
 
   const supabase = anonClient();
   if (!supabase) return null;
 
   const races = await loadAll(supabase);
-  const race = races.find((r) => r.slug === key);
+  // 先當 slug 搵，搵唔到再當 uuid 搵（舊 uuid 連結繼續 200；slug 唔可能係 uuid，DB CHECK 已禁）
+  const race = races.find((r) => r.slug === key) ?? races.find((r) => r.id === key);
   if (!race) return null;
 
   const [stats, schedule] = await Promise.all([

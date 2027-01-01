@@ -307,6 +307,20 @@ export function EventManager({ events }: { events: Event[] }) {
   const visible = showArchived ? events : events.filter((e) => e.status !== "archived");
   const archivedCount = events.filter((e) => e.status === "archived").length;
 
+  /*
+   * 網址代稱欄降級（plan-20270101-slug-urls §3.4；P1-1）：
+   * `events` prop 來自 getAdminEvents（同一張 events 表、`select("*")`）——SQL 已貼時每列
+   * 都有 `slug` key（值可為 null），未貼時全部列都冇 `slug` key（undefined）。
+   * 保守規則同 HyroxAdmin：HYROX 列表為空或全部列都冇 slug key → false
+   * （HyroxEventForm 整欄唔顯示，payload 亦完全唔放 `slug` key＝唔碰該欄）。
+   */
+  const hyroxEvents = events.filter((e) => e.series === "hyrox");
+  const slugAvailable =
+    hyroxEvents.length > 0 && hyroxEvents.some((e) => e.slug !== undefined);
+  const existingSlugs = hyroxEvents
+    .map((e) => e.slug)
+    .filter((s): s is string => typeof s === "string" && s !== "");
+
   function openCreate() {
     setEditing(null);
     setForm(emptyForm());
@@ -934,6 +948,8 @@ export function EventManager({ events }: { events: Event[] }) {
       {hyroxEditing && (
         <HyroxEventForm
           event={hyroxEditing}
+          slugAvailable={slugAvailable}
+          existingSlugs={existingSlugs}
           onClose={() => setHyroxEditing(null)}
           onSaved={(msg) => {
             setSuccess(msg);

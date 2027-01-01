@@ -237,6 +237,17 @@ export function HyroxAdmin({ initialEvents }: { initialEvents: HyroxEvent[] }) {
 
   const pendingTotal = events.reduce((n, e) => n + (e.pending_count ?? 0), 0);
 
+  /*
+   * 網址代稱欄降級（plan-20270101-slug-urls §3.4）：保守規則——資料未載入完（loading）
+   * 或列表為空都當 false；有載入到場次時，只有全部列都冇 `slug` key（undefined，代表
+   * events.slug 欄未貼 SQL／後端未選該欄）才當不可用。新增表單同編輯表單都由佢決定。
+   */
+  const slugAvailable =
+    !loading && events.length > 0 && events.some((e) => e.slug !== undefined);
+  const existingSlugs = events
+    .map((e) => e.slug)
+    .filter((s): s is string => typeof s === "string" && s !== "");
+
   return (
     <div className="min-w-0 space-y-5">
       {notice && (
@@ -476,6 +487,8 @@ export function HyroxAdmin({ initialEvents }: { initialEvents: HyroxEvent[] }) {
         <HyroxEventForm
           event={editing}
           focus={formFocus}
+          slugAvailable={slugAvailable}
+          existingSlugs={existingSlugs}
           onClose={closeForm}
           onSaved={(msg) => {
             showNotice(msg);

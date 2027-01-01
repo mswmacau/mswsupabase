@@ -3,7 +3,7 @@
  *
  * 1. Next.js 16 起已將 `middleware` 檔案慣例「棄用並更名為 Proxy」
  *    （v16.0.0 release notes：Middleware is deprecated and renamed to Proxy），
- *    且 Proxy 預設跑在 Node.js runtime。本站 next 版本為 16.3.6，
+ *    且 Proxy 預設跑在 Node.js runtime。本站 next 版本為 16.4.6（package.json），
  *    因此本檔是「生效中的正規中介層」，不是死碼。
  *
  * 2. 不要改名為 `middleware.ts`：那是 Next ≤15 的舊慣例，已被官方棄用，
@@ -35,6 +35,19 @@ const HYROX_STATIC_SEGMENTS = new Set(["register", "results", "submit", "admin"]
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+/*
+ * 網址代稱（events.slug；2027-01-01 slug 化）：格式對齊 DB CHECK events_slug_fmt。
+ * 只驗格式、唔查 DB（/races/<slug>、/hyrox/<slug> 唔存在時由頁面 notFound）。
+ * 保留字（共 8 個：register／results／submit／admin／prep／new／edit／api）由 DB CHECK
+ * （events_slug_fmt）與後台 API（parseSlugField）擋；proxy 本身唔查保留字表，
+ * 呢度只放行格式（/hyrox/register 等靜態路由靠上面 HYROX_STATIC_SEGMENTS 先接住）。
+ */
+const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const SLUG_MIN = 2;
+const SLUG_MAX = 60;
+function isSlug(seg: string): boolean {
+  return seg.length >= SLUG_MIN && seg.length <= SLUG_MAX && SLUG_RE.test(seg);
+}
 
 /* =============================================================
  * 複製貼上防呆：尾端夾帶空白或不可見字元時，308 轉回乾淨路徑
@@ -76,12 +89,13 @@ function isBadDynamicPath(pathname: string): boolean {
   }
 
   if (segs[0] === "hyrox" && !HYROX_STATIC_SEGMENTS.has(segs[1])) {
-    return !UUID_RE.test(segs[1]);
+    // Phase C（2027-01-01）：/hyrox/<uuid> 或 /hyrox/<slug> 都放行；靜態頁（register 等）由上面 Set 先接住
+    return !(UUID_RE.test(segs[1]) || isSlug(segs[1]));
   }
 
-  // 賽事詳情以 id（uuid）為參數（src/lib/races.ts getRace 同樣先驗 isUuid）
+  // 賽事詳情：/races/<uuid>（舊連結）同 /races/<slug>（新連結）都放行；存在性由頁面 getRace 判斷
   if (segs[0] === "races") {
-    return !UUID_RE.test(segs[1]);
+    return !(UUID_RE.test(segs[1]) || isSlug(segs[1]));
   }
 
   return false;

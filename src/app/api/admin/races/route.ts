@@ -20,6 +20,7 @@
  * → _shared.dbFail() 轉成 400 SCHEMA_OUTDATED 並提示要跑的 SQL 檔，不是 500。
  * migration-20261221a 的 3 個新欄（photographer_note／source_url／source_name）
  * 未存在時：剝走新欄改用 LEGACY 欄位清單重試一次，賽事照建立（唔會因未貼 SQL 而失敗）。
+ * migration-20270101（slug）同一機制；slug 撞名（23505）→ 409「這個網址代稱已被使用。」
  *
  * Owner：白客（backend-engineer）
  */
@@ -29,6 +30,7 @@ import { writeAuditLog } from "@/lib/audit";
 import { RACES_TAG, RACE_SERIES } from "@/lib/races";
 import {
   jsonBadJson,
+  jsonConflict,
   jsonInternal,
   jsonMethodNotAllowed,
   jsonOk,
@@ -38,6 +40,7 @@ import {
 import {
   RACE_EVENT_COLUMNS,
   RACE_EVENT_COLUMNS_LEGACY,
+  SLUG_CONFLICT_MSG,
   coverPathExists,
   dbFail,
   isMissingColumnError,
@@ -90,7 +93,13 @@ export async function POST(request: Request) {
     }
     const { data, error } = insRes;
 
-    if (error) return dbFail("POST /api/admin/races insert", error);
+    if (error) {
+      // migration-20270101：兩個賽事填同一個 events.slug → partial unique index events_slug_key 23505
+      if ((error as { code?: string }).code === "23505") {
+        return jsonConflict(SLUG_CONFLICT_MSG);
+      }
+      return dbFail("POST /api/admin/races insert", error);
+    }
 
     revalidateTag(RACES_TAG, { expire: 60 });
     await writeAuditLog(

@@ -39,9 +39,17 @@ const RACE_COLUMNS =
   "registration_url,registration_note,cover_path,status,sort_order,fee_cents," +
   "album_url,album_label,promo_on_home,promo_note,registration_deadline," +
   "logistics_note,created_at,updated_at," +
+  "photographer_note,source_url,source_name,slug";
+
+/** a 檔已貼、但 slug（migration-20270101）未貼時的中間降級清單（只少 slug 一欄） */
+const RACE_COLUMNS_NO_SLUG =
+  "id,title,subtitle,body,event_date,end_date,start_time,end_time,location,capacity," +
+  "registration_url,registration_note,cover_path,status,sort_order,fee_cents," +
+  "album_url,album_label,promo_on_home,promo_note,registration_deadline," +
+  "logistics_note,created_at,updated_at," +
   "photographer_note,source_url,source_name";
 
-/** a 檔未貼時的降級清單（＝原 25 欄，唔含 photographer_note／source_url／source_name） */
+/** a 檔未貼時的降級清單（＝原 25 欄，唔含 photographer_note／source_url／source_name／slug） */
 const RACE_COLUMNS_LEGACY =
   "id,title,subtitle,body,event_date,end_date,start_time,end_time,location,capacity," +
   "registration_url,registration_note,cover_path,status,sort_order,fee_cents," +
@@ -158,9 +166,17 @@ export async function getAdminRaces(): Promise<{
 
   let raceRes = await readRaces(RACE_COLUMNS);
   let racesDegraded = false;
+  let slugDegraded = false;
   if (raceRes.error && isMissingSchema(raceRes.error)) {
-    raceRes = await readRaces(RACE_COLUMNS_LEGACY);
-    racesDegraded = !raceRes.error;
+    // a 檔已貼、slug（migration-20270101）未貼 → 只剝走 slug（保留 photographer_note 等欄值）
+    raceRes = await readRaces(RACE_COLUMNS_NO_SLUG);
+    if (raceRes.error && isMissingSchema(raceRes.error)) {
+      // a 檔都未貼 → 退 LEGACY 清單
+      raceRes = await readRaces(RACE_COLUMNS_LEGACY);
+      racesDegraded = !raceRes.error;
+    } else {
+      slugDegraded = !raceRes.error;
+    }
   }
   const { data: raceData, error: raceErr } = raceRes;
 
@@ -170,7 +186,11 @@ export async function getAdminRaces(): Promise<{
   }
   if (racesDegraded) {
     console.warn(
-      "[admin-races] 賽事新欄（photographer_note／source_url／source_name）讀取失敗，已用 LEGACY 清單（請確認已執行 migration-20261221a-race-extras.sql）"
+      "[admin-races] 賽事新欄（photographer_note／source_url／source_name／slug）讀取失敗，已用 LEGACY 清單（請確認已執行 migration-20261221a-race-extras.sql）"
+    );
+  } else if (slugDegraded) {
+    console.warn(
+      "[admin-races] events.slug 讀取失敗（後台「網址代稱」欄暫時唔顯示），已用不含 slug 的清單（請確認已執行 migration-20270101-events-slug.sql）"
     );
   }
 

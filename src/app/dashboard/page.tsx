@@ -126,25 +126,35 @@ export default async function DashboardPage() {
       end_date: string | null;
       body: string | null;
       registration_note: string | null;
+      /** 對外短網址代稱（events.slug；SQL 未貼／未設 → null，連結 fallback event_id） */
+      slug: string | null;
     }
   >();
   if (raceEventIds.length > 0) {
     try {
       const supabase = await createClient();
       if (supabase) {
-        const { data } = await supabase
-          .from("events")
-          .select("id,title,event_date,end_date,body,registration_note")
-          .in("id", raceEventIds);
-        for (const row of (data ?? []) as Array<{
+        const readRaceEvents = (cols: string) =>
+          supabase.from("events").select(cols).in("id", raceEventIds);
+        let evRes = await readRaceEvents(
+          "id,title,event_date,end_date,body,registration_note,slug"
+        );
+        if (evRes.error) {
+          // events.slug 未貼（42703／PGRST204）→ 用原本欄位清單重試一次（連結 fallback uuid）
+          evRes = await readRaceEvents(
+            "id,title,event_date,end_date,body,registration_note"
+          );
+        }
+        for (const row of (evRes.data as unknown as Array<{
           id: string;
           title: string;
           event_date: string;
           end_date: string | null;
           body: string | null;
           registration_note: string | null;
-        }>) {
-          raceEvents.set(row.id, row);
+          slug?: string | null;
+        }>) ?? []) {
+          raceEvents.set(row.id, { ...row, slug: row.slug ?? null });
         }
       }
     } catch {
@@ -206,7 +216,7 @@ export default async function DashboardPage() {
       kind: "needs_info",
       message: RACE_STAGE_NOTICE_TEXT.needsInfo,
       ctaLabel: RACE_STAGE_NOTICE_TEXT.needsInfoCta,
-      href: `/races/${needsInfoReg.event_id}/register`,
+      href: `/races/${raceEvents.get(needsInfoReg.event_id)?.slug ?? needsInfoReg.event_id}/register`,
     };
   } else {
     // getPromoRace()：站主標記要上主頁（promo_on_home）且仍在報名的最近一場（內部已 cache）
@@ -580,6 +590,8 @@ export default async function DashboardPage() {
                   ? isRaceNoticesOpen(ev.body, ev.registration_note)
                   : false;
                 const rows = stage1Rows(r);
+                /* 對外連結用 slug（無 slug／賽事資料讀唔到 → fallback event_id；uuid 連結永遠有效） */
+                const evSlug = ev?.slug ?? r.event_id;
                 const stageNo =
                   "inline-flex h-[22px] w-[22px] flex-none items-center justify-center rounded-full border border-white/25 text-[11px] font-extrabold leading-none text-white/80";
 
@@ -666,7 +678,7 @@ export default async function DashboardPage() {
                         </div>
                         {prepOpen ? (
                           <Link
-                            href={`/races/${r.event_id}/prep`}
+                            href={`/races/${evSlug}/prep`}
                             className="mt-2 inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-emerald-300 transition hover:text-white"
                           >
                             查看賽前須知
@@ -695,7 +707,7 @@ export default async function DashboardPage() {
                         </div>
                         {eventOver ? (
                           <Link
-                            href={`/races/${r.event_id}`}
+                            href={`/races/${evSlug}`}
                             className="mt-2 inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-vital-bright transition hover:text-white"
                           >
                             {RACE_STAGE3_ALBUM_CTA}
@@ -712,7 +724,7 @@ export default async function DashboardPage() {
                     {!cancelled && (
                       <div className="mt-3 flex flex-wrap items-start gap-2">
                         <Link
-                          href={`/races/${r.event_id}/register`}
+                          href={`/races/${evSlug}/register`}
                           className="btn-base btn-ghost btn-slab min-h-11 px-4 text-sm"
                         >
                           查看／修改報名

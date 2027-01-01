@@ -8,6 +8,10 @@
  * 契約要點：
  *   · event_date 可為 null（日期待定）；fee_cents 0–1000000；
  *     status 只接受 draft | published | archived；create 時強制 series='hyrox'。
+ *   · slug（2027-01-01 slug 化；migration-20270101-events-slug.sql）：
+ *     同後台 races 共用 parseSlugField（格式／8 個保留字／uuid 形狀／空 → null）；
+ *     全站唯一（race ＋ hyrox 共用），撞名 23505 → 409；
+ *     SQL 未貼時自動剝 slug 重試（唔影響建立／編輯）。
  *   · 全部經過 authorizeAdmin()：未設定 400 / 未登入 401 / 非管理員 403。
  *   · DELETE 的 id 走 query string（不是 body）；安全閘門依序為
  *     404 NOT_FOUND（不存在或非 HYROX）→ 409 PUBLISHED（請先下架）→
@@ -44,6 +48,10 @@ import {
 } from "@/lib/api";
 import { HYROX_SERIES, hyroxErr } from "@/app/api/hyrox/_shared/contract";
 import {
+  parseSlugField,
+  SLUG_CONFLICT_MSG,
+} from "@/app/api/admin/races/_shared";
+import {
   validateRegistrationConfig,
   type HyroxRegistrationConfig,
 } from "@/lib/hyrox-form-config";
@@ -68,7 +76,16 @@ const EVENT_BASE_COLUMNS =
 const CONFIG_COLUMN = "registration_config";
 // album_url / album_label：2026-12-17 起「相片回顧」可嵌入攝影師相簿（拍立享）。
 // 兩欄由 migration-races.sql 加在 events；舊庫沒有時 selectEventColumns 會退回 base。
-const EVENT_COLUMNS = `${EVENT_BASE_COLUMNS},${CONFIG_COLUMN},album_url,album_label`;
+const EVENT_COLUMNS_NO_SLUG = `${EVENT_BASE_COLUMNS},${CONFIG_COLUMN},album_url,album_label`;
+
+/**
+ * 最上層清單再加 slug（migration-20270101-events-slug.sql；2027-01-01 slug 化）。
+ * PostgREST 只要 select 碰到不存在的欄位就整支 400（42703），所以讀取逐級退：
+ *   EVENT_COLUMNS（含 slug）→ EVENT_COLUMNS_NO_SLUG → EVENT_BASE_COLUMNS；
+ * 寫入（insert／update）另用 writeEventColumns：命中 42703／PGRST204 就剝走
+ * payload.slug 再重試，未貼 slug migration 都唔會令 HYROX 場次上架／編輯失敗。
+ */
+const EVENT_COLUMNS = `${EVENT_COLUMNS_NO_SLUG},slug`;
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 /** cover_path 的 DB check（schema-r6.sql events.cover_path） */
@@ -261,6 +278,18 @@ function parseEventFields(
     }
   }
 
+  /*
+   * ---- slug（2027-01-01 slug 化；migration-20270101-events-slug.sql）----
+   * 同後台 races 共用 parseSlugField（格式／8 個保留字／uuid 形狀／空 → null）；
+   * update 冇送 slug → patch 唔會有 slug key（唔覆蓋現值）；
+   * events.slug 唯一索引係全站（race ＋ hyrox 共用 namespace），撞名由寫入端回 409。
+   */
+  if (provided("slug")) {
+    const parsedSlug = parseSlugField(body.slug);
+    if (parsedSlug.ok) patch.slug = parsedSlug.value;
+    else fields.slug = parsedSlug.message;
+  }
+
   /* ---- status ---- */
   if (provided("status")) {
     const s = body.status;
@@ -296,16 +325,55 @@ function isMissingColumn(error: unknown): boolean {
 type EventSelectResult = { data: unknown; error: unknown };
 
 /**
- * 執行一次 events 查詢；若因 registration_config 缺欄失敗，
- * 改用不含該欄的欄位清單重試（同條件、同排序，只換 select 清單）。
- * 其他錯誤原樣回傳，由呼叫端轉成 500。
+ * 執行一次 events 讀取查詢；逐級剝欄重試：
+ *   ① EVENT_COLUMNS（slug ＋ registration_config ＋ album）
+ *   ② EVENT_COLUMNS_NO_SLUG（slug 欄未貼，2027-01-01 migration 未跑）
+ *   ③ EVENT_BASE_COLUMNS（registration_config／album 都未貼）
+ * 條件、排序不變，只換 select 清單；其他錯誤原樣回傳，由呼叫端轉成 500。
  */
 async function selectEventColumns(
   run: (cols: string) => PromiseLike<EventSelectResult>
 ): Promise<EventSelectResult> {
   const first = await run(EVENT_COLUMNS);
-  if (first.error && isMissingColumn(first.error)) return run(EVENT_BASE_COLUMNS);
+  if (first.error && isMissingColumn(first.error)) {
+    const noSlug = await run(EVENT_COLUMNS_NO_SLUG);
+    if (noSlug.error && isMissingColumn(noSlug.error)) return run(EVENT_BASE_COLUMNS);
+    return noSlug;
+  }
   return first;
+}
+
+/**
+ * 寫入（insert／update）＋select 清單，同樣逐級剝欄重試。
+ * slug 係 migration-20270101 新欄：若 slug 欄未存在，payload 帶住 slug 會令
+ * PostgREST 回 42703／PGRST204（unknown column）→ 剝走 payload.slug 再用
+ * 「無 slug」欄位清單重試；仍未貼 config／album 就再退 EVENT_BASE_COLUMNS。
+ * 咁樣未貼 slug migration 時 HYROX 場次照樣建得／改得（只係冇存 slug 值）。
+ */
+async function writeEventColumns(
+  run: (
+    cols: string,
+    values: Record<string, unknown>
+  ) => PromiseLike<EventSelectResult>,
+  values: Record<string, unknown>
+): Promise<EventSelectResult> {
+  const hasSlug = Object.prototype.hasOwnProperty.call(values, "slug");
+  const noSlugValues: Record<string, unknown> = { ...values };
+  delete noSlugValues.slug;
+  // 剝走 slug 後仲有其他欄可寫（create 一定有；update 除咗 slug 有其它欄）才值得重試
+  const canRetry = !hasSlug || Object.keys(noSlugValues).length > 0;
+
+  const first = await run(EVENT_COLUMNS, values);
+  if (!first.error || !isMissingColumn(first.error)) return first;
+
+  // update 只送 slug 而 slug 欄未存在：冇欄可寫，回原錯誤（由 handleWriteError 轉可讀 400）
+  if (!canRetry) return first;
+
+  const retryValues = hasSlug ? noSlugValues : values;
+  const second = await run(EVENT_COLUMNS_NO_SLUG, retryValues);
+  if (!second.error || !isMissingColumn(second.error)) return second;
+
+  return run(EVENT_BASE_COLUMNS, retryValues);
 }
 
 /**
@@ -378,6 +446,17 @@ function handleWriteError(where: string, error: unknown) {
       );
     }
     return jsonValidation({}, "缺少必填欄位，請檢查後再試。");
+  }
+  // migration-20270101：events.slug 全站唯一（race ＋ hyrox 共用 namespace）→ 撞名 23505 → 409
+  if (code === "23505") {
+    return jsonConflict(SLUG_CONFLICT_MSG);
+  }
+  // 欄位未存在（42703／PGRST204）：例如只送 slug 但 slug 欄未貼 → 可讀 400，唔好 500
+  if (code === "PGRST204" || code === "42703") {
+    return jsonValidation(
+      {},
+      "資料庫尚未支援你送出的欄位，請先執行對應的資料庫更新（migration）後再試。"
+    );
   }
   if (code === "23514" || code === "22001" || code === "22P02") {
     return jsonValidation({}, "資料格式不正確，請檢查後再試。");
@@ -533,8 +612,9 @@ export async function POST(request: Request) {
         created_by: actorId,
       };
 
-      const { data, error } = await selectEventColumns((cols) =>
-        supabase.from("events").insert(insertPayload).select(cols).single()
+      const { data, error } = await writeEventColumns(
+        (cols, values) => supabase.from("events").insert(values).select(cols).single(),
+        insertPayload
       );
 
       if (error) return handleWriteError("POST /api/admin/hyrox/events insert", error);
@@ -606,8 +686,10 @@ export async function POST(request: Request) {
       });
     }
 
-    const { data, error } = await selectEventColumns((cols) =>
-      supabase.from("events").update(patch).eq("id", id).select(cols).single()
+    const { data, error } = await writeEventColumns(
+      (cols, values) =>
+        supabase.from("events").update(values).eq("id", id).select(cols).single(),
+      patch
     );
 
     if (error) return handleWriteError("POST /api/admin/hyrox/events update", error);

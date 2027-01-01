@@ -84,6 +84,8 @@ export async function generateMetadata({
     description:
       `${date ? formatDate(date) : "日期待定"} 的 MSW 戶外 HYROX 場次回顧與活動資訊。` +
       "相片、訓練內容與分組一次睇完。",
+    /* plan-20270101 §2.9：canonical 一律指 slug 版（slug 未設 → fallback id） */
+    alternates: { canonical: `/hyrox/${event.slug ?? event.id}` },
   };
 }
 

@@ -37,6 +37,8 @@ import {
 } from "@/lib/admin-form-validation";
 import { parseClockMask } from "@/lib/time-input-mask";
 import { ClockMaskInput } from "@/components/admin/ClockMaskInput";
+// 網址代稱（slug）：規則、兩句錯誤文案與自動建議演算法在 src/lib/slug.ts，同 RaceForm 共用同一份
+import { suggestSlug, slugValidationError } from "@/lib/slug";
 
 const STATUS_OPTIONS = [
   { value: "draft", label: "草稿（前台看不到）" },
@@ -56,6 +58,8 @@ export function HyroxEventForm({
   onClose,
   onSaved,
   focus = null,
+  slugAvailable = false,
+  existingSlugs = [],
 }: {
   /** null = 新增 */
   event: HyroxEvent | null;
@@ -63,9 +67,23 @@ export function HyroxEventForm({
   onSaved: (message: string) => void;
   /** "qr" = 開啟後直接滾到收款 QR 區並聚焦（列表的「未上傳收款碼」入口用） */
   focus?: "qr" | null;
+  /**
+   * 網址代稱欄是否可用（父層 HyroxAdmin 算出）：events.slug 欄未貼 SQL、
+   * 資料未載入完、或列表為空 → false（保守），整欄唔顯示、送出 slug: null。
+   */
+  slugAvailable?: boolean;
+  /** 已用嘅 slug（自動建議避開撞名；可唔傳） */
+  existingSlugs?: string[];
 }) {
   const router = useRouter();
   const isEdit = Boolean(event?.id);
+
+  /*
+   * 網址代稱欄位降級（plan-20270101-slug-urls §3.4）：SQL 未貼時 GET 回傳列冇 `slug` key
+   * （undefined）→ 編輯舊場次整欄唔顯示；新增（event === null）由父層 slugAvailable 決定。
+   */
+  const showSlugField =
+    slugAvailable && (event === null || event.slug !== undefined);
 
   const [title, setTitle] = useState(event?.title ?? "");
   const [eventDate, setEventDate] = useState(event?.event_date ?? "");
@@ -87,6 +105,8 @@ export function HyroxEventForm({
   const [albumUrl, setAlbumUrl] = useState(event?.album_url ?? "");
   const [albumLabel, setAlbumLabel] = useState(event?.album_label ?? "");
   const [status, setStatus] = useState<string>(event?.status ?? "draft");
+  // 網址代稱（slug）：留空＝沿用系統編號
+  const [slug, setSlug] = useState(event?.slug ?? "");
 
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -101,6 +121,26 @@ export function HyroxEventForm({
       if (name === "start_time") delete next.end_time;
       return next;
     });
+  }
+
+  /** 自動建議時要避開嘅已用 slug（唔計自己目前嗰個） */
+  const takenSlugs = new Set(
+    existingSlugs.filter(
+      (s) => typeof s === "string" && s !== "" && s !== (event?.slug ?? null)
+    )
+  );
+
+  /** 「自動建議」掣：由標題／日期算 slug（同 RaceForm 同一份演算法；HYROX 系列 fallback 前綴 hyrox-） */
+  function applySuggestedSlug() {
+    setSlug(
+      suggestSlug({
+        title,
+        series: "hyrox",
+        eventDate,
+        taken: takenSlugs,
+      })
+    );
+    clearFieldError("slug");
   }
 
   /** 收款區的定位與短暫高亮（從列表「未上傳收款碼」跳過來時看得到） */
@@ -171,6 +211,12 @@ export function HyroxEventForm({
       localFields.album_url = "相簿網址必須是 http／https 開頭的網址。";
     }
 
+    // 網址代稱：選填；格式／保留字規則同後端 parseRaceFields 同一份（slugValidationError）
+    if (showSlugField) {
+      const slugErr = slugValidationError(slug);
+      if (slugErr) localFields.slug = slugErr;
+    }
+
     const feeNum = Number(feeYuan);
     if (Object.keys(localFields).length > 0) {
       setFieldErrors(localFields);
@@ -203,6 +249,15 @@ export function HyroxEventForm({
       payment_note: paymentNote.trim() === "" ? null : paymentNote.trim(),
       album_url: albumUrl.trim() === "" ? null : albumUrl.trim(),
       album_label: albumLabel.trim() === "" ? null : albumLabel.trim(),
+      /*
+       * 網址代稱（plan-20270101-slug-urls §3.4）：
+       *   · 欄顯示（showSlugField=true）：空字串 → null＝沿用系統編號
+       *   · 欄唔顯示（SQL 未貼／降級／loading 窗口）：完全唔放 `slug` key＝唔碰該欄，
+       *     唔會靜默清空站主已設定嘅 slug（P1-1）；亦唔會觸發未貼 SQL 時嘅 42703 重試。
+       */
+      ...(showSlugField
+        ? { slug: slug.trim() !== "" ? slug.trim() : null }
+        : {}),
       status,
     };
 
@@ -398,6 +453,53 @@ export function HyroxEventForm({
             </select>
           </Field>
         </div>
+
+        {/* ===== 網址代稱（plan-20270101-slug-urls §3.4）：SQL 未貼／降級 → 整欄唔顯示 ===== */}
+        {showSlugField && (
+          <div data-section="slug">
+            <label className="label" htmlFor="hf-slug">
+              網址代稱
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <input
+                id="hf-slug"
+                data-field="slug"
+                className="field min-h-11 min-w-0 flex-1"
+                value={slug}
+                onChange={(e) => {
+                  setSlug(e.target.value.toLowerCase());
+                  clearFieldError("slug");
+                }}
+                maxLength={60}
+                placeholder="例：hk-hyrox-2027"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                aria-invalid={fieldErrors.slug ? true : undefined}
+              />
+              <button
+                type="button"
+                data-act="suggest-slug"
+                onClick={applySuggestedSlug}
+                className="inline-flex min-h-11 flex-none items-center justify-center rounded-lg border border-white/20 px-3 text-xs font-semibold text-white/80 transition hover:border-white/40 hover:bg-white/5"
+              >
+                自動建議
+              </button>
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-white/50">
+              留空＝沿用系統編號；一旦發出去就唔建議再改。
+            </p>
+            <p data-slug-preview className="mt-1 break-all text-xs text-white/45">
+              網址預覽：https://www.mswmacau.com/hyrox/
+              {slug.trim() !== "" ? slug.trim() : "（系統編號）"}
+            </p>
+            {fieldErrors.slug && (
+              <p role="alert" className="mt-1 text-xs text-red-300">
+                {fieldErrors.slug}
+              </p>
+            )}
+          </div>
+        )}
 
         {/* ===== 收款區（緊接費用之後，客戶反映原本在最底部找不到） ===== */}
         <div

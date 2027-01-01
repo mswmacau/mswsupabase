@@ -43,6 +43,7 @@ import {
   RACE_EVENT_COLUMNS,
   RACE_EVENT_COLUMNS_LEGACY,
   RACE_NOT_FOUND_MSG,
+  SLUG_CONFLICT_MSG,
   checkDateRange,
   coverPathExists,
   dbFail,
@@ -129,7 +130,13 @@ export async function PATCH(request: Request, ctx: Ctx) {
     }
     const { data, error } = updateRes;
 
-    if (error) return dbFail("PATCH /api/admin/races/[id] update", error);
+    if (error) {
+      // migration-20270101：slug 撞 partial unique index events_slug_key（23505）→ 409
+      if ((error as { code?: string }).code === "23505") {
+        return jsonConflict(SLUG_CONFLICT_MSG);
+      }
+      return dbFail("PATCH /api/admin/races/[id] update", error);
+    }
     if (!data) return jsonNotFound(RACE_NOT_FOUND_MSG);
 
     revalidateTag(RACES_TAG, { expire: 60 });

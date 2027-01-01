@@ -47,6 +47,8 @@ import {
   validateStartDate,
   validateTitle,
 } from "@/lib/admin-form-validation";
+// 網址代稱純函式（由 RaceForm 抽出，同 HyroxEventForm 共用；零 React 依賴）
+import { slugValidationError, suggestSlug } from "@/lib/slug";
 import { AssetUploader } from "@/components/AssetUploader";
 import { AlbumLinksEditor } from "./AlbumLinksEditor";
 import { RaceNoticesEditor } from "./RaceNoticesEditor";
@@ -74,6 +76,8 @@ import {
 
 interface FormState {
   title: string;
+  /** 網址代稱（events.slug；§2.3，空字串＝null＝沿用系統編號） */
+  slug: string;
   startDate: string;
   endDate: string;
   location: string;
@@ -104,6 +108,7 @@ interface FormState {
 function emptyForm(): FormState {
   return {
     title: "",
+    slug: "",
     startDate: "",
     endDate: "",
     location: "",
@@ -136,6 +141,8 @@ function formFromRace(race: AdminRace): FormState {
         : [];
   return {
     title: race.title,
+    /* SQL 未貼（slug 欄不存在 → race.slug undefined）→ 空字串（欄位亦唔會顯示） */
+    slug: race.slug ?? "",
     startDate: race.event_date,
     endDate: race.end_date ?? "",
     location: race.location ?? "",
@@ -165,9 +172,14 @@ function feeToCents(value: string): number {
   return Math.max(0, Math.round(n * 100));
 }
 
+/* 網址代稱（slug）純函式已搬到 src/lib/slug.ts（2027-01-01，減 /admin/hyrox bundle）：
+ * SLUG_RE／SLUG_UUID_RE／SLUG_RESERVED／SLUG_MAX／slugifyTitle／cutSlug／suggestSlug／
+ * slugValidationError 同「自動建議」演算法，本檔同 HyroxEventForm 都由 "@/lib/slug" import。 */
+
 /** 第三段已填幾項（給收合時的摘要行用；logistics 已移到第二段，不計入） */
 function advancedFilledCount(form: FormState): number {
   const values = [
+    form.slug,
     form.assembly,
     form.fee,
     form.notice,
@@ -180,9 +192,23 @@ function advancedFilledCount(form: FormState): number {
   return values.filter((v) => v.trim() !== "").length;
 }
 
-export function RaceForm({ mode, race, onClose, onSaved }: RaceFormProps) {
+export function RaceForm({
+  mode,
+  race,
+  onClose,
+  onSaved,
+  existingSlugs = [],
+  slugAvailable = true,
+}: RaceFormProps) {
   const router = useRouter();
   const isEdit = mode === "edit" && race !== null;
+
+  /*
+   * 網址代稱欄位降級（§2.8）：SQL 未貼時後台 API/data 層回傳列冇 `slug` key
+   * （undefined）→ 整欄唔顯示；新建模式（race === null）照顯示（由父層 slugAvailable 傳入）。
+   */
+  const showSlugField =
+    slugAvailable && (race === null || race.slug !== undefined);
 
   const [form, setForm] = useState<FormState>(() =>
     race ? formFromRace(race) : emptyForm()
@@ -210,9 +236,41 @@ export function RaceForm({ mode, race, onClose, onSaved }: RaceFormProps) {
 
   const filled = advancedFilledCount(form);
 
+  /** 自動建議時要避開嘅已用 slug（唔計自己目前嗰個） */
+  const takenSlugs = new Set(
+    existingSlugs.filter(
+      (s) => typeof s === "string" && s !== "" && s !== (race?.slug ?? null)
+    )
+  );
+
+  /** 「自動建議」掣：由 title／日期算 slug（§2.3 演算法）；站主可再手改 */
+  function applySuggestedSlug() {
+    const next = suggestSlug({
+      title: form.title,
+      series: "race",
+      eventDate: form.startDate,
+      taken: takenSlugs,
+    });
+    setField("slug", next);
+    setFields((prev) => {
+      if (!("slug" in prev)) return prev;
+      const copy = { ...prev };
+      delete copy.slug;
+      return copy;
+    });
+  }
+
   function buildPayload(): Record<string, unknown> {
     return {
       title: form.title.trim(),
+      /*
+       * §2.3／§3.4：網址代稱（空字串 → null＝沿用系統編號；格式／保留字由前端＋API 兩層驗）。
+       * 欄位唔顯示（showSlugField=false：SQL 未貼／降級）→ 完全唔放 `slug` key＝唔碰該欄，
+       * 唔會送 null 覆蓋站主已設定嘅值（P1-1）。
+       */
+      ...(showSlugField
+        ? { slug: form.slug.trim() !== "" ? form.slug.trim() : null }
+        : {}),
       start_date: form.startDate,
       end_date: form.endDate.trim() === "" ? null : form.endDate,
       location: form.location.trim() === "" ? null : form.location.trim(),
@@ -249,6 +307,11 @@ export function RaceForm({ mode, race, onClose, onSaved }: RaceFormProps) {
     if (startErr) out.start_date = startErr;
     const rangeErr = validateEndNotBeforeStart(form.startDate, form.endDate);
     if (rangeErr) out.end_date = rangeErr;
+    /* 網址代稱（§2.3／§3.4）：空＝沿用系統編號；格式、保留字、uuid 形狀由共用 helper 擋 */
+    if (showSlugField) {
+      const slugErr = slugValidationError(form.slug);
+      if (slugErr) out.slug = slugErr;
+    }
     if (form.albumUrl.trim() !== "" && !isHttpUrl(form.albumUrl)) {
       out.album_url = "相簿網址必須是 http／https 開頭。";
     }
@@ -307,7 +370,8 @@ export function RaceForm({ mode, race, onClose, onSaved }: RaceFormProps) {
         clientErrors.start_time ||
         clientErrors.source_url ||
         clientErrors.source_name ||
-        clientErrors.cover_path
+        clientErrors.cover_path ||
+        clientErrors.slug
       ) {
         setAdvancedOpen(true);
       }
@@ -734,6 +798,52 @@ export function RaceForm({ mode, race, onClose, onSaved }: RaceFormProps) {
                   <p className="text-xs font-semibold uppercase tracking-[0.14em] text-white/55">
                     官方資料
                   </p>
+
+                  {/* 網址代稱（plan-20270101-slug-urls §3.4）：SQL 未貼（slug key 不存在）→ 整欄唔顯示 */}
+                  {showSlugField && (
+                    <div className="mt-3" data-section="slug">
+                      <label className="label" htmlFor="rf-slug">
+                        網址代稱
+                      </label>
+                      <div className="flex flex-wrap gap-2">
+                        <input
+                          id="rf-slug"
+                          data-field="slug"
+                          className="field min-h-11 min-w-0 flex-1"
+                          value={form.slug}
+                          onChange={(e) =>
+                            setField("slug", e.target.value.toLowerCase())
+                          }
+                          maxLength={60}
+                          placeholder="例：hk-2027"
+                          autoCapitalize="off"
+                          autoCorrect="off"
+                          spellCheck={false}
+                        />
+                        <button
+                          type="button"
+                          data-act="suggest-slug"
+                          onClick={applySuggestedSlug}
+                          className="inline-flex min-h-11 flex-none items-center justify-center rounded-lg border border-white/20 px-3 text-xs font-semibold text-white/80 transition hover:border-white/40 hover:bg-white/5"
+                        >
+                          自動建議
+                        </button>
+                      </div>
+                      <p className="mt-1 text-xs leading-relaxed text-white/50">
+                        留空＝沿用系統編號；一旦發出去就唔建議再改。
+                      </p>
+                      <p
+                        data-slug-preview
+                        className="mt-1 break-all text-xs text-white/45"
+                      >
+                        網址預覽：https://www.mswmacau.com/races/
+                        {form.slug.trim() !== ""
+                          ? form.slug.trim()
+                          : "（系統編號）"}
+                      </p>
+                      <FieldError message={fields.slug} />
+                    </div>
+                  )}
 
                   <div className="mt-3">
                     <label className="label" htmlFor="rf-source-url">

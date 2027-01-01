@@ -48,6 +48,59 @@ export const COVER_PATH_RE = /^events\/[A-Za-z0-9][A-Za-z0-9/_.-]*\.(jpg|jpeg|pn
 /** 封面圖所在 bucket（與 AssetUploader／src/lib/upload.ts 一致） */
 const SITE_ASSETS_BUCKET = "site-assets";
 
+/** 網址代稱（migration-20270101-events-slug.sql；對齊 DB CHECK events_slug_fmt 與 src/proxy.ts） */
+export const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+export const SLUG_MIN = 2;
+export const SLUG_MAX = 60;
+/** 系統保留字（同 DB CHECK，共 8 個：register／prep／new／edit／admin／api／results／submit） */
+const SLUG_RESERVED = new Set([
+  "register",
+  "prep",
+  "new",
+  "edit",
+  "admin",
+  "api",
+  "results",
+  "submit",
+]);
+/** uuid 形狀唔可以做 slug（避免同「用 id 查」撞語意；同 DB CHECK） */
+const UUID_SHAPE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const SLUG_FMT_MSG = "網址代稱只接受小寫英文字母、數字與單一連字號（2–60 字）。";
+const SLUG_RESERVED_MSG = "這個網址代稱是系統保留字，請改用其他。";
+
+/** slug 撞全站唯一索引（events_slug_key）時的 409 訊息；race 與 hyrox 共用同一個 namespace */
+export const SLUG_CONFLICT_MSG = "這個網址代稱已被使用。";
+
+export type ParsedSlugField =
+  | { ok: true; value: string | null }
+  | { ok: false; message: string };
+
+/**
+ * 解析並驗證單一個 slug 值（後台 races 與後台 hyrox 場次共用同一份規則；
+ * 對齊 migration-20270101-events-slug.sql 的 CHECK events_slug_fmt）。
+ *   · null／undefined／空白字串 → { ok:true, value:null }（＝清空、沿用 uuid）
+ *   · 非字串、格式唔啱（2–60 字、小寫英數＋單一連字號）、uuid 形狀 → 格式訊息
+ *   · 系統保留字（8 個，同 DB CHECK）→ 保留字訊息
+ *   · 合法 → { ok:true, value: <trim 後 slug> }
+ * 呼叫端負責判斷 body 有冇帶呢個 key（冇帶＝唔改、唔寫）。
+ */
+export function parseSlugField(raw: unknown): ParsedSlugField {
+  if (raw === null || raw === undefined) return { ok: true, value: null };
+  if (typeof raw !== "string") return { ok: false, message: SLUG_FMT_MSG };
+  const slug = raw.trim();
+  if (slug === "") return { ok: true, value: null };
+  if (
+    slug.length < SLUG_MIN ||
+    slug.length > SLUG_MAX ||
+    !SLUG_RE.test(slug) ||
+    UUID_SHAPE_RE.test(slug)
+  ) {
+    return { ok: false, message: SLUG_FMT_MSG };
+  }
+  if (SLUG_RESERVED.has(slug)) return { ok: false, message: SLUG_RESERVED_MSG };
+  return { ok: true, value: slug };
+}
+
 /** 數值上下界（schema-r6.sql:26 與 migration-races.sql §2） */
 export const CAPACITY_MIN = 1;
 export const CAPACITY_MAX = 99999;
@@ -85,27 +138,33 @@ export const SIZE_DEFAULT = 50;
 
 /**
  * 賽事列要回給前端的欄位（與 src/lib/races.ts 的 RACE_COLUMNS 必須一致）
- * 尾三欄（photographer_note／source_url／source_name）＝ migration-20261221a-race-extras.sql；
- * 未貼 SQL 時查詢會 42703／PGRST204 → 呼叫端剝走 RACE_NEW_COLUMNS 改用 LEGACY 清單重試。
+ * 尾四欄（photographer_note／source_url／source_name＝migration-20261221a；
+ * slug＝migration-20270101-events-slug.sql）；未貼 SQL 時查詢會 42703／PGRST204 →
+ * 呼叫端剝走 RACE_NEW_COLUMNS 改用 LEGACY 清單重試。
  */
 export const RACE_EVENT_COLUMNS =
   "id,title,subtitle,body,event_date,end_date,start_time,end_time,location," +
   "capacity,registration_url,registration_note,cover_path,status,series,sort_order," +
   "fee_cents,album_url,album_label,promo_on_home,promo_note,registration_deadline," +
   "logistics_note,created_by,created_at,updated_at," +
-  "photographer_note,source_url,source_name";
+  "photographer_note,source_url,source_name,slug";
 
-/** 舊欄位清單（migration-20261221a 未貼時的降級用；＝RACE_EVENT_COLUMNS 原本 26 欄） */
+/** 舊欄位清單（migration-20261221a／20270101 未貼時的降級用；＝RACE_EVENT_COLUMNS 原本 26 欄） */
 export const RACE_EVENT_COLUMNS_LEGACY =
   "id,title,subtitle,body,event_date,end_date,start_time,end_time,location," +
   "capacity,registration_url,registration_note,cover_path,status,series,sort_order," +
   "fee_cents,album_url,album_label,promo_on_home,promo_note,registration_deadline," +
   "logistics_note,created_by,created_at,updated_at";
 
-/** migration-20261221a 新增的 events 欄（降級時由 values 剝走） */
-export const RACE_NEW_COLUMNS = ["photographer_note", "source_url", "source_name"] as const;
+/** migration-20261221a／20270101 新增的 events 欄（降級時由 values 剝走） */
+export const RACE_NEW_COLUMNS = [
+  "photographer_note",
+  "source_url",
+  "source_name",
+  "slug",
+] as const;
 
-/** 由 values 複本剝走 migration-20261221a 的 3 個新欄（唔改原物件） */
+/** 由 values 複本剝走新欄（photographer_note／source_url／source_name／slug；唔改原物件） */
 export function withoutNewRaceColumns(
   values: Record<string, unknown>
 ): Record<string, unknown> {
@@ -380,6 +439,16 @@ export function parseRaceFields(
     } else {
       fields.cover_path = "封面圖片格式錯誤，請重新上傳。";
     }
+  }
+
+  /* 網址代稱 slug（migration-20270101-events-slug.sql；2027-01-01 slug 化）
+     · 空白／null → null（沿用 uuid）
+     · 格式：小寫英數＋單一連字號、2–60 字；唔准 uuid 形狀；唔准系統保留字
+     · 規則集中在 parseSlugField()（後台 hyrox 場次 route 共用同一份） */
+  if (has(body, "slug")) {
+    const parsedSlug = parseSlugField(body.slug);
+    if (parsedSlug.ok) values.slug = parsedSlug.value;
+    else fields.slug = parsedSlug.message;
   }
 
   /* 日期 */

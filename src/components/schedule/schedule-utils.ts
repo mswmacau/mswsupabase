@@ -43,6 +43,11 @@ export interface ScheduleCta {
 /** 日曆上的一場（班表堂或 HYROX 付費場次），已攤平成前端要的形狀 */
 export interface ScheduleSessionView {
   id: string;
+  /**
+   * 對外短網址代稱（events.slug；plan-20270101 §3.2）。
+   * 只有 race／hyrox 場次先有值；未有 slug（SQL 未貼或未設）→ null／undefined，呼叫端 fallback `id`。
+   */
+  slug?: string | null;
   kind: ScheduleKind;
   /** 課程名（班表堂：class_name ?? title） */
   title: string;

@@ -198,7 +198,7 @@ export default async function HyroxPage() {
 
                 <h3 className="mt-4 break-words text-xl font-black leading-snug tracking-tight md:text-2xl">
                   <Link
-                    href={`/hyrox/${next.id}`}
+                    href={`/hyrox/${next.slug ?? next.id}`}
                     className="transition hover:text-vital-bright"
                   >
                     {next.title}
@@ -248,7 +248,7 @@ export default async function HyroxPage() {
                     認識教練 <ArrowRight size={13} />
                   </Link>
                   <Link
-                    href={`/hyrox/${next.id}`}
+                    href={`/hyrox/${next.slug ?? next.id}`}
                     className="ml-auto inline-flex min-h-11 items-center gap-1 text-xs font-semibold text-white/75 transition hover:text-white"
                   >
                     查看場次詳情 <ArrowRight size={13} />
@@ -339,7 +339,7 @@ export default async function HyroxPage() {
                   <Link
                     href={
                       nextStarted && next
-                        ? `/hyrox/${next.id}`
+                        ? `/hyrox/${next.slug ?? next.id}`
                         : next
                           ? `/hyrox/register?event=${next.id}`
                           : "/hyrox/register"
@@ -364,7 +364,7 @@ export default async function HyroxPage() {
                 </Link>
               ) : nextStarted && next ? (
                 <Link
-                  href={`/hyrox/${next.id}`}
+                  href={`/hyrox/${next.slug ?? next.id}`}
                   className="btn-base btn-ghost btn-slab min-h-11 w-full"
                 >
                   查看場次詳情 <ArrowRight size={16} />
@@ -414,7 +414,7 @@ export default async function HyroxPage() {
               return (
                 <li key={e.id} className="min-w-0">
                   <Link
-                    href={`/hyrox/${e.id}`}
+                    href={`/hyrox/${e.slug ?? e.id}`}
                     className="card-dark group flex min-h-11 items-center gap-3 p-4 transition hover:border-white/30 md:p-5"
                   >
                     <div className="min-w-0 flex-1">

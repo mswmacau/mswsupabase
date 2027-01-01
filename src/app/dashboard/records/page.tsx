@@ -229,19 +229,32 @@ export default async function RecordsPage({
     const rows = (data as unknown as Row[]) ?? [];
 
     const eventIds = Array.from(new Set(rows.map((r) => r.event_id)));
-    const titles = new Map<string, { title: string; event_date: string; end_date: string | null }>();
+    const titles = new Map<
+      string,
+      {
+        title: string;
+        event_date: string;
+        end_date: string | null;
+        /** 對外短網址代稱（SQL 未貼／未設 → null，連結 fallback event_id） */
+        slug: string | null;
+      }
+    >();
     if (eventIds.length > 0) {
-      const { data: events } = await supabase
-        .from("events")
-        .select("id,title,event_date,end_date")
-        .in("id", eventIds);
-      for (const e of (events ?? []) as Array<{
+      const readEvents = (cols: string) =>
+        supabase.from("events").select(cols).in("id", eventIds);
+      let evRes = await readEvents("id,title,event_date,end_date,slug");
+      if (evRes.error) {
+        // events.slug 未貼（42703／PGRST204）→ 用原本欄位清單重試一次
+        evRes = await readEvents("id,title,event_date,end_date");
+      }
+      for (const e of (evRes.data as unknown as Array<{
         id: string;
         title: string;
         event_date: string;
         end_date: string | null;
-      }>) {
-        titles.set(e.id, e);
+        slug?: string | null;
+      }>) ?? []) {
+        titles.set(e.id, { ...e, slug: e.slug ?? null });
       }
     }
 
@@ -305,7 +318,7 @@ export default async function RecordsPage({
               {r.status !== "cancelled" && (
                 <div className="mt-3">
                   <Link
-                    href={`/races/${r.event_id}/register`}
+                    href={`/races/${ev?.slug ?? r.event_id}/register`}
                     className="btn-base btn-ghost min-h-11 px-4 text-sm"
                   >
                     查看／修改報名

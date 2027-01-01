@@ -15,6 +15,8 @@
  *   · promo_on_home → false：主頁帶同一時間只該有一場，由人決定。
  *   · registration_deadline → null：舊截止時間通常已過，照抄會讓新賽事
  *     「一建立就已經截止」，而且不會有任何錯誤訊息（最惡劣的靜默失敗）。
+ *   · slug → null（2027-01-01 slug 化）：events_slug_key 全站唯一，照抄一定撞；
+ *     由站主在後台自己填新代稱（留空＝沿用新 uuid）。
  * 管理員複製完，把 status 改成 'open'、補上截止時間即可上線。
  *
  * 【兩段寫入的補償】
@@ -36,6 +38,7 @@ import { RACES_TAG, RACE_SERIES } from "@/lib/races";
 import {
   isUuid,
   jsonBadJson,
+  jsonConflict,
   jsonInternal,
   jsonMethodNotAllowed,
   jsonNotFound,
@@ -47,6 +50,7 @@ import {
   RACE_EVENT_COLUMNS,
   RACE_EVENT_COLUMNS_LEGACY,
   RACE_NOT_FOUND_MSG,
+  SLUG_CONFLICT_MSG,
   TITLE_MAX,
   addDays,
   checkDateRange,
@@ -194,6 +198,8 @@ export async function POST(request: Request, ctx: Ctx) {
       status: "draft",
       promo_on_home: false,
       registration_deadline: null,
+      // migration-20270101：唔複製 slug（全站唯一，照抄一定撞）；slug 欄未存在 → 下面降級重試會剝走
+      slug: null,
     };
 
     // 降級：新欄寫入／select 回 42703／PGRST204 → 剝走新欄 + LEGACY 清單重試一次
@@ -209,7 +215,12 @@ export async function POST(request: Request, ctx: Ctx) {
     }
     const { data: createdData, error: createErr } = insertRes;
 
-    if (createErr) return dbFail("POST /api/admin/races/[id]/duplicate insert", createErr);
+    if (createErr) {
+      if ((createErr as { code?: string }).code === "23505") {
+        return jsonConflict(SLUG_CONFLICT_MSG);
+      }
+      return dbFail("POST /api/admin/races/[id]/duplicate insert", createErr);
+    }
     if (!createdData) return jsonInternal("duplicate insert returned no row");
 
     const newEventId = (createdData as unknown as { id: string }).id;
