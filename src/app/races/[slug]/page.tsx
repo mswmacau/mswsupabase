@@ -50,10 +50,11 @@ import {
 import { RaceStatusPill } from "../_components/RaceStatusPill";
 import { RaceStagesCard } from "../_components/RaceStagesCard";
 import { RaceAlbumLinks } from "../_components/RaceAlbumLinks";
+import { PhotographyPartnerSection } from "../_components/PhotographyPartnerSection";
 import { getCurrentUser } from "@/lib/supabase/server";
 import { getMyRaceRegistrations } from "@/lib/races";
 import { publicAssetUrl } from "@/lib/assets";
-import { PHOTOGRAPHY_PARTNER } from "@/lib/config";
+import { getSiteTheme } from "@/lib/queries";
 import { isRaceNoticesOpen, parseRaceBody } from "@/lib/race-notices";
 /* 公開頁視覺語彙（觸控 44 / 卡片三級 / 白圈 focus） */
 import "../../public-ui.css";
@@ -173,6 +174,8 @@ export default async function RacePage({ params }: PageProps) {
   if (!race) notFound();
 
   const albumLinks = await getRaceAlbumLinks(race.id);
+  const theme = await getSiteTheme();
+  const mswLogoUrl = publicAssetUrl(theme.logo_path);
 
   /*
    * §14.2.1：登入者才查自己那一筆（user.id 由 session 來，冇任何 query param 可指定別人）；
@@ -275,26 +278,11 @@ export default async function RacePage({ params }: PageProps) {
             )}
             {/* 更多相簿（event_album_links；主相簿大按鈕下面的按鈕列，一律外開新視窗） */}
             <RaceAlbumLinks links={albumLinks} />
-            <p
-              data-photography-partner
-              className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-white/45"
-            >
-              <span>
-                賽事影像合作 · {PHOTOGRAPHY_PARTNER.name}（{PHOTOGRAPHY_PARTNER.subtitle}）
-              </span>
-              <a
-                href={PHOTOGRAPHY_PARTNER.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-11 items-center gap-1 font-semibold text-white/70 underline-offset-4 transition hover:text-white hover:underline md:min-h-0"
-              >
-                {PHOTOGRAPHY_PARTNER.cta}
-                <ExternalLink size={12} aria-hidden />
-                <span className="sr-only">（另開新視窗）</span>
-              </a>
-            </p>
           </Section>
         )}
+
+        {/* 3.5 賽事影像合作：永遠顯示，放在「日程與組別」上方（站主 2026-12-21） */}
+        <PhotographyPartnerSection mswLogoUrl={mswLogoUrl} />
 
         {/* 4. 日程與組別：手機分行清單、桌面三欄（§12：唔再顯示每組人數） */}
         {race.schedule && race.schedule.length > 0 && (
@@ -332,24 +320,6 @@ export default async function RacePage({ params }: PageProps) {
         {race.photographerNote && (
           <Section title="攝影收費服務說明" icon={<Camera size={15} />}>
             <FreeText text={race.photographerNote} />
-            <p
-              data-photography-partner
-              className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-white/45"
-            >
-              <span>
-                合作攝影團隊 · {PHOTOGRAPHY_PARTNER.name}（{PHOTOGRAPHY_PARTNER.subtitle}）
-              </span>
-              <a
-                href={PHOTOGRAPHY_PARTNER.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-11 items-center gap-1 font-semibold text-white/70 underline-offset-4 transition hover:text-white hover:underline md:min-h-0"
-              >
-                {PHOTOGRAPHY_PARTNER.cta}
-                <ExternalLink size={12} aria-hidden />
-                <span className="sr-only">（另開新視窗）</span>
-              </a>
-            </p>
           </Section>
         )}
 
@@ -374,29 +344,6 @@ export default async function RacePage({ params }: PageProps) {
               className="inline-flex min-h-11 items-center gap-1 align-middle font-semibold text-white/70 underline-offset-4 transition hover:text-white hover:underline"
             >
               {race.sourceName ?? "官方網站"}
-              <ExternalLink size={12} aria-hidden />
-              <span className="sr-only">（另開新視窗）</span>
-            </a>
-          </p>
-        )}
-
-        {/* 方案一：若本場賽事尚未上傳相簿亦未填攝影備註，仍在賽事頁低調顯示 1 行合作攝影署名（不重複） */}
-        {albumLinks.length === 0 && !race.photographerNote && (
-          <p
-            data-photography-partner="race-footer"
-            className="mt-6 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-white/10 pt-5 text-xs text-white/45"
-          >
-            <Camera size={13} aria-hidden className="shrink-0 text-white/40" />
-            <span>
-              賽事影像合作 · {PHOTOGRAPHY_PARTNER.name}（{PHOTOGRAPHY_PARTNER.subtitle}）
-            </span>
-            <a
-              href={PHOTOGRAPHY_PARTNER.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex min-h-11 items-center gap-1 font-semibold text-white/70 underline-offset-4 transition hover:text-white hover:underline md:min-h-0"
-            >
-              {PHOTOGRAPHY_PARTNER.cta}
               <ExternalLink size={12} aria-hidden />
               <span className="sr-only">（另開新視窗）</span>
             </a>
