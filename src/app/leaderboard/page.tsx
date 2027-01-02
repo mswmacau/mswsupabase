@@ -74,14 +74,7 @@ export default async function LeaderboardPage({
     <>
       {/* ================= HERO：巨型數字主導 ================= */}
       <section className="relative overflow-hidden border-b border-ink-line">
-        <div
-          className="pointer-events-none absolute -right-[16%] -top-[40%] h-[640px] w-[640px] rounded-full blur-[135px]"
-          style={{
-            background:
-              "radial-gradient(circle, color-mix(in srgb, var(--color-cobalt) 78%, transparent), transparent 66%)",
-            opacity: 0.45,
-          }}
-        />
+        <div aria-hidden className="arena-hero-accent pointer-events-none absolute inset-0" />
         <div className="clip-notch pointer-events-none absolute -bottom-14 -left-24 h-64 w-64 bg-vital/10" />
 
         <div className="grid-lines absolute inset-0" />
@@ -186,15 +179,8 @@ export default async function LeaderboardPage({
       />
 
       {/* ============ 收尾：巨型宣言 ============ */}
-      <section className="relative overflow-hidden">
-        <div
-          className="pointer-events-none absolute -bottom-64 -right-20 h-[560px] w-[560px] rounded-full blur-[130px]"
-          style={{
-            background:
-              "radial-gradient(circle, var(--color-vital), transparent 68%)",
-            opacity: 0.14,
-          }}
-        />
+      <section className="relative overflow-hidden border-t border-ink-line">
+        <div aria-hidden className="arena-hero-accent pointer-events-none absolute inset-0 opacity-75" />
         <span
           aria-hidden
           className="display-hero text-outline pointer-events-none absolute -bottom-8 left-[-4%] select-none opacity-40"

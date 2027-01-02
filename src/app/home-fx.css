@@ -262,13 +262,20 @@ html.fx-reveal-armed:not(.fx-reveal-arming) [data-fx-seq] {
   z-index: 1;
 }
 
+/* 手機／平板／摺疊機（<=1023px 或觸控裝置）：一律上移至 bottom: 84px，
+ * 徹底避開固定底部 64px 的 MobileBottomNav，零重疊。 */
+@media (max-width: 1023px), (hover: none), (pointer: coarse) {
+  .fx-top {
+    bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
 /* 手機（<=767px）：縮到 48×48 貼右下角，且停止捲動 2 秒後淡出。
- * 只縮小仍會壓住正文（實測：核心訓練重疊 47×24、每公里 +1 積分 48×37），
- * 所以再加「捲動時才出現」；桌機 58×58 常駐不變。 */
+ * 保持 bottom: 84px 避開 MobileBottomNav；桌機 58×58 常駐不變。 */
 @media (max-width: 767px) {
   .fx-top {
     right: 12px;
-    bottom: 12px;
+    bottom: calc(84px + env(safe-area-inset-bottom, 0px));
     width: 48px;
     height: 48px;
     font-size: 16px;

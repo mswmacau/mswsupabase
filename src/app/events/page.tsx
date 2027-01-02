@@ -217,8 +217,7 @@ function sessionToView(
  */
 function hyroxToView(
   event: HyroxEvent,
-  todayISO: string,
-  isLoggedIn: boolean
+  todayISO: string
 ): ScheduleSessionView {
   const date = event.event_date ?? "";
   const isPast = date !== "" && date < todayISO;
@@ -477,7 +476,7 @@ export default async function EventsPage({
   // 若沿用舊門檻，使用者切得進去卻看到降級卡，等於白做。hyroxInMonth
   // 本身已過濾 draft 與月份，直接鋪即可。
   const hyroxViews: ScheduleSessionView[] = hyroxInMonth.map((e) =>
-    hyroxToView(e, todayISO, isLoggedIn)
+    hyroxToView(e, todayISO)
   );
   // 賽事：不受「班表是否發布」影響，一律鋪上去（任務 1 + 任務 3）
   const raceViews: ScheduleSessionView[] = raceRows.flatMap((e) =>
@@ -581,7 +580,7 @@ export default async function EventsPage({
               就在正下方、已逐格列出所有場次，右欄是重複資訊，還把日曆推到
               要下拉才看到。右欄一併帶走 grid wrapper，hero 只剩 eyebrow + h1。
               下留白同步收窄：pb-8→pb-6、lg:pb-12→lg:pb-6。pt-20 不動。 */}
-          <div className="relative pb-6 pt-20 md:pt-20 lg:pb-6">
+          <div className="relative pb-6 pt-24 md:pt-20 lg:pb-6">
             <div className="lg:pl-14">
               <span className="eyebrow">Events</span>
 
@@ -935,16 +934,16 @@ export default async function EventsPage({
         </div>
       </section>
 
-      {/* ============ 收尾 CTA：巨型宣言 + 單側光暈 ============ */}
+      {/* ============ 收尾 CTA：巨型宣言（Direction E 俐落競技場底紋） ============ */}
       <section className="relative overflow-hidden border-t border-ink-line">
         <div className="grid-lines absolute inset-0" />
         <div
-          className="pointer-events-none absolute -bottom-72 -right-24 h-[620px] w-[620px] rounded-full blur-[130px]"
-          style={{
-            background:
-              "radial-gradient(circle, var(--color-vital), transparent 68%)",
-            opacity: 0.16,
-          }}
+          aria-hidden
+          className="arena-hero-accent pointer-events-none absolute inset-0 opacity-75"
+        />
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-cobalt-bright/60 via-vital/75 to-transparent"
         />
         <span
           aria-hidden

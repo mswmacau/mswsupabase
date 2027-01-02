@@ -68,13 +68,21 @@ export async function GET(request: NextRequest) {
 
   const { data: profile, error: profileError } = await supabase
     .from("profiles")
-    .select("full_name, gender, phone")
+    .select("status, full_name, gender, phone")
     .eq("id", user.id)
     .maybeSingle();
 
   // 查詢失敗（DB 暫時不可用、欄位尚未建立）一律「放行」到 next，
   // 不可因為一次查詢錯誤把人卡在補填頁轉圈（同 src/proxy.ts 的既有取捨）。
   if (profileError) return redirectTo(next);
+
+  // 帳號狀態強制：停權／停用帳號即使經 OAuth／OTP 換得 session 也立刻登出並導回登入頁
+  // （對齊 src/proxy.ts:195 與 src/app/login/page.tsx:31 的 ?error=inactive 提示）
+  const profileStatus = (profile as { status?: string | null } | null)?.status;
+  if (profileStatus && profileStatus !== "active") {
+    await supabase.auth.signOut();
+    return redirectTo("/login?error=inactive");
+  }
 
   /*
    * 忘記密碼（recovery）不要被「補填資料」攔走。

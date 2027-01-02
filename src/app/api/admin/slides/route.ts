@@ -270,7 +270,7 @@ function parseLinkUrl(
     fields.link_url = "連結只接受站內路徑，請以 / 開頭（例如 /events）。";
     return { provided: true, value: null };
   }
-  if (trimmed.startsWith("//")) {
+  if (trimmed.startsWith("//") || trimmed.startsWith("/\\") || trimmed.includes("\\")) {
     fields.link_url = "連結不可指向外部網站，請填站內路徑（例如 /events）。";
     return { provided: true, value: null };
   }

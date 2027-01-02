@@ -77,7 +77,7 @@ function mapRpcError(error) {
     console.error('[mp-redeem-submit] 橋接函數未建立', error);
     return fail(
       'SCHEMA_OUTDATED',
-      '兌換服務未初始化：請先執行 db/migrations/004_mp_redeem_bridge.sql',
+      '兌換服務暫未開放，請聯絡管理員',
       503
     );
   }

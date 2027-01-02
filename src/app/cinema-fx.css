@@ -313,6 +313,17 @@
   }
 }
 
+/* 頁尾底部留白與 .msw-bottom-nav 顯示條件完全同步（含 iPad 橫屏等觸控裝置） */
+.msw-footer-pad {
+  padding-bottom: 0;
+}
+
+@media (max-width: 1023px), (hover: none), (pointer: coarse) {
+  .msw-footer-pad {
+    padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
 .msw-bottom-tab {
   position: relative;
   display: flex;

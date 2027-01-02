@@ -141,7 +141,10 @@ export function isRaceNoticesOpen(
 }
 
 /**
- * 序列化為寫入 `events.body` 的 V2 字串；全部留空時回傳 `null`。
+ * 序列化為寫入 `events.body` 的 V2 字串：
+ *   · 全部留空且未上架 → `null`（不佔欄位）
+ *   · 全部留空但已上架（例：賽事只使用舊欄位 `registration_note`）→ 保留最小 V2 封裝
+ *     `{"published":true,"items":[]}`，避免儲存後靜默丟失上架狀態。
  */
 export function serializeRaceNotices(
   items: RaceNoticeItem[],
@@ -155,7 +158,13 @@ export function serializeRaceNotices(
     }))
     .filter((item) => item.title !== "" || item.content !== "");
 
-  if (cleaned.length === 0) return null;
+  if (cleaned.length === 0) {
+    if (!published) return null;
+    return `${RACE_NOTICES_V2_PREFIX}${JSON.stringify({
+      published: true,
+      items: [],
+    })}`;
+  }
   return `${RACE_NOTICES_V2_PREFIX}${JSON.stringify({
     published: Boolean(published),
     items: cleaned,

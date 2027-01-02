@@ -490,7 +490,10 @@ export function SlidesManager({ initialSlides }: { initialSlides: HomeSlide[] })
           </button>
         </div>
         <p className="mt-2 text-xs leading-relaxed text-white/60">
-          建議 10–20 張，電腦版 1680×720（21:9）／手機版 1200×900（4:3），單張壓縮後 &lt;300KB。{UPLOAD_LIMIT_HINT}；
+          {placement === "home"
+            ? "建議 10–20 張，電腦版 1920×1080（16:9）／手機版 900×1200（3:4 直式），單張壓縮後 <300KB。"
+            : "建議 10–20 張，電腦版 1680×720（21:9）／手機版 1200×900（4:3），單張壓縮後 <300KB。"}
+          {UPLOAD_LIMIT_HINT}；
           iPhone 相片請先轉 JPG，或在相機設定改為「相容性最佳」。
         </p>
       </div>

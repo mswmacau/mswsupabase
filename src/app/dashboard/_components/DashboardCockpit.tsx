@@ -77,7 +77,7 @@ export function DashboardCockpit({
         </span>
       </div>
 
-      <div className="mt-4 grid grid-cols-7 gap-1.5 sm:gap-2" role="group" aria-label="近 28 天訓練熱圖">
+      <div className="mt-4 grid grid-cols-7 gap-1 sm:gap-2" role="group" aria-label="近 28 天訓練熱圖">
         {activityDays.map((day) => {
           const intensity =
             day.km >= 10 || (day.km > 0 && day.checkins > 0)
@@ -103,7 +103,7 @@ export function DashboardCockpit({
               onClick={() => setSelectedDate(day.date)}
               aria-pressed={isSelected}
               aria-label={`${day.date}：跑步 ${day.km.toFixed(1)} 公里，簽到 ${day.checkins} 次`}
-              className={`flex h-9 cursor-pointer items-center justify-center rounded-md border font-mono text-[11px] font-bold transition active:scale-95 sm:h-10 ${bgClass} ${
+              className={`flex min-h-11 cursor-pointer items-center justify-center rounded-md border font-mono text-[11px] font-bold transition active:scale-95 ${bgClass} ${
                 isSelected ? "ring-2 ring-white ring-offset-1 ring-offset-ink" : "hover:border-white/40"
               }`}
             >
@@ -189,7 +189,7 @@ export function DashboardCockpit({
               role="tab"
               aria-selected={active}
               onClick={() => setTab(t.id)}
-              className={`inline-flex min-h-10 cursor-pointer items-center justify-center gap-1 rounded-lg px-1.5 text-xs font-bold transition ${
+              className={`inline-flex min-h-11 cursor-pointer items-center justify-center gap-1 rounded-lg px-1.5 text-xs font-bold transition ${
                 active
                   ? "bg-vital text-white shadow-[0_6px_16px_-6px_rgba(227,0,27,0.75)]"
                   : "text-white/65 hover:text-white"

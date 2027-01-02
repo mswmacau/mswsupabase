@@ -92,9 +92,9 @@ export default async function DashboardPage() {
     myRaces,
   ] = await Promise.all([
     getUserMonthKm(profile.id, month),
-    getUserSubmissions(profile.id, 5),
+    getUserSubmissions(profile.id, 30),
     getUserCoupons(profile.id),
-    getUserCheckins(profile.id, 5),
+    getUserCheckins(profile.id, 30),
     getUserPoints(profile.id, 10),
     getSitePages(),
     getRewardsEnabled(),
@@ -886,7 +886,7 @@ export default async function DashboardPage() {
             </div>
             <div className="mt-5">
               <RunSubmissionList
-                items={submissions}
+                items={submissions.slice(0, 5)}
                 emptyText={t.empty_submissions}
               />
             </div>
@@ -975,7 +975,7 @@ export default async function DashboardPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {checkins.map((c) => (
+                      {checkins.slice(0, 5).map((c) => (
                         <tr key={c.id}>
                           <td>
                             <div className="text-sm">

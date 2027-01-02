@@ -195,11 +195,14 @@ export async function authorizeAdmin(): Promise<AdminAuthResult> {
 
   const { data: profile } = await supabase
     .from("profiles")
-    .select("role")
+    .select("role, status")
     .eq("id", user.id)
     .maybeSingle();
 
   if (profile?.role !== "admin") return { ok: false, res: jsonForbidden() };
+  if (profile.status && profile.status !== "active") {
+    return { ok: false, res: jsonForbidden() };
+  }
 
   return { ok: true, supabase, actorId: user.id };
 }

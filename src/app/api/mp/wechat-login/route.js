@@ -115,17 +115,8 @@ export async function POST(request) {
       .maybeSingle();
 
     if (qErr) {
-      // 最常见：003 迁移没跑，profiles 没有 wechat_openid 列
-      const noColumn =
-        qErr.code === '42703' || /wechat_openid|column .* does not exist/i.test(qErr.message || '');
       console.error('[mp-login] 查詢會員失敗', qErr);
-      return fail(
-        'INTERNAL',
-        noColumn
-          ? '資料庫缺少 profiles.wechat_openid，請先執行 db/migrations/003_mp_align.sql'
-          : `會員查詢失敗：${qErr.message}`,
-        500
-      );
+      return fail('INTERNAL', '登入服務暫時不可用，請稍後重試', 500);
     }
 
     let memberRow = existing;
@@ -154,7 +145,7 @@ export async function POST(request) {
         }
         if (!userId) {
           console.error('[mp-login] 建立影子帳號失敗', cErr);
-          return fail('INTERNAL', `建立會員帳號失敗（${cErr?.message || '未知錯誤'}）`, 500);
+          return fail('INTERNAL', '建立會員帳號失敗，請稍後重試', 500);
         }
       }
 
@@ -183,7 +174,7 @@ export async function POST(request) {
           .single();
         if (iErr) {
           console.error('[mp-login] 補建 profile 失敗', iErr);
-          return fail('INTERNAL', `建立會員資料失敗（${iErr.message}）`, 500);
+          return fail('INTERNAL', '建立會員資料失敗，請稍後重試', 500);
         }
         memberRow = inserted;
       } else {
@@ -196,7 +187,7 @@ export async function POST(request) {
           .single();
         if (uErr) {
           console.error('[mp-login] 回填 openid 失敗', uErr);
-          return fail('INTERNAL', `綁定微信身分失敗（${uErr.message}）`, 500);
+          return fail('INTERNAL', '綁定微信身分失敗，請稍後重試', 500);
         }
         memberRow = updated;
       }
@@ -206,6 +197,11 @@ export async function POST(request) {
       if (process.env.NODE_ENV !== 'production') {
         console.log('[mp-login] 新會員建立', { openid: maskedOpenid, userId });
       }
+    }
+
+    // ---------- 3.5 帳號狀態強制（停權／停用不可換發 JWT）----------
+    if (memberRow.status && memberRow.status !== 'active') {
+      throw bizError('ACCOUNT_INACTIVE', '此帳號已停用或停權，請聯絡管理員', 403);
     }
 
     // ---------- 4. 签发自家 JWT ----------

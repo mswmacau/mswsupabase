@@ -115,18 +115,18 @@ export function CinemaHeroBackdrop({
         />
       </div>
 
-      {/* 2. 多張輪播時的輕量右下切換控制（不搶主視覺、不佔首屏高度） */}
+      {/* 2. 多張輪播時的輕量右上切換控制（44px 觸控熱區，不搶主視覺、不佔首屏高度） */}
       {count > 1 && (
-        <div className="absolute right-4 top-18 z-20 flex items-center gap-1.5 md:right-8 md:top-24">
+        <div className="absolute right-4 top-16 z-20 flex items-center gap-1.5 md:right-8 md:top-24">
           <button
             type="button"
             aria-label="上一張背景相片"
             onClick={() => setActive((prev) => (prev - 1 + count) % count)}
-            className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-white/15 bg-black/45 text-white/75 backdrop-blur-md transition hover:border-white/40 hover:bg-black/70 hover:text-white"
+            className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-md border border-white/15 bg-black/45 text-white/75 backdrop-blur-md transition hover:border-white/40 hover:bg-black/70 hover:text-white"
           >
-            <ChevronLeft size={15} aria-hidden />
+            <ChevronLeft size={16} aria-hidden />
           </button>
-          <div className="flex items-center gap-1 rounded-md border border-white/10 bg-black/40 px-2 py-1.5 backdrop-blur-md">
+          <div className="flex items-center rounded-md border border-white/10 bg-black/40 px-1 backdrop-blur-md">
             {items.slice(0, 6).map((item, idx) => (
               <button
                 key={item.id}
@@ -134,19 +134,25 @@ export function CinemaHeroBackdrop({
                 aria-label={`切換至第 ${idx + 1} 張背景相片`}
                 aria-pressed={idx === current}
                 onClick={() => setActive(idx)}
-                className={`h-1.5 cursor-pointer rounded-full transition-all ${
-                  idx === current ? "w-5 bg-vital-bright" : "w-1.5 bg-white/35 hover:bg-white/65"
-                }`}
-              />
+                className="group inline-flex min-h-11 min-w-[24px] cursor-pointer items-center justify-center"
+              >
+                <span
+                  className={`block h-1.5 rounded-full transition-all ${
+                    idx === current
+                      ? "w-5 bg-vital-bright"
+                      : "w-1.5 bg-white/35 group-hover:bg-white/65"
+                  }`}
+                />
+              </button>
             ))}
           </div>
           <button
             type="button"
             aria-label="下一張背景相片"
             onClick={() => setActive((prev) => (prev + 1) % count)}
-            className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-white/15 bg-black/45 text-white/75 backdrop-blur-md transition hover:border-white/40 hover:bg-black/70 hover:text-white"
+            className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-md border border-white/15 bg-black/45 text-white/75 backdrop-blur-md transition hover:border-white/40 hover:bg-black/70 hover:text-white"
           >
-            <ChevronRight size={15} aria-hidden />
+            <ChevronRight size={16} aria-hidden />
           </button>
         </div>
       )}

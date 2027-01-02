@@ -122,7 +122,7 @@ export function RaceNoticesEditor({
           data-act="toggle-notices-publish"
           aria-pressed={published}
           onClick={() => onPublishedChange(!published)}
-          className={`inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-3.5 text-xs font-bold transition ${
+          className={`inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-3.5 text-xs font-bold transition ${
             published
               ? "border-white/25 bg-ink text-white/85 hover:border-amber-400/60 hover:text-amber-200"
               : "border-emerald-400/60 bg-emerald-600 text-white hover:bg-emerald-500"

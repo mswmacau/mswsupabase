@@ -97,6 +97,18 @@ export async function requireMember(): Promise<MemberAuth> {
   } = await supabase.auth.getUser();
   if (!user) return { ok: false, res: jsonUnauthenticated() };
 
+  const { data: profile, error: statusError } = await supabase
+    .from("profiles")
+    .select("status")
+    .eq("id", user.id)
+    .maybeSingle();
+  if (!statusError && profile && profile.status && profile.status !== "active") {
+    return {
+      ok: false,
+      res: jsonErr("此帳號已停用或停權，請聯絡管理員。", "FORBIDDEN", 403),
+    };
+  }
+
   return { ok: true, ctx: { supabase, user } };
 }
 

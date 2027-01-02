@@ -25,6 +25,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const isDemoMode = () => process.env.WECHAT_PAY_DEMO === 'true';
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function POST(request) {
   try {
@@ -68,19 +69,32 @@ export async function POST(request) {
       amount = data.amount;
     } else {
       // ---------- 情况二：按活动下单 ----------
-      if (!eventId) throw bizError('INVALID_PARAM', '缺少 eventId 或 orderId');
+      const eventIdStr = typeof eventId === 'string' ? eventId.trim() : '';
+      if (!eventIdStr) throw bizError('INVALID_PARAM', '缺少 eventId 或 orderId');
+      if (!UUID_RE.test(eventIdStr)) throw bizError('INVALID_PARAM', '活動參數不正確', 400);
 
       const { data: ev, error: eErr } = await sb
         .from(T.events)
         .select('*')
-        .eq(F.event.id, eventId)
+        .eq(F.event.id, eventIdStr)
         .maybeSingle();
       if (eErr) throw eErr;
       if (!ev) throw bizError('INVALID_PARAM', '活動不存在', 404);
+      if (ev[F.event.status] !== 'published' || ev.series === 'race') {
+        throw bizError('EVENT_CLOSED', '此活動暫未開放報名', 409);
+      }
 
       const event = toEvent(ev);
-      if (event.capacity > 0 && event.registeredCount >= event.capacity) {
-        throw bizError('EVENT_FULL', '名額已滿', 409);
+      if (event.capacity > 0) {
+        const { count, error: countErr } = await sb
+          .from(T.registrations)
+          .select('*', { count: 'exact', head: true })
+          .eq('event_id', eventIdStr)
+          .in('status', ['registered', 'cancel_requested']);
+        if (countErr) throw countErr;
+        if ((count ?? 0) >= event.capacity) {
+          throw bizError('EVENT_FULL', '名額已滿', 409);
+        }
       }
 
       /*
@@ -95,10 +109,10 @@ export async function POST(request) {
       } else {
         order = await createOrder({
           memberId: member.id,
-          eventId: String(eventId),
+          eventId: eventIdStr,
           amount: event.fee,
           subject: `${event.title} 報名費`,
-          requestId: requestId || `pay_${member.id}_${eventId}`,
+          requestId: requestId || `pay_${member.id}_${eventIdStr}`,
         });
         subject = order.subject;
         amount = order.amount;

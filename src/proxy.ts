@@ -75,6 +75,16 @@ function normalizeInvisibleTail(rawPathname: string): string | null {
 
 function isBadDynamicPath(pathname: string): boolean {
   const segs = pathname.replace(/\/+$/, "").split("/").filter(Boolean);
+
+  // 賽事子頁：/races/<uuid|slug>/prep 與 /races/<uuid|slug>/register 同樣在渲染前擋掉非法格式
+  if (
+    segs.length === 3 &&
+    segs[0] === "races" &&
+    (segs[2] === "prep" || segs[2] === "register")
+  ) {
+    return !(UUID_RE.test(segs[1]) || isSlug(segs[1]));
+  }
+
   if (segs.length !== 2) return false;
 
   if (segs[0] === "training") {

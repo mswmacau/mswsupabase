@@ -29,6 +29,17 @@ import {
 } from "@/lib/api";
 
 export async function GET(request: Request) {
+  // 防跨站 GET CSRF：瀏覽器帶 Sec-Fetch-Site 且非同源／同站／直接導覽時拒絕
+  const secFetchSite = request.headers.get("sec-fetch-site");
+  if (
+    secFetchSite &&
+    secFetchSite !== "same-origin" &&
+    secFetchSite !== "same-site" &&
+    secFetchSite !== "none"
+  ) {
+    return jsonForbidden();
+  }
+
   const url = new URL(request.url);
   const exit = url.searchParams.get("exit") === "1";
 
@@ -52,10 +63,11 @@ export async function GET(request: Request) {
 
     const { data: profile } = await supabase
       .from("profiles")
-      .select("role")
+      .select("role, status")
       .eq("id", user.id)
       .maybeSingle();
     if (profile?.role !== "admin") return jsonForbidden();
+    if (profile.status && profile.status !== "active") return jsonForbidden();
 
     const denied = await assertModuleAccess(supabase, "content", { write: false });
     if (denied) return denied;

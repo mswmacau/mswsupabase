@@ -26,6 +26,24 @@ import { ExternalLink } from "lucide-react";
 /** 拍立享相簿桌面版面的固定寬度（實測 scrollWidth = 1200px） */
 const ALBUM_DESIGN_WIDTH = 1200;
 
+/** 嵌入 iframe 只放行拍立享相簿（與 next.config.ts CSP frame-src 對齊） */
+const ALLOWED_IFRAME_HOST = "live.pailixiang.com";
+
+function parseSafeAlbumUrls(raw: string): {
+  linkUrl: string | null;
+  iframeUrl: string | null;
+} {
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== "https:") return { linkUrl: null, iframeUrl: null };
+    const safeHref = parsed.toString();
+    const iframeUrl = parsed.hostname === ALLOWED_IFRAME_HOST ? safeHref : null;
+    return { linkUrl: safeHref, iframeUrl };
+  } catch {
+    return { linkUrl: null, iframeUrl: null };
+  }
+}
+
 /** 初始（未 hydrate）樣式；掛載後由 layout() 用 inline style 接管 */
 const CSS = `
 .alb-shell{position:relative;border:1px solid var(--line-fine,#262626);background:#000;overflow:hidden}
@@ -93,6 +111,9 @@ export function AlbumEmbed({
     };
   }, []);
 
+  const { linkUrl, iframeUrl } = parseSafeAlbumUrls(url);
+  if (!linkUrl) return null;
+
   const label =
     linkLabel && linkLabel.trim() ? linkLabel.trim() : "在新視窗開啟相簿";
 
@@ -100,23 +121,26 @@ export function AlbumEmbed({
     <>
       <style>{CSS}</style>
 
-      <div className="alb-shell mt-6" ref={shellRef}>
-        <iframe
-          ref={frameRef}
-          className="alb-embed"
-          src={url}
-          title={title}
-          loading="lazy"
-          allow="autoplay; picture-in-picture"
-        />
-      </div>
+      {iframeUrl && (
+        <div className="alb-shell mt-6" ref={shellRef}>
+          <iframe
+            ref={frameRef}
+            className="alb-embed"
+            src={iframeUrl}
+            title={title}
+            loading="lazy"
+            sandbox="allow-scripts allow-same-origin allow-popups"
+            allow="autoplay; picture-in-picture"
+          />
+        </div>
+      )}
 
       <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
         <p className="text-xs leading-snug text-white/50">
           點相簿內相片可放大；高度隨螢幕自動調整。
         </p>
         <a
-          href={url}
+          href={linkUrl}
           target="_blank"
           rel="noopener noreferrer"
           className="btn-base btn-ghost btn-slab min-h-11 w-full justify-center px-3 text-[13px] sm:w-auto sm:px-5 sm:text-sm"

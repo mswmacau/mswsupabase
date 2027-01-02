@@ -35,6 +35,7 @@
 import { revalidateTag } from "next/cache"; import { authorizeModule } from "@/lib/admin-guard";
 import { writeAuditLog } from "@/lib/audit";
 import { RACES_TAG, RACE_SERIES } from "@/lib/races";
+import { parseRaceBody, serializeRaceNotices } from "@/lib/race-notices";
 import {
   isUuid,
   jsonBadJson,
@@ -165,10 +166,18 @@ export async function POST(request: Request, ctx: Ctx) {
     const baseTitle = source.title.slice(0, Math.max(1, TITLE_MAX - suffix.length));
     const newTitle = `${baseTitle}${suffix}`;
 
+    // 結構化賽前須知複製後一律重置為未上架（published: false），避免新賽事開放報名時誤公開舊須知；
+    // 舊純文字 body 則原樣保留。
+    const parsedSourceBody = parseRaceBody(source.body);
+    const duplicatedBody =
+      parsedSourceBody.notices.length > 0
+        ? serializeRaceNotices(parsedSourceBody.notices, false)
+        : parsedSourceBody.legacyText;
+
     const insertPayload: Record<string, unknown> = {
       title: newTitle,
       subtitle: source.subtitle,
-      body: source.body,
+      body: duplicatedBody,
       event_date: newStart,
       end_date: newEnd,
       start_time: source.start_time,

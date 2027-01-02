@@ -69,7 +69,7 @@ export function Footer({
         .map((c) => ({ href: c.href, label: c.label })),
     ]);
   return (
-    <footer className="relative overflow-hidden border-t border-ink-line bg-ink pb-20 lg:pb-0">
+    <footer className="msw-footer-pad relative overflow-hidden border-t border-ink-line bg-ink">
       {/* 手工質感：細網格 + 噪點 */}
       <div className="grid-lines absolute inset-0" />
       <div className="noise-overlay" />

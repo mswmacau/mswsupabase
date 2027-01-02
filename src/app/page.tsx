@@ -36,7 +36,6 @@ import {
 } from "@/components/schedule/schedule-utils";
 import type { HyroxEvent, HyroxResultBoardRow } from "@/lib/types";
 import { formatFinish } from "@/lib/hyrox-format";
-import { RULES } from "@/lib/config";
 import type { BlockId, SiteBlock } from "@/lib/content";
 import { pickImagePair, publicAssetUrl } from "@/lib/assets";
 import {
@@ -58,7 +57,6 @@ import "./home-fx.css";
  * 刻意唔放進 globals.css：/training、/events、/leaderboard 已各自優化過，
  * 呢份檔只會喺有 import 佢嘅路由載入。 */
 import "./public-ui.css";
-import { ScrollProgress } from "@/components/fx/home/ScrollProgress";
 import { BackToTop } from "@/components/fx/home/BackToTop";
 import { RevealHome } from "@/components/fx/home/RevealHome";
 import { MarqueeBoost } from "@/components/fx/home/MarqueeBoost";
@@ -190,8 +188,7 @@ function homeMonthHref(ym: YearMonth): string {
  */
 function hyroxHomeToView(
   event: HyroxEvent,
-  todayISO: string,
-  isLoggedIn: boolean
+  todayISO: string
 ): ScheduleSessionView {
   const date = event.event_date ?? "";
   const isPast = date !== "" && date < todayISO;
@@ -475,8 +472,7 @@ export default async function HomePage({
     ? homeSchedule.sessions.map((row) => sessionRowToView(row, todayISO))
     : [];
   const hyroxViews: ScheduleSessionView[] = hyroxInMonth.map((e) =>
-    // 首頁有 profile，所以 CTA 可以照登入狀態分岔（同 /events 一樣）
-    hyroxHomeToView(e, todayISO, Boolean(profile))
+    hyroxHomeToView(e, todayISO)
   );
   // 賽事不受「班表是否發布」影響，一律鋪上去；跨月賽事由
   // getRaceEventsForMonth 的多日展開保證，buildMonthDays 只會把當月的日子排進格。
@@ -651,7 +647,7 @@ export default async function HomePage({
   const heroSection = (
     <>
       <section
-        className="pub-shell pub-band-0 relative flex min-h-[calc(100svh-56px)] flex-col justify-end overflow-hidden border-b border-ink-line md:min-h-[min(86vh,820px)]"
+        className="pub-shell pub-band-0 relative flex min-h-[calc(100svh-120px)] flex-col justify-end overflow-hidden border-b border-ink-line md:min-h-[min(86vh,820px)]"
         data-fx-hero
       >
         {/* Direction E 全幅電影感實景背景輪播（後台 home_slides 直轉全幅電影背景＋暗角遮罩） */}
@@ -764,7 +760,10 @@ export default async function HomePage({
                 <div className="border-r border-white/10 px-4 py-3.5 md:px-5 md:py-4">
                   <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-white/55">
                     <span aria-hidden className="h-1.5 w-1.5 shrink-0 bg-vital-bright" />
-                    <span className="truncate">全站累計里程 · DISTANCE</span>
+                    <span>
+                      全站累計里程
+                      <span className="hidden sm:inline"> · DISTANCE</span>
+                    </span>
                   </div>
                   <div className="mt-1.5 flex items-baseline gap-1">
                     <span className="stat-figure text-2xl text-white sm:text-3xl">
@@ -780,7 +779,10 @@ export default async function HomePage({
                 <div className="px-4 py-3.5 md:border-r md:border-white/10 md:px-5 md:py-4">
                   <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-white/55">
                     <span aria-hidden className="h-1.5 w-1.5 shrink-0 bg-cobalt-bright" />
-                    <span className="truncate">活躍會員 · MEMBERS</span>
+                    <span>
+                      活躍會員
+                      <span className="hidden sm:inline"> · MEMBERS</span>
+                    </span>
                   </div>
                   <div className="mt-1.5 flex items-baseline gap-1">
                     <span className="stat-figure text-2xl text-white sm:text-3xl">
@@ -1288,12 +1290,12 @@ export default async function HomePage({
     >
       <div className="grid-lines absolute inset-0" />
       <div
-        className="pointer-events-none absolute -bottom-72 -right-24 h-[620px] w-[620px] rounded-full blur-[130px]"
-        style={{
-          background:
-            "radial-gradient(circle, var(--color-vital), transparent 68%)",
-          opacity: 0.16,
-        }}
+        aria-hidden
+        className="arena-hero-accent pointer-events-none absolute inset-0 opacity-75"
+      />
+      <span
+        aria-hidden
+        className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-cobalt-bright/60 via-vital/75 to-transparent"
       />
       {/* 巨型描邊字：裝飾 */}
       <span
@@ -1375,7 +1377,6 @@ export default async function HomePage({
   return (
     <>
       {/* ===== 首頁動效：純 client 掛載點，唔改變任何既有版面與文案 ===== */}
-      <ScrollProgress />
       <RevealHome />
       <MarqueeBoost />
       <HoverFx />

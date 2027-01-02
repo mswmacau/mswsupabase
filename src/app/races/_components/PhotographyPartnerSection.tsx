@@ -27,21 +27,23 @@ export function PhotographyPartnerSection({
         className="flex items-center justify-center gap-3 md:gap-4"
       >
         {mswLogoUrl && (
-          /* eslint-disable-next-line @next/next/no-img-element */
-          <img
-            src={mswLogoUrl}
-            alt="MSW 街健館"
-            width={1015}
-            height={1024}
-            className="h-9 w-auto md:h-11"
-          />
+          <>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={mswLogoUrl}
+              alt="MSW 街健館"
+              width={1015}
+              height={1024}
+              className="h-9 w-auto md:h-11"
+            />
+            <span
+              aria-hidden
+              className="text-lg font-bold leading-none text-white/35 md:text-xl"
+            >
+              ×
+            </span>
+          </>
         )}
-        <span
-          aria-hidden
-          className="text-lg font-bold leading-none text-white/35 md:text-xl"
-        >
-          ×
-        </span>
         {/* ATS icon 為黑底無 alpha，mix-blend-screen 讓黑底在深色背景消失 */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img

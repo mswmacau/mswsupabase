@@ -32,6 +32,9 @@ export async function requireMember(request) {
 
   if (error) throw error;
   if (!data) throw bizError('MEMBER_NOT_FOUND', '會員不存在，請重新登入', 404);
+  if (data.status && data.status !== 'active') {
+    throw bizError('ACCOUNT_INACTIVE', '此帳號已停用或停權，請聯絡管理員', 403);
+  }
 
   return { row: data, member: toMember(data) };
 }

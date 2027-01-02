@@ -218,7 +218,7 @@ export function ScheduleCalendar({
               data-act="calendar-view-grid"
               aria-pressed={viewMode === "calendar"}
               onClick={() => setViewMode("calendar")}
-              className={`inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md px-2.5 text-xs font-semibold transition ${
+              className={`inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-md px-3 text-xs font-semibold transition md:min-h-8 md:px-2.5 ${
                 viewMode === "calendar"
                   ? "bg-vital text-white"
                   : "text-white/65 hover:text-white"
@@ -232,7 +232,7 @@ export function ScheduleCalendar({
               data-act="calendar-view-list"
               aria-pressed={viewMode === "list"}
               onClick={() => setViewMode("list")}
-              className={`inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md px-2.5 text-xs font-semibold transition ${
+              className={`inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-md px-3 text-xs font-semibold transition md:min-h-8 md:px-2.5 ${
                 viewMode === "list"
                   ? "bg-vital text-white"
                   : "text-white/65 hover:text-white"
@@ -249,7 +249,7 @@ export function ScheduleCalendar({
               data-act="toggle-calendar-all"
               aria-pressed={showAll}
               onClick={() => setShowAll((v) => !v)}
-              className={`inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+              className={`inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition md:min-h-9 ${
                 showAll
                   ? "border-vital/60 bg-vital/20 text-white"
                   : "border-white/20 bg-white/[0.04] text-white/85 hover:border-white/40 hover:bg-white/[0.08]"
@@ -274,7 +274,7 @@ export function ScheduleCalendar({
             data-act="export-calendar-png"
             disabled={exporting}
             onClick={() => void handleExportImage()}
-            className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-white/20 bg-white/[0.04] px-3 py-1.5 text-xs font-semibold text-white/85 transition hover:border-white/40 hover:bg-white/[0.08] disabled:opacity-50"
+            className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border border-white/20 bg-white/[0.04] px-3 py-1.5 text-xs font-semibold text-white/85 transition hover:border-white/40 hover:bg-white/[0.08] disabled:opacity-50 md:min-h-9"
           >
             {exporting ? (
               <>
@@ -458,7 +458,7 @@ export function ScheduleCalendar({
                         </div>
                         <Link
                           href={href}
-                          className="inline-flex min-h-10 shrink-0 items-center rounded-lg border border-white/20 bg-white/[0.04] px-3 text-xs font-semibold text-white/85 transition hover:border-vital/60 hover:bg-vital/15 hover:text-white"
+                          className="inline-flex min-h-11 shrink-0 items-center rounded-lg border border-white/20 bg-white/[0.04] px-3 text-xs font-semibold text-white/85 transition hover:border-vital/60 hover:bg-vital/15 hover:text-white md:min-h-10"
                         >
                           {session.cta?.label ?? "查看詳情"}
                         </Link>

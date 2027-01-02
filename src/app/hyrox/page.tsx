@@ -130,16 +130,9 @@ export default async function HyroxPage() {
 
       {/* ===== 1. Hero ===== */}
       <section className="relative overflow-hidden">
+        <div aria-hidden className="arena-hero-accent pointer-events-none absolute inset-0" />
         <div className="grid-lines absolute inset-0" />
         <div className="noise-overlay" />
-        <div
-          className="pointer-events-none absolute -right-[18%] -top-[40%] h-[520px] w-[520px] rounded-full blur-[130px]"
-          style={{
-            background:
-              "radial-gradient(circle, color-mix(in srgb, var(--color-vital) 65%, transparent), transparent 66%)",
-            opacity: 0.32,
-          }}
-        />
 
         <div className="container-msw relative z-10 pb-10 pt-8 md:pb-16 md:pt-12">
           <h1 className="display-xl break-words">

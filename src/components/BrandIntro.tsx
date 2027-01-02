@@ -70,15 +70,14 @@ export function BrandIntro({ about = ABOUT }: { about?: SiteContentAbout }) {
       className="pub-shell pub-band-0 relative overflow-hidden border-b border-ink-line"
       data-fx-seq
     >
-      {/* 手工質感：細網格 + 噪點（沿用其他區塊） */}
+      {/* 手工質感：細網格 + 噪點 + 頂部細線（去 AI 模糊光球） */}
       <div className="grid-lines absolute inset-0" aria-hidden />
       <div className="noise-overlay" aria-hidden />
-      {/* 單側光暈（只在左，刻意不對稱）；用底色透明度而非元素 opacity */}
-      <div
+      <span
         aria-hidden
-        className="pointer-events-none absolute -left-32 top-1/3 h-80 w-80 rounded-full bg-cobalt/10 blur-[120px]"
+        className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-cobalt-bright/50 via-vital/60 to-transparent"
       />
-      {/* 右下幾何色塊：取代第二顆光暈 */}
+      {/* 右下幾何色塊 */}
       <div
         aria-hidden
         className="clip-notch pointer-events-none absolute -bottom-10 -right-16 hidden h-40 w-40 bg-vital/[0.07] sm:block"
